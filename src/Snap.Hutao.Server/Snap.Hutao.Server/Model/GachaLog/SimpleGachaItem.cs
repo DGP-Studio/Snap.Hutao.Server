@@ -15,5 +15,6 @@ public class SimpleGachaItem
 
     public DateTimeOffset Time { get; set; }
 
+    [JsonNumberHandling(JsonNumberHandling.AllowReadingFromString | JsonNumberHandling.WriteAsString)]
     public long Id { get; set; }
 }
