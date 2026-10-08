@@ -9,6 +9,8 @@
     let siteKey = '';
     let widget = null;
     let widgetRevision = 0;
+    let turnstileReady = false;
+    let turnstileLoadFailed = false;
     let turnstileToken = '';
     let requestId = '';
     let token = '';
@@ -39,13 +41,13 @@
     }
 
     function renderTurnstile() {
-        if (!window.turnstile || !available || token) return;
+        if (!turnstileReady || typeof window.turnstile?.render !== 'function' || !available || token) return;
         if (widget !== null) window.turnstile.remove(widget);
         turnstileToken = '';
         const current = generation;
         const revision = ++widgetRevision;
-        widget = window.turnstile.render('#turnstile', {
-            sitekey: siteKey, action: 'gacha_export', size: byId('turnstile').clientWidth < 300 ? 'compact' : 'flexible', language: 'zh-CN',
+        widget = window.turnstile.render('#turnstile-widget', {
+            sitekey: siteKey, action: 'gacha_export', size: byId('turnstile-widget').clientWidth < 300 ? 'compact' : 'flexible', language: 'zh-CN',
             callback: value => {
                 if (current !== generation || revision !== widgetRevision || token) return;
                 turnstileToken = value;
@@ -65,12 +67,18 @@
         });
         updateControls();
     }
-    window.gachaTurnstileReady = renderTurnstile;
+    window.gachaTurnstileReady = () => {
+        turnstileReady = typeof window.turnstile?.render === 'function' && typeof window.turnstile?.remove === 'function';
+        if (turnstileReady) turnstileLoadFailed = false;
+        if (turnstileReady && available && !requestId && !token) message('请输入邮箱并完成人机验证。');
+        if (widget === null) renderTurnstile();
+    };
     byId('turnstile-script').addEventListener('error', () => {
+        turnstileLoadFailed = true;
         if (available) message('人机验证脚本加载失败，请检查网络后刷新页面。', true);
     });
     setTimeout(() => {
-        if (available && !window.turnstile) message('人机验证未能加载，请检查网络后刷新页面。', true);
+        if (available && !turnstileReady) message('人机验证未能加载，请检查网络后刷新页面。', true);
     }, 15000);
 
     function revoke(value) {
@@ -240,6 +248,7 @@
         siteKey = config.SiteKey || '';
         ui.email.disabled = !available;
         message(available ? '请输入邮箱并完成人机验证。' : '网页导出服务暂未开放，请稍后再来。');
+        if (available && turnstileLoadFailed) message('人机验证脚本加载失败，请检查网络后刷新页面。', true);
         renderTurnstile();
     });
 })();

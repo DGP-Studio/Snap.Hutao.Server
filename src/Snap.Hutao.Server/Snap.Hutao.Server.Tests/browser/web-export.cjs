@@ -21,7 +21,7 @@ window.turnstile = {
         setTimeout(() => options.callback('synthetic-turnstile-token'), 0);
         return id;
     },
-    remove() { document.querySelector('#turnstile').textContent = ''; }
+    remove() { document.querySelector('#turnstile-widget').textContent = ''; }
 };
 window.gachaTurnstileReady();`;
 
@@ -40,7 +40,9 @@ async function fixture(browser, baseUrl, viewport, overrides = {}) {
     const errors = [];
     page.on('pageerror', error => errors.push(error.message));
     await page.clock.install();
-    await context.route('https://challenges.cloudflare.com/turnstile/v0/api.js**', route => route.fulfill({ contentType: 'application/javascript', body: widgetScript }));
+    await context.route('https://challenges.cloudflare.com/turnstile/v0/api.js**', route => overrides.WidgetScript === null
+        ? route.abort('failed')
+        : route.fulfill({ contentType: 'application/javascript', body: overrides.WidgetScript ?? widgetScript }));
     await context.route('**/GachaLog/WebExport/*', async route => {
         const action = new URL(route.request().url()).pathname.split('/').pop();
         const body = route.request().postDataJSON();
@@ -57,10 +59,15 @@ async function fixture(browser, baseUrl, viewport, overrides = {}) {
         return route.fulfill({ contentType: 'application/json', body: JSON.stringify({ retcode: 0, data: values[action] }) });
     });
     await page.goto(`${baseUrl}/gacha-export.html`);
+    assert.equal(await page.locator('.brand img').getAttribute('src'), '/favicon.ico');
+    // Playwright aborts every routed URL ending in /favicon.ico, including normal img requests.
+    // Keep the production reference intact and load the same asset with a query in this fixture.
+    await page.locator('.brand img').evaluate(async image => { image.src += '?browser-test'; await image.decode(); });
     await page.clock.runFor(20);
     await until(() => page.locator('#email').isEnabled());
+    if (overrides.BeforeWidgetReady) await overrides.BeforeWidgetReady(page, calls, errors);
     await page.clock.runFor(20);
-    await until(() => page.locator('#send').isEnabled());
+    if (overrides.WaitForWidget !== false) await until(() => page.locator('#send').isEnabled());
     return { context, page, calls, errors };
 }
 
@@ -102,6 +109,75 @@ async function run() {
         console.log(`PASS ${name}`);
     }
     try {
+        await test('configuration arrives before Turnstile SDK without mistaking a DOM element for the API', async () => {
+            const { context, page, errors } = await fixture(browser, baseUrl, { width: 1280, height: 900 }, {
+                WidgetScript: 'window.__turnstileScriptLoaded = true;',
+                BeforeWidgetReady: async page => {
+                    await until(() => page.evaluate(() => window.__turnstileScriptLoaded));
+                    assert.equal(await page.locator('#send').isDisabled(), true);
+                    assert.equal(await page.locator('#status').textContent(), '请输入邮箱并完成人机验证。');
+                    await page.evaluate(widgetScript);
+                }
+            });
+            assert.equal(await page.evaluate(() => window.__exportWidgets.length), 1);
+            assert.deepEqual(errors, []);
+            await send(page);
+            await context.close();
+        });
+        await test('partially initialized SDK waits for onload and renders once', async () => {
+            const { context, page, errors } = await fixture(browser, baseUrl, { width: 375, height: 812 }, {
+                WidgetScript: 'window.turnstile = {};',
+                BeforeWidgetReady: async page => {
+                    assert.equal(await page.locator('#send').isDisabled(), true);
+                    assert.equal(await page.locator('#status').textContent(), '请输入邮箱并完成人机验证。');
+                    await page.evaluate(widgetScript);
+                    await page.evaluate(() => { window.gachaTurnstileReady(); window.gachaTurnstileReady(); });
+                }
+            });
+            assert.equal(await page.evaluate(() => window.__exportWidgets.length), 1);
+            assert.deepEqual(errors, []);
+            await context.close();
+        });
+        await test('SDK methods alone do not render before the official onload callback', async () => {
+            const { context, page, errors } = await fixture(browser, baseUrl, { width: 1280, height: 900 }, {
+                WidgetScript: widgetScript.replace('window.gachaTurnstileReady();', ''),
+                BeforeWidgetReady: async page => {
+                    assert.equal(await page.evaluate(() => window.__exportWidgets.length), 0);
+                    assert.equal(await page.locator('#send').isDisabled(), true);
+                    await page.evaluate(() => window.gachaTurnstileReady());
+                }
+            });
+            assert.equal(await page.evaluate(() => window.__exportWidgets.length), 1);
+            assert.deepEqual(errors, []);
+            await context.close();
+        });
+        await test('slow SDK reports loading timeout and recovers without a page refresh', async () => {
+            const { context, page, errors } = await fixture(browser, baseUrl, { width: 1280, height: 900 }, {
+                WidgetScript: 'window.turnstile = {};', WaitForWidget: false
+            });
+            await page.clock.fastForward(15000);
+            assert.match(await page.locator('#status').textContent(), /人机验证未能加载/);
+            assert.equal(await page.locator('#send').isDisabled(), true);
+            await page.evaluate(widgetScript);
+            await page.clock.runFor(20);
+            await until(() => page.locator('#send').isEnabled());
+            assert.equal(await page.locator('#status').textContent(), '请输入邮箱并完成人机验证。');
+            assert.deepEqual(errors, []);
+            await context.close();
+        });
+        await test('script failure before configuration keeps a readable error and send disabled', async () => {
+            const { context, page, errors } = await fixture(browser, baseUrl, { width: 1280, height: 900 }, {
+                WidgetScript: null, WaitForWidget: false,
+                Config: async route => {
+                    await new Promise(resolve => setTimeout(resolve, 100));
+                    await route.fulfill({ contentType: 'application/json', body: JSON.stringify({ retcode: 0, data: { Enabled: true, SiteKey: 'synthetic-site-key' } }) });
+                }
+            });
+            assert.match(await page.locator('#status').textContent(), /人机验证脚本加载失败/);
+            assert.equal(await page.locator('#send').isDisabled(), true);
+            assert.deepEqual(errors, []);
+            await context.close();
+        });
         for (const [name, viewport] of Object.entries({ desktop: { width: 1280, height: 900 }, mobile: { width: 375, height: 812 }, narrowMobile: { width: 320, height: 812 } })) {
             await test(`${name}: verification, multi-selection, download and logout`, async () => {
                 const { context, page, calls, errors } = await fixture(browser, baseUrl, viewport);

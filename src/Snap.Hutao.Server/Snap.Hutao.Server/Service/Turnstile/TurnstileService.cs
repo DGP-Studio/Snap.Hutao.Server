@@ -3,21 +3,26 @@
 
 using Snap.Hutao.Server.Option;
 
-namespace Snap.Hutao.Server.Service.GachaLog.WebExport;
+namespace Snap.Hutao.Server.Service.Turnstile;
 
 public sealed class TurnstileService
 {
+    public const string GachaExportAction = "gacha_export";
+    public const string LicenseApplicationAction = "license_application";
+    public const string RedeemAction = "redeem";
+
     private readonly HttpClient httpClient;
-    private readonly GachaWebExportOptions options;
+    private readonly AppOptions appOptions;
 
     public TurnstileService(HttpClient httpClient, AppOptions appOptions)
     {
         this.httpClient = httpClient;
-        options = appOptions.GachaWebExport;
+        this.appOptions = appOptions;
     }
 
-    public async Task<bool> VerifyAsync(string token, CancellationToken cancellationToken)
+    public async Task<bool> VerifyAsync(string? token, string expectedAction, CancellationToken cancellationToken = default)
     {
+        TurnstileOptions options = appOptions.GetTurnstileOptions();
         if (!options.IsAvailable || string.IsNullOrWhiteSpace(token) || token.Length > 2048)
         {
             return false;
@@ -41,7 +46,7 @@ public sealed class TurnstileService
             using JsonDocument document = await JsonDocument.ParseAsync(await response.Content.ReadAsStreamAsync(timeout.Token).ConfigureAwait(false), cancellationToken: timeout.Token).ConfigureAwait(false);
             JsonElement root = document.RootElement;
             return root.TryGetProperty("success", out JsonElement success) && success.ValueKind == JsonValueKind.True
-                && root.TryGetProperty("action", out JsonElement action) && action.GetString() == ExportSecurity.TurnstileAction
+                && root.TryGetProperty("action", out JsonElement action) && action.GetString() == expectedAction
                 && root.TryGetProperty("hostname", out JsonElement hostname)
                 && options.AllowedHostnames.Contains(hostname.GetString(), StringComparer.OrdinalIgnoreCase);
         }

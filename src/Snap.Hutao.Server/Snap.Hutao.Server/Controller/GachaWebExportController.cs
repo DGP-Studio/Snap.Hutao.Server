@@ -18,12 +18,12 @@ namespace Snap.Hutao.Server.Controller;
 public sealed class GachaWebExportController : ControllerBase
 {
     private readonly IServiceProvider serviceProvider;
-    private readonly GachaWebExportOptions options;
+    private readonly AppOptions options;
 
     public GachaWebExportController(IServiceProvider serviceProvider, AppOptions options)
     {
         this.serviceProvider = serviceProvider;
-        this.options = options.GachaWebExport;
+        this.options = options;
     }
 
     private GachaWebExportService Service => serviceProvider.GetRequiredService<GachaWebExportService>();
@@ -32,7 +32,7 @@ public sealed class GachaWebExportController : ControllerBase
     [SwaggerOperation(Summary = "获取网页导出配置", Description = "返回服务可用状态和人机验证 Site Key。服务不可用时请勿发送验证码。")]
     public IActionResult Config()
     {
-        return Response<object>.Success("获取配置成功", new { Enabled = options.IsAvailable, SiteKey = options.IsAvailable ? options.SiteKey : null });
+        return Response<object>.Success("获取配置成功", new { Enabled = options.IsGachaWebExportAvailable, SiteKey = options.IsGachaWebExportAvailable ? options.GetTurnstileOptions().SiteKey : null });
     }
 
     [HttpPost("SendCode")]
@@ -43,7 +43,7 @@ public sealed class GachaWebExportController : ControllerBase
         """)]
     public async Task<IActionResult> SendCodeAsync([FromBody] SendExportCodeRequest request, CancellationToken cancellationToken)
     {
-        string requestId = await Service.SendCodeAsync(request.Email, request.TurnstileToken, ExportSecurity.GetClientIp(HttpContext, options), cancellationToken).ConfigureAwait(false);
+        string requestId = await Service.SendCodeAsync(request.Email, request.TurnstileToken, ExportSecurity.GetClientIp(HttpContext, options.GachaWebExport), cancellationToken).ConfigureAwait(false);
         return Response<object>.Success("若此邮箱已注册，将收到导出验证码，请检查收件箱。", new { RequestId = requestId, RetryAfter = 60 });
     }
 
@@ -55,7 +55,7 @@ public sealed class GachaWebExportController : ControllerBase
         """)]
     public async Task<IActionResult> VerifyCodeAsync([FromBody] VerifyExportCodeRequest request, CancellationToken cancellationToken)
     {
-        string token = await Service.VerifyCodeAsync(request.RequestId, request.Code, ExportSecurity.GetClientIp(HttpContext, options), cancellationToken).ConfigureAwait(false);
+        string token = await Service.VerifyCodeAsync(request.RequestId, request.Code, ExportSecurity.GetClientIp(HttpContext, options.GachaWebExport), cancellationToken).ConfigureAwait(false);
         return Response<object>.Success("邮箱验证成功", new { Token = token, ExpiresAt = DateTimeOffset.UtcNow.AddSeconds(RedisExportVerificationStore.SessionLifetimeSeconds).ToUnixTimeSeconds() });
     }
 

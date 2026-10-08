@@ -14,6 +14,8 @@ public sealed class ExportTelemetryTests
     [InlineData("https://example.com/gachalog/webexport/verifycode")]
     [InlineData("https://example.com/GachaLog/WebExport/Download")]
     [InlineData("https://example.com/GachaLog/%57ebExport/SendCode")]
+    [InlineData("https://example.com/Accession/ApplyOpenSourceLicense")]
+    [InlineData("https://example.com/Redeem/Use")]
     public void ExportEventsAreDropped(string url)
     {
         SentryEvent sentryEvent = new() { Request = new() { Url = url, Data = "synthetic sensitive body" } };

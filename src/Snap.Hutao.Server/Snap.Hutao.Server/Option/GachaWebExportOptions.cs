@@ -14,10 +14,4 @@ public sealed class GachaWebExportOptions
     public string[] AllowedHostnames { get; set; } = [];
 
     public string[] TrustedProxies { get; set; } = [];
-
-    public bool IsAvailable => Enabled
-        && !string.IsNullOrWhiteSpace(SiteKey)
-        && !string.IsNullOrWhiteSpace(SecretKey)
-        && AllowedHostnames.Length > 0
-        && AllowedHostnames.All(host => Uri.CheckHostName(host) != UriHostNameType.Unknown);
 }

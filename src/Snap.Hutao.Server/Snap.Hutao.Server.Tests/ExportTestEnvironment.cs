@@ -11,6 +11,7 @@ using Snap.Hutao.Server.Model.GachaLog.WebExport;
 using Snap.Hutao.Server.Model.Metadata;
 using Snap.Hutao.Server.Option;
 using Snap.Hutao.Server.Service.GachaLog.WebExport;
+using Snap.Hutao.Server.Service.Turnstile;
 using System.Net;
 
 namespace Snap.Hutao.Server.Tests;
@@ -165,8 +166,11 @@ internal sealed class TestTurnstileHandler : HttpMessageHandler
 {
     public string Payload { get; set; } = """{"success":true,"hostname":"export.example.com","action":"gacha_export"}""";
 
+    public int Calls { get; private set; }
+
     protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
     {
+        Calls++;
         return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(Payload) });
     }
 }

@@ -10,12 +10,12 @@ namespace Snap.Hutao.Server.Controller.Filter;
 
 public sealed class WebExportFilter : IAsyncActionFilter, IOrderedFilter
 {
-    private readonly GachaWebExportOptions options;
+    private readonly AppOptions options;
     private readonly ILogger<WebExportFilter> logger;
 
     public WebExportFilter(AppOptions appOptions, ILogger<WebExportFilter> logger)
     {
-        options = appOptions.GachaWebExport;
+        options = appOptions;
         this.logger = logger;
     }
 
@@ -26,7 +26,7 @@ public sealed class WebExportFilter : IAsyncActionFilter, IOrderedFilter
         HttpResponse response = context.HttpContext.Response;
         response.Headers.CacheControl = "no-store";
         response.Headers.Pragma = "no-cache";
-        if (!options.IsAvailable && context.ActionDescriptor.RouteValues["action"] != "Config")
+        if (!options.IsGachaWebExportAvailable && context.ActionDescriptor.RouteValues["action"] != "Config")
         {
             context.Result = Error(503, ReturnCode.GachaLogServiceNotAllowed, "网页导出服务暂未开放。");
             return;

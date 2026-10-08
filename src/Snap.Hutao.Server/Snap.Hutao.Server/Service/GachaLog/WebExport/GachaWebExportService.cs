@@ -8,6 +8,7 @@ using Snap.Hutao.Server.Model.GachaLog.WebExport;
 using Snap.Hutao.Server.Model.Metadata;
 using Snap.Hutao.Server.Model.Response;
 using Snap.Hutao.Server.Option;
+using Snap.Hutao.Server.Service.Turnstile;
 using System.Globalization;
 using System.Security.Cryptography;
 
@@ -20,7 +21,7 @@ public sealed class GachaWebExportService
     private readonly IExportVerificationStore store;
     private readonly IGachaExportMailer mailer;
     private readonly TurnstileService turnstile;
-    private readonly GachaWebExportOptions options;
+    private readonly AppOptions options;
 
     public GachaWebExportService(AppDbContext context, ILookupNormalizer normalizer, IExportVerificationStore store, IGachaExportMailer mailer, TurnstileService turnstile, AppOptions options)
     {
@@ -29,20 +30,25 @@ public sealed class GachaWebExportService
         this.store = store;
         this.mailer = mailer;
         this.turnstile = turnstile;
-        this.options = options.GachaWebExport;
+        this.options = options;
     }
 
     public async Task<string> SendCodeAsync(string email, string turnstileToken, string ip, CancellationToken cancellationToken)
     {
+        if (!options.IsGachaWebExportAvailable)
+        {
+            throw new WebExportException(503, ReturnCode.GachaLogServiceNotAllowed, "网页导出服务暂未开放。");
+        }
+
         email = email.Trim();
         if (!new EmailAddressAttribute().IsValid(email) || email.Length > 254)
         {
             throw new WebExportException(400, ReturnCode.InvalidUserName, "请输入有效的邮箱地址。");
         }
 
-        if (!await turnstile.VerifyAsync(turnstileToken, cancellationToken).ConfigureAwait(false))
+        if (!await turnstile.VerifyAsync(turnstileToken, TurnstileService.GachaExportAction, cancellationToken).ConfigureAwait(false))
         {
-            throw new WebExportException(400, ReturnCode.ReCaptchaVerifyFailed, "人机验证失败，请重新完成验证。");
+            throw new WebExportException(400, ReturnCode.CaptchaVerifyFailed, "人机验证失败，请重新完成验证。");
         }
 
         string normalizedEmail = normalizer.NormalizeName(email)!;
@@ -50,7 +56,7 @@ public sealed class GachaWebExportService
         ExportIdentity? identity = user is null ? null : new(user.Id, normalizedEmail);
         string requestId = ExportSecurity.CreateToken();
         string code = RandomNumberGenerator.GetInt32(1000000).ToString("D6", CultureInfo.InvariantCulture);
-        int retryAfter = await store.ReserveSendAsync(normalizedEmail, ip, requestId, ExportSecurity.HashCode(options.SecretKey, requestId, code), identity).ConfigureAwait(false);
+        int retryAfter = await store.ReserveSendAsync(normalizedEmail, ip, requestId, ExportSecurity.HashCode(options.GetTurnstileOptions().SecretKey, requestId, code), identity).ConfigureAwait(false);
         if (retryAfter > 0)
         {
             throw new WebExportException(429, ReturnCode.VerifyCodeTooFrequently, "发送请求过于频繁，请稍后重试。", retryAfter);
@@ -76,7 +82,7 @@ public sealed class GachaWebExportService
 
     public async Task<string> VerifyCodeAsync(string requestId, string code, string ip, CancellationToken cancellationToken)
     {
-        ExportIdentity? identity = await store.ConsumeCodeAsync(requestId, ExportSecurity.HashCode(options.SecretKey, requestId, code), ip).ConfigureAwait(false);
+        ExportIdentity? identity = await store.ConsumeCodeAsync(requestId, ExportSecurity.HashCode(options.GetTurnstileOptions().SecretKey, requestId, code), ip).ConfigureAwait(false);
         if (identity is null || !await UserExistsAsync(identity, cancellationToken).ConfigureAwait(false))
         {
             throw new WebExportException(400, ReturnCode.VerifyCodeNotAllowed, "验证码无效或已过期，请检查验证码或重新发送。");

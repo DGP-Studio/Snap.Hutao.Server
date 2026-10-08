@@ -12,7 +12,19 @@ public sealed class WebExportDocumentationFilter : IOperationFilter
 {
     public void Apply(OpenApiOperation operation, OperationFilterContext context)
     {
-        if (context.ApiDescription.ActionDescriptor is not ControllerActionDescriptor action || action.ControllerTypeInfo.AsType() != typeof(GachaWebExportController))
+        if (context.ApiDescription.ActionDescriptor is not ControllerActionDescriptor action)
+        {
+            return;
+        }
+
+        if (action.ControllerTypeInfo.AsType() == typeof(TurnstileController) || action.ControllerTypeInfo.AsType() == typeof(RedeemController))
+        {
+            // Public configuration and anonymous redemption do not require a passport Bearer token.
+            operation.Security = [];
+            return;
+        }
+
+        if (action.ControllerTypeInfo.AsType() != typeof(GachaWebExportController))
         {
             return;
         }

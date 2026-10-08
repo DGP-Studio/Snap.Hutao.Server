@@ -29,6 +29,9 @@ public static class ExportTelemetry
             request.Headers.Remove(header);
         }
 
-        return Uri.UnescapeDataString(request.Url ?? string.Empty).Contains("/GachaLog/WebExport", StringComparison.OrdinalIgnoreCase);
+        string url = Uri.UnescapeDataString(request.Url ?? string.Empty);
+        return url.Contains("/GachaLog/WebExport", StringComparison.OrdinalIgnoreCase)
+            || url.Contains("/Accession/ApplyOpenSourceLicense", StringComparison.OrdinalIgnoreCase)
+            || url.Contains("/Redeem/Use", StringComparison.OrdinalIgnoreCase);
     }
 }

@@ -38,8 +38,10 @@
 ## 云端祈愿记录网页导出
 
 - 页面入口为 `/gacha-export.html`，接口位于 `/GachaLog/WebExport`，相关服务在 `Service/GachaLog/WebExport`。页面查询的是胡桃账号已上传的原神数据，不访问客户端本地记录或米游社。
+- Turnstile 容器使用 `turnstile-widget`，不得使用 `id="turnstile"`：浏览器的具名 DOM 属性会冒充尚未加载的 `window.turnstile`。必须等待 SDK 的 onload 回调且确认 API 方法存在后才能渲染；配置与 SDK 的加载顺序均需覆盖。页面品牌图使用与主页相同的 `/favicon.ico`。
+- 已注册与未注册邮箱的发送成功响应必须保持相同状态码、提示和数据结构，均返回随机请求标识及重发等待时间。未注册邮箱同样执行验证码限流，但不调用邮件服务；错误验证码的响应不得透露账号是否存在。
 - 网页导出允许服务到期账号取回尚存的数据，包括被排除出统计的 UID；不要给新接口加 `ValidateGachaLogPermission`，也不要改变现有客户端接口权限。
-- 默认关闭功能。在现有配置的 `App:GachaWebExport` 中设置 `Enabled`、`SiteKey`、`SecretKey`、`AllowedHostnames`；配置缺失时拒绝发送和导出。`AllowedHostnames` 是精确域名数组，不包含协议、端口或通配符。Secret Key 使用环境变量 `App__GachaWebExport__SecretKey` 或部署侧秘密配置，禁止写入仓库。
+- 默认关闭导出功能，通过 `App:GachaWebExport:Enabled` 启用。三个网页共用下述 `App:Turnstile` 配置；配置缺失时拒绝发送和导出。原有 `App:GachaWebExport` 的密钥与允许域名仅作为未设置统一配置时的兼容来源。
 - `TrustedProxies` 默认空数组，可配置实际入口代理的 IP 或 CIDR。仅可信代理提供的单个 `X-Real-IP` 用于限流；入口代理必须覆盖该请求头，不能透传用户提供的值。未配置时使用连接来源 IP，代理后方的访问者会共用代理 IP 配额。
 - Redis 使用现有 `App:RedisAddress`、数据库 15 与 `{gacha-web-export}:` 独立前缀。验证码有效期 10 分钟，重发间隔 60 秒，错误 5 次失效；发送限制为每邮箱每小时 5 次、每 IP 每小时 20 次，验证限制为每 IP 每分钟 10 次。邮件复用现有 SMTP 配置。
 - 导出会话有效期 15 分钟，浏览器仅在内存中保存，通过 `X-Gacha-Export-Token` 传递，不能用于其他账号接口。邮箱存放在 `UserName`，按 Identity 规范化用户名查询，不按 `Email` 查询。邮箱改变或账号删除后撤销会话。
@@ -53,4 +55,25 @@
 - 在 WSL 中运行临时 Docker 服务时，保持前台 WSL 进程直到测试结束，避免发行版空闲退出导致容器被停止。MySQL 初始化阶段的 Unix socket 可以提前响应，应使用 `mysqladmin ping -h 127.0.0.1 --protocol=tcp` 确认正式 TCP 服务就绪。
 - 可额外传入 `-p:HutaoClientSourceRoot=<Snap.Hutao 客户端 src/Snap.Hutao/Snap.Hutao 的绝对路径>`，使用 .NET 10 SDK 的 C# 14 编译客户端原始 JSON 模型、转换器、版本分发及导入逻辑，运行实际客户端代码的兼容测试。仅 UI 元数据、生成构造函数、调度和仓库 IO 使用测试适配器，不修改客户端仓库。
 - 浏览器测试在测试项目的 `browser` 目录：安装 npm 依赖并执行 `npx playwright install chromium` 后运行 `npm test`。截图写入仓库 `output/playwright`。测试以本地静态服务器、模拟邮件/API/Turnstile 校验 UI 状态，不代表生产 CAPTCHA 或 SMTP 已完成验收。
-- 上线前配置真实域名、Turnstile 与 SMTP，用真实邮箱完成发送、验证、下载及重新导入客户端的端到端验收。不需要修改或关闭现有 reCAPTCHA 流程。
+- 上线前配置真实域名、Turnstile 与 SMTP，用真实邮箱完成发送、验证、下载及重新导入客户端的端到端验收。
+
+## 网页统一 Turnstile
+
+- `/index.html`、`/redeem.html`、`/gacha-export.html` 均使用 Turnstile，不再使用 Google reCAPTCHA。服务端校验在 `Service/Turnstile/TurnstileService.cs`；普通表单脚本在 `wwwroot/js/turnstile-form.js`。
+- 统一配置为 `App:Turnstile:SiteKey`、`SecretKey`、`AllowedHostnames`，允许域名精确匹配浏览器访问域名，不带协议、端口、路径或通配符。密钥须来自同一 Cloudflare Widget；Secret Key 仅通过部署侧秘密配置注入。
+- `App:Turnstile` 任意字段已设置时，整组统一配置优先，不能将缺失字段与旧配置混用。整组未配置时兼容 `App:GachaWebExport` 的 SiteKey、SecretKey、AllowedHostnames；此兼容来源不受导出 Enabled 开关影响。配置修改后重启应用。
+- `GET /Turnstile/Config` 无需登录，仅返回 Enabled 与公开 SiteKey，不访问数据库；许可证申请与兑换不依赖导出开关。导出页仍使用自身 Config 接口检查导出是否启用。
+- 固定 action 分别为 `license_application`、`redeem`、`gacha_export`；服务端必须检查成功状态、域名及当前操作的 action，令牌不能跨操作混用。超时、网络故障、缺失配置均拒绝通过。不得缓存或代理 Cloudflare 的 `api.js`。
+- 匿名 `/Redeem/Use` 必须提供 username、code、Token；原来发送的 Token 被忽略，现在必须是真实有效的 Turnstile 令牌。这是匿名兑换调用方需要同步升级的接口变化。已登录客户端省略 username，以有效 Bearer 凭证为自己的账号兑换时无需 CAPTCHA；不得仅凭请求头存在就跳过校验。许可证申请保留原来的 Token 字段并改为接收 Turnstile 令牌。返回码 515001 保持不变。
+- Sentry 丢弃导出、许可证申请、兑换接口的事件与事务，避免记录令牌。不得在服务端日志中写入令牌或密钥。
+- 环境变量配置示例（填入实际值，不要将密钥写入仓库）：
+
+  ```dotenv
+  App__Turnstile__SiteKey=<Site Key>
+  App__Turnstile__SecretKey=<Secret Key>
+  App__Turnstile__AllowedHostnames__0=<实际网页域名>
+  App__GachaWebExport__Enabled=true
+  ```
+
+- Docker Compose 需要使用 `environment` 或 `env_file` 将环境变量注入应用；仅挂载 `.env` 文件不会被应用读取。保留现有 SMTP、Redis 与可信代理配置，无数据库迁移。`App:ReCaptchaKey` 已停用，可以从部署配置移除。
+- `browser/turnstile-forms.cjs` 覆盖普通表单的提交、重复点击、失败重试及 SDK 加载顺序；这些测试使用模拟 API/SDK，并不验证生产 Cloudflare、SMTP 或 Bootstrap CDN。Playwright 开启路由时会自动中止 `/favicon.ico` 请求，导出页面测试使用相同资源加查询参数避免测试工具误判，生产地址保持不变。

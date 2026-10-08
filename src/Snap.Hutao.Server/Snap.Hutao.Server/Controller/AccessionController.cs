@@ -5,6 +5,7 @@ using Snap.Hutao.Server.Controller.Filter;
 using Snap.Hutao.Server.Model.OpenSource;
 using Snap.Hutao.Server.Model.Response;
 using Snap.Hutao.Server.Service.Licensing;
+using Swashbuckle.AspNetCore.Annotations;
 
 namespace Snap.Hutao.Server.Controller;
 
@@ -21,12 +22,17 @@ public sealed class AccessionController : ControllerBase
     }
 
     [HttpPost("ApplyOpenSourceLicense")]
-    public async Task<IActionResult> ApplyOpenSourceLicenseAsync([FromBody] LicenseApplication info)
+    [SwaggerOperation(Summary = "申请开源开发者许可证", Description = """
+        UserName：胡桃账号邮箱。ProjectUrl：维护的开源项目地址。Token：本次 Turnstile 验证令牌，action 为 license_application。
+        每次提交后须重新完成人机验证。成功提交后请等待邮件答复。
+        """)]
+    public async Task<IActionResult> ApplyOpenSourceLicenseAsync([FromBody] LicenseApplication info, CancellationToken cancellationToken)
     {
-        return await accessionService.ProcessApplicationAsync(info).ConfigureAwait(false) switch
+        Response.Headers.CacheControl = "no-store";
+        return await accessionService.ProcessApplicationAsync(info, cancellationToken).ConfigureAwait(false) switch
         {
             ApplicationProcessResult.Ok => Model.Response.Response.Success("申请成功，请耐心等待"),
-            ApplicationProcessResult.ReCaptchaVerificationFailed => Model.Response.Response.Fail(ReturnCode.ReCaptchaVerifyFailed, "申请失败，reCAPTCHA 验证失败"),
+            ApplicationProcessResult.TurnstileVerificationFailed => Model.Response.Response.Fail(ReturnCode.CaptchaVerifyFailed, "申请失败，人机验证失败，请重新完成验证"),
             ApplicationProcessResult.UsetNotExists => Model.Response.Response.Fail(ReturnCode.UserNameNotExists, "申请失败，账户不存在"),
             ApplicationProcessResult.AlreadyApplied => Model.Response.Response.Fail(ReturnCode.AlreadyAppliedForLicense, "申请成功，请勿重复申请"),
             _ => throw new InvalidOperationException(),
@@ -34,6 +40,7 @@ public sealed class AccessionController : ControllerBase
     }
 
     [HttpGet("ApproveOpenSourceLicense")]
+    [SwaggerOperation(Summary = "批准开源开发者许可证申请", Description = "userName：申请账号。code：审批邮件中的批准凭证。仅供收到审批邮件的维护人员使用。")]
     public async Task<IActionResult> ApproveOpenSourceLicenseAsync([FromQuery] string userName, [FromQuery] string code)
     {
         if (string.IsNullOrEmpty(userName) || string.IsNullOrEmpty(code))

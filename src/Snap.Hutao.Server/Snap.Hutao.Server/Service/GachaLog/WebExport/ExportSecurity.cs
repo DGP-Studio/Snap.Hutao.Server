@@ -10,7 +10,6 @@ namespace Snap.Hutao.Server.Service.GachaLog.WebExport;
 public static class ExportSecurity
 {
     public const string TokenHeader = "X-Gacha-Export-Token";
-    public const string TurnstileAction = "gacha_export";
 
     public static string CreateToken()
     {

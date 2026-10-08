@@ -6,7 +6,7 @@ namespace Snap.Hutao.Server.Service.Licensing;
 public enum ApplicationProcessResult
 {
     Ok,
-    ReCaptchaVerificationFailed,
+    TurnstileVerificationFailed,
     UsetNotExists,
     AlreadyApplied,
 }

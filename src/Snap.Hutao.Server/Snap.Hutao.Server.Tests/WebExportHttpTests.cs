@@ -24,6 +24,59 @@ namespace Snap.Hutao.Server.Tests;
 public sealed class WebExportHttpTests
 {
     [Fact]
+    public async Task RegisteredAndUnknownEmailsReturnTheSamePublicResponseWithoutMailingUnknownAccounts()
+    {
+        using ExportTestEnvironment registered = new();
+        using ExportTestEnvironment unknown = new();
+        unknown.Mailer.Fail = true;
+        using TestServer registeredServer = CreateServer(registered);
+        using TestServer unknownServer = CreateServer(unknown);
+        using HttpClient registeredClient = registeredServer.CreateClient();
+        using HttpClient unknownClient = unknownServer.CreateClient();
+        using HttpResponseMessage knownSend = await registeredClient.PostAsJsonAsync("/GachaLog/WebExport/SendCode", new { Email = "owner@example.com", TurnstileToken = "synthetic-turnstile-token" });
+        using HttpResponseMessage unknownSend = await unknownClient.PostAsJsonAsync("/GachaLog/WebExport/SendCode", new { Email = "unknown@example.com", TurnstileToken = "synthetic-turnstile-token" });
+        Assert.Equal(HttpStatusCode.OK, knownSend.StatusCode);
+        Assert.Equal(knownSend.StatusCode, unknownSend.StatusCode);
+        Assert.Equal("no-store", unknownSend.Headers.CacheControl?.ToString());
+        JsonElement knownBody = await ReadAsync(knownSend);
+        JsonElement unknownBody = await ReadAsync(unknownSend);
+        Assert.Equal(0, unknownBody.GetProperty("retcode").GetInt32());
+        Assert.Equal(knownBody.GetProperty("message").GetString(), unknownBody.GetProperty("message").GetString());
+        JsonElement knownData = knownBody.GetProperty("data");
+        JsonElement unknownData = unknownBody.GetProperty("data");
+        Assert.Equal(knownData.EnumerateObject().Select(property => property.Name), unknownData.EnumerateObject().Select(property => property.Name));
+        Assert.Equal(60, unknownData.GetProperty("RetryAfter").GetInt32());
+        Assert.Equal(knownData.GetProperty("RetryAfter").GetInt32(), unknownData.GetProperty("RetryAfter").GetInt32());
+        Assert.True(ExportSecurity.IsToken(unknownData.GetProperty("RequestId").GetString()));
+        Assert.NotNull(registered.Mailer.Code);
+        Assert.Null(unknown.Mailer.Code);
+        Assert.Null(unknown.Mailer.Address);
+
+        string wrongCode = registered.Mailer.Code == "000000" ? "000001" : "000000";
+        using HttpResponseMessage knownVerify = await registeredClient.PostAsJsonAsync("/GachaLog/WebExport/VerifyCode", new { RequestId = knownData.GetProperty("RequestId").GetString(), Code = wrongCode });
+        using HttpResponseMessage unknownVerify = await unknownClient.PostAsJsonAsync("/GachaLog/WebExport/VerifyCode", new { RequestId = unknownData.GetProperty("RequestId").GetString(), Code = wrongCode });
+        Assert.Equal(HttpStatusCode.BadRequest, knownVerify.StatusCode);
+        Assert.Equal(knownVerify.StatusCode, unknownVerify.StatusCode);
+        Assert.Equal(await knownVerify.Content.ReadAsStringAsync(), await unknownVerify.Content.ReadAsStringAsync());
+    }
+
+    [Theory]
+    [InlineData("owner@example.com")]
+    [InlineData("unknown@example.com")]
+    public async Task SendRateLimitDoesNotDependOnAccountExistence(string email)
+    {
+        using ExportTestEnvironment environment = new();
+        environment.Store.RetryAfter = 60;
+        using TestServer server = CreateServer(environment);
+        using HttpClient client = server.CreateClient();
+        using HttpResponseMessage response = await client.PostAsJsonAsync("/GachaLog/WebExport/SendCode", new { Email = email, TurnstileToken = "synthetic-turnstile-token" });
+        Assert.Equal(HttpStatusCode.TooManyRequests, response.StatusCode);
+        Assert.Equal("60", response.Headers.GetValues("Retry-After").Single());
+        Assert.Equal("发送请求过于频繁，请稍后重试。", (await ReadAsync(response)).GetProperty("message").GetString());
+        Assert.Null(environment.Mailer.Code);
+    }
+
+    [Fact]
     public async Task HttpEmailFlowDownloadsAttachmentAndCannotAuthorizeClientApis()
     {
         using ExportTestEnvironment environment = new();
