@@ -5,6 +5,8 @@ namespace Snap.Hutao.Server.Option;
 
 public sealed class AppOptions
 {
+    public GachaWebExportOptions GachaWebExport { get; set; } = new();
+
     public string JwtRaw { get; set; } = default!;
 
     public string MailerSecret { get; set; } = default!;

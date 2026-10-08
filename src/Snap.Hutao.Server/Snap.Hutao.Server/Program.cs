@@ -26,6 +26,7 @@ using Snap.Hutao.Server.Service.Distribution;
 using Snap.Hutao.Server.Service.Expire;
 using Snap.Hutao.Server.Service.GachaLog;
 using Snap.Hutao.Server.Service.GachaLog.Statistics;
+using Snap.Hutao.Server.Service.GachaLog.WebExport;
 using Snap.Hutao.Server.Service.Github;
 using Snap.Hutao.Server.Service.Legacy;
 using Snap.Hutao.Server.Service.Legacy.PizzaHelper;
@@ -53,6 +54,10 @@ public static class Program
             options.Dsn = "http://7de19654a539bfdd56a798ce89e85137@host.docker.internal:9510/7";
             options.TracesSampleRate = 1D;
             options.SendDefaultPii = true;
+
+            // Export credentials and email verification must never enter error or trace payloads.
+            options.SetBeforeSend(ExportTelemetry.FilterEvent);
+            options.SetBeforeSendTransaction(ExportTelemetry.FilterTransaction);
         });
 
         appBuilder.Services.AddSentryTunneling();
@@ -113,6 +118,7 @@ public static class Program
             .AddScoped<AnnouncementService>()
             .AddScoped<DistributionService>()
             .AddScoped<GachaLogService>()
+            .AddScoped<GachaWebExportService>()
             .AddScoped<GithubService>()
             .AddKeyedScoped<IOAuthProvider, GithubService>(OAuthProviderKind.Github)
             .AddScoped<PassportService>()
@@ -129,6 +135,8 @@ public static class Program
             .AddSingleton<IAuthorizationMiddlewareResultHandler, ResponseAuthorizationMiddlewareResultHandler>()
             .AddSingleton<IRankService, RankService>()
             .AddSingleton<MailService>()
+            .AddSingleton<IGachaExportMailer>(provider => provider.GetRequiredService<MailService>())
+            .AddSingleton<IExportVerificationStore, RedisExportVerificationStore>()
             .AddSingleton<ISentryUserFactory, SentryUserFactory>()
             .AddSingleton(appOptions)
             .AddSwaggerGen(options =>
@@ -169,6 +177,7 @@ public static class Program
 
                 options.IncludeXmlComments(Path.Combine(AppContext.BaseDirectory, "Snap.Hutao.Server.xml"));
                 options.EnableAnnotations();
+                options.OperationFilter<WebExportDocumentationFilter>();
             })
             .AddTransient<GachaLogStatisticsRefreshJob>()
             .AddTransient<GachaLogStatisticsService>()
@@ -182,7 +191,10 @@ public static class Program
             .AddTransient<SpiralAbyssRecordCleanJob>()
             .AddTransient<ValidateCdnPermission>()
             .AddTransient<ValidateGachaLogPermission>()
+            .AddTransient<WebExportFilter>()
             .AddTransient<ValidateMaintainPermission>();
+
+        services.AddHttpClient<TurnstileService>();
 
         // Authentication
         services
@@ -250,6 +262,18 @@ public static class Program
         // https://learn.microsoft.com/zh-cn/aspnet/core/fundamentals/middleware/#middleware-order
         // ExceptionHandler
         app.UseExceptionHandler();
+
+        // Also cover validation/body-limit errors before controller action filters execute.
+        app.Use(async (context, next) =>
+        {
+            if (context.Request.Path.StartsWithSegments("/GachaLog/WebExport", StringComparison.OrdinalIgnoreCase))
+            {
+                context.Response.Headers.CacheControl = "no-store";
+                context.Response.Headers.Pragma = "no-cache";
+            }
+
+            await next(context).ConfigureAwait(false);
+        });
 
         // HSTS
         // HttpsRedirection

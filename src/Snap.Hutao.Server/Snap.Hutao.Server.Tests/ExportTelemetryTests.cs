@@ -1,0 +1,33 @@
+// Copyright (c) DGP Studio. All rights reserved.
+// Licensed under the MIT license.
+
+using Sentry;
+using Snap.Hutao.Server.Service.GachaLog.WebExport;
+using Xunit;
+
+namespace Snap.Hutao.Server.Tests;
+
+public sealed class ExportTelemetryTests
+{
+    [Theory]
+    [InlineData("https://example.com/GachaLog/WebExport/SendCode")]
+    [InlineData("https://example.com/gachalog/webexport/verifycode")]
+    [InlineData("https://example.com/GachaLog/WebExport/Download")]
+    [InlineData("https://example.com/GachaLog/%57ebExport/SendCode")]
+    public void ExportEventsAreDropped(string url)
+    {
+        SentryEvent sentryEvent = new() { Request = new() { Url = url, Data = "synthetic sensitive body" } };
+        Assert.Null(ExportTelemetry.FilterEvent(sentryEvent));
+    }
+
+    [Fact]
+    public void OtherEventsRemainButExportHeaderIsRemovedCaseInsensitively()
+    {
+        SentryEvent sentryEvent = new() { Request = new() { Url = "https://example.com/other" } };
+        sentryEvent.Request.Headers["x-gacha-export-token"] = "synthetic-test-credential";
+        sentryEvent.Request.Headers["Accept"] = "application/json";
+        Assert.Same(sentryEvent, ExportTelemetry.FilterEvent(sentryEvent));
+        Assert.Single(sentryEvent.Request.Headers);
+        Assert.True(sentryEvent.Request.Headers.ContainsKey("Accept"));
+    }
+}

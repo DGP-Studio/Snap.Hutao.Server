@@ -1,0 +1,6 @@
+{
+  "name": "hutao-web-export-browser-tests",
+  "private": true,
+  "scripts": { "test": "node web-export.cjs" },
+  "devDependencies": { "playwright": "1.62.1" }
+}
