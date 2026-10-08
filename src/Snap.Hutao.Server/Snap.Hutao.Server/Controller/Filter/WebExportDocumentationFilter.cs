@@ -1,0 +1,34 @@
+// Copyright (c) DGP Studio. All rights reserved.
+// Licensed under the MIT license.
+
+using Microsoft.AspNetCore.Mvc.Controllers;
+using Microsoft.OpenApi.Models;
+using Snap.Hutao.Server.Service.GachaLog.WebExport;
+using Swashbuckle.AspNetCore.SwaggerGen;
+
+namespace Snap.Hutao.Server.Controller.Filter;
+
+public sealed class WebExportDocumentationFilter : IOperationFilter
+{
+    public void Apply(OpenApiOperation operation, OperationFilterContext context)
+    {
+        if (context.ApiDescription.ActionDescriptor is not ControllerActionDescriptor action || action.ControllerTypeInfo.AsType() != typeof(GachaWebExportController))
+        {
+            return;
+        }
+
+        // This group uses an export-only header instead of the global passport Bearer requirement.
+        operation.Security = [];
+        if (action.ActionName is "Entries" or "Download" or "Logout")
+        {
+            operation.Parameters.Add(new()
+            {
+                Name = ExportSecurity.TokenHeader,
+                In = ParameterLocation.Header,
+                Required = action.ActionName != "Logout",
+                Description = "邮箱验证成功后取得的导出凭证，有效期 15 分钟。",
+                Schema = new() { Type = "string" },
+            });
+        }
+    }
+}

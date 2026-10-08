@@ -1,0 +1,34 @@
+// Copyright (c) DGP Studio. All rights reserved.
+// Licensed under the MIT license.
+
+using Sentry;
+
+namespace Snap.Hutao.Server.Service.GachaLog.WebExport;
+
+public static class ExportTelemetry
+{
+    public static SentryEvent? FilterEvent(SentryEvent sentryEvent)
+    {
+        return FilterRequest(sentryEvent.Request) ? null : sentryEvent;
+    }
+
+    public static SentryTransaction? FilterTransaction(SentryTransaction transaction)
+    {
+        return FilterRequest(transaction.Request) ? null : transaction;
+    }
+
+    private static bool FilterRequest(SentryRequest? request)
+    {
+        if (request is null)
+        {
+            return false;
+        }
+
+        foreach (string header in request.Headers.Keys.Where(key => string.Equals(key, ExportSecurity.TokenHeader, StringComparison.OrdinalIgnoreCase)).ToArray())
+        {
+            request.Headers.Remove(header);
+        }
+
+        return Uri.UnescapeDataString(request.Url ?? string.Empty).Contains("/GachaLog/WebExport", StringComparison.OrdinalIgnoreCase);
+    }
+}

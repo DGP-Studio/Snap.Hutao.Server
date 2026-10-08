@@ -1,0 +1,13 @@
+<Project>
+  <!-- Optional: compile the current client's actual parser and import logic without its Windows UI. -->
+  <PropertyGroup Condition="Exists('$(HutaoClientSourceRoot)/Service/UIGF/UIGFService.cs')">
+    <DefineConstants>$(DefineConstants);HUTAO_CLIENT_SOURCE</DefineConstants>
+    <LangVersion>14.0</LangVersion>
+  </PropertyGroup>
+  <ItemGroup Condition="Exists('$(HutaoClientSourceRoot)/Service/UIGF/UIGFService.cs')">
+    <Compile Include="$(HutaoClientSourceRoot)/Model/InterChange/GachaLog/UIGF*.cs" Link="Client/Model/%(Filename)%(Extension)" />
+    <Compile Include="$(HutaoClientSourceRoot)/Model/InterChange/GachaLog/Hk4eItem.cs;$(HutaoClientSourceRoot)/Model/Entity/GachaItem.cs;$(HutaoClientSourceRoot)/Model/Entity/GachaArchive.cs;$(HutaoClientSourceRoot)/Web/Hoyolab/Hk4e/Event/GachaInfo/GachaType.cs" Link="Client/Model/%(Filename)%(Extension)" />
+    <Compile Include="$(HutaoClientSourceRoot)/Core/Text/Json/JsonOptions.cs;$(HutaoClientSourceRoot)/Core/Text/Json/JsonTypeInfoResolvers.cs;$(HutaoClientSourceRoot)/Core/Text/Json/Annotation/JsonEnumHandling*.cs;$(HutaoClientSourceRoot)/Core/Text/Json/Converter/SimpleDateTimeConverter.cs;$(HutaoClientSourceRoot)/Core/Text/Json/Converter/UnsafeEnumConverter.cs;$(HutaoClientSourceRoot)/Core/Text/Json/Converter/InternStringConverter.cs" Link="Client/Json/%(Filename)%(Extension)" />
+    <Compile Include="$(HutaoClientSourceRoot)/Service/UIGF/UIGFService.cs;$(HutaoClientSourceRoot)/Service/UIGF/UIGFVersion.cs;$(HutaoClientSourceRoot)/Service/UIGF/UIGFImportOptions.cs;$(HutaoClientSourceRoot)/Service/UIGF/UIGFExportOptions.cs;$(HutaoClientSourceRoot)/Service/UIGF/IUIGFService.cs;$(HutaoClientSourceRoot)/Service/UIGF/IUIGFImportService.cs;$(HutaoClientSourceRoot)/Service/UIGF/IUIGFExportService.cs;$(HutaoClientSourceRoot)/Service/UIGF/AbstractUIGF40ImportService.cs" Link="Client/Import/%(Filename)%(Extension)" />
+  </ItemGroup>
+</Project>
