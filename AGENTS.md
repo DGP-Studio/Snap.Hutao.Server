@@ -62,6 +62,7 @@
 - `/index.html`、`/redeem.html`、`/gacha-export.html` 均使用 Turnstile，不再使用 Google reCAPTCHA。服务端校验在 `Service/Turnstile/TurnstileService.cs`；普通表单脚本在 `wwwroot/js/turnstile-form.js`。
 - 统一配置为 `App:Turnstile:SiteKey`、`SecretKey`、`AllowedHostnames`，允许域名精确匹配浏览器访问域名，不带协议、端口、路径或通配符。密钥须来自同一 Cloudflare Widget；Secret Key 仅通过部署侧秘密配置注入。
 - `App:Turnstile` 任意字段已设置时，整组统一配置优先，不能将缺失字段与旧配置混用。整组未配置时兼容 `App:GachaWebExport` 的 SiteKey、SecretKey、AllowedHostnames；此兼容来源不受导出 Enabled 开关影响。配置修改后重启应用。
+- Turnstile 使用 `appearance: interaction-only`，只有 Cloudflare 要求交互验证时才占用可见页面空间；页面容器仍保留 65px 高度，避免交互验证出现时内容突跳。
 - `GET /Turnstile/Config` 无需登录，仅返回 Enabled 与公开 SiteKey，不访问数据库；许可证申请与兑换不依赖导出开关。导出页仍使用自身 Config 接口检查导出是否启用。
 - 固定 action 分别为 `license_application`、`redeem`、`gacha_export`；服务端必须检查成功状态、域名及当前操作的 action，令牌不能跨操作混用。超时、网络故障、缺失配置均拒绝通过。不得缓存或代理 Cloudflare 的 `api.js`。
 - 匿名 `/Redeem/Use` 必须提供 username、code、Token；原来发送的 Token 被忽略，现在必须是真实有效的 Turnstile 令牌。这是匿名兑换调用方需要同步升级的接口变化。已登录客户端省略 username，以有效 Bearer 凭证为自己的账号兑换时无需 CAPTCHA；不得仅凭请求头存在就跳过校验。许可证申请保留原来的 Token 字段并改为接收 Turnstile 令牌。返回码 515001 保持不变。

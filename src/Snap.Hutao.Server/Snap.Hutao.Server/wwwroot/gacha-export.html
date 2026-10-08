@@ -7,6 +7,7 @@
     <meta name="referrer" content="no-referrer">
     <title>云端祈愿记录导出 · 胡桃开放平台</title>
     <link rel="icon" href="/favicon.ico">
+    <link href="/css/turnstile.css" rel="stylesheet">
     <link rel="stylesheet" href="/css/gacha-export.css">
     <script src="/js/gacha-export.js" defer></script>
     <script id="turnstile-script" src="https://challenges.cloudflare.com/turnstile/v0/api.js?onload=gachaTurnstileReady&amp;render=explicit" defer></script>
@@ -37,7 +38,7 @@
                 <form id="send-form">
                     <label for="email">胡桃账号邮箱</label>
                     <input id="email" name="email" type="email" autocomplete="email" maxlength="254" placeholder="name@example.com" required disabled>
-                    <div id="turnstile-widget" aria-label="人机验证"></div>
+                    <div id="turnstile-widget" class="turnstile-widget" aria-label="人机验证"></div>
                     <button id="send" type="submit" disabled>发送验证码</button>
                 </form>
                 <form id="verify-form" hidden>

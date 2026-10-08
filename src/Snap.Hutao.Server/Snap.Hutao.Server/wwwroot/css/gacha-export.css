@@ -29,7 +29,6 @@ input:focus-visible, button:focus-visible, a:focus-visible { outline: 3px solid 
 .secondary { background: transparent; color: #495057; border-color: #adb5bd; }
 .secondary:hover:not(:disabled) { color: white; background: #6c757d; }
 #verify-form { margin-top: 24px; border-top: 1px solid #dee2e6; padding-top: 24px; }
-#turnstile-widget { margin: 4px 0 16px; min-height: 65px; }
 .tools { display: flex; align-items: center; justify-content: space-between; margin: 20px 0 12px; }
 .tools label { margin: 0; }
 input[type=checkbox] { width: 18px; height: 18px; accent-color: #0d6efd; vertical-align: middle; margin: 0 8px 0 0; }

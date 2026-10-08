@@ -42,12 +42,20 @@
 
     function renderTurnstile() {
         if (!turnstileReady || typeof window.turnstile?.render !== 'function' || !available || token) return;
+        const container = byId('turnstile-widget');
+        if (!container) {
+            widget = null;
+            turnstileToken = '';
+            message('人机验证组件未加载，请刷新页面后重试。', true);
+            updateControls();
+            return;
+        }
         if (widget !== null) window.turnstile.remove(widget);
         turnstileToken = '';
         const current = generation;
         const revision = ++widgetRevision;
         widget = window.turnstile.render('#turnstile-widget', {
-            sitekey: siteKey, action: 'gacha_export', size: byId('turnstile-widget').clientWidth < 300 ? 'compact' : 'flexible', language: 'zh-CN',
+            sitekey: siteKey, action: 'gacha_export', size: container.clientWidth < 300 ? 'compact' : 'flexible', appearance: 'interaction-only', language: 'zh-CN',
             callback: value => {
                 if (current !== generation || revision !== widgetRevision || token) return;
                 turnstileToken = value;

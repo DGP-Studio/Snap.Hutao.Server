@@ -32,7 +32,7 @@
             if (widget !== null) window.turnstile.remove(widget);
             widget = window.turnstile.render(container, {
                 sitekey: siteKey, action: form.dataset.action,
-                size: container.clientWidth < 300 ? 'compact' : 'flexible', language: 'zh-CN',
+                size: container.clientWidth < 300 ? 'compact' : 'flexible', appearance: 'interaction-only', language: 'zh-CN',
                 callback: value => {
                     if (current !== revision || busy) return;
                     verificationToken = value;

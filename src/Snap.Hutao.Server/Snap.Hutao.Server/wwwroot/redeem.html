@@ -7,6 +7,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <link rel="icon" href="/favicon.ico">
     <link href="https://cdn.staticfile.org/bootstrap/5.2.3/css/bootstrap.min.css" rel="stylesheet"/>
+    <link href="/css/turnstile.css" rel="stylesheet"/>
     <script src="/js/turnstile-form.js" defer></script>
     <script id="turnstile-script" src="https://challenges.cloudflare.com/turnstile/v0/api.js?onload=hutaoTurnstileReady&amp;render=explicit" defer></script>
 </head>
@@ -44,7 +45,7 @@
                         <input type="text" class="form-control" id="codeInput" name="code" required placeholder="AAAE8424-A614-49A1">
                         <label for="codeInput">兑换码</label>
                     </div>
-                    <div id="turnstile-widget" class="mb-3" aria-label="人机验证"></div>
+                    <div id="turnstile-widget" class="turnstile-widget" aria-label="人机验证"></div>
                     <p id="turnstile-status" role="status" aria-live="polite" class="text-body-secondary small">正在加载人机验证…</p>
                     <button type="submit" disabled id="redeemButton" class="w-100 btn btn-lg btn-primary">兑换</button>
                     <hr class="my-4">
