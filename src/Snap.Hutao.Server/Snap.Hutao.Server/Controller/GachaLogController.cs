@@ -7,6 +7,7 @@ using Snap.Hutao.Server.Model.GachaLog;
 using Snap.Hutao.Server.Model.Metadata;
 using Snap.Hutao.Server.Model.Response;
 using Snap.Hutao.Server.Service.GachaLog;
+using Swashbuckle.AspNetCore.Annotations;
 
 namespace Snap.Hutao.Server.Controller;
 
@@ -61,11 +62,16 @@ public class GachaLogController : ControllerBase
     }
 
     [Authorize]
-    [ServiceFilter(typeof(ValidateGachaLogPermission))]
     [HttpGet("Entries")]
+    [SwaggerOperation(Summary = "列出当前账号的祈愿备份", Description = "使用胡桃通行证 Bearer 凭证。返回当前账号仍保存祈愿记录的 UID 和条数，支持祈愿云服务已到期的账号。")]
     public async Task<IActionResult> GetGachaEntriesAsync()
     {
-        List<GachaEntry> entries = await gachaLogService.GetGachaEntriesForUserAsync(this.GetUserId()).ConfigureAwait(false);
+        if (!this.TryGetUserId(out int userId))
+        {
+            return Model.Response.Response.Fail(ReturnCode.LoginFail, "请先登录或注册胡桃账号", ServerKeys.ServerPassportLoginRequired);
+        }
+
+        List<GachaEntry> entries = await gachaLogService.GetGachaEntriesForUserAsync(userId).ConfigureAwait(false);
         return Response<List<GachaEntry>>.Success("获取 Entry 成功", entries);
     }
 
@@ -79,11 +85,18 @@ public class GachaLogController : ControllerBase
     }
 
     [Authorize]
-    [ServiceFilter(typeof(ValidateGachaLogPermission))]
     [HttpPost("Retrieve")]
+    [SwaggerOperation(Summary = "读取当前账号指定 UID 的祈愿备份", Description = """
+        使用胡桃通行证 Bearer 凭证。Uid 为原神 UID，EndIds 指定各查询卡池的记录 ID 上限，0 表示读取该池的全部记录。
+        仅查询当前账号的记录。祈愿云服务到期后仍可读取保留的备份。
+        """)]
     public async Task<IActionResult> RetrieveAsync([FromBody] UidAndEndIds uidAndEndIds)
     {
-        int userId = this.GetUserId();
+        if (!this.TryGetUserId(out int userId))
+        {
+            return Model.Response.Response.Fail(ReturnCode.LoginFail, "请先登录或注册胡桃账号", ServerKeys.ServerPassportLoginRequired);
+        }
+
         List<SimpleGachaItem> gachaItems = await gachaLogService.GetGachaItemsEarlyThanEndIdsAsync(userId, uidAndEndIds).ConfigureAwait(false);
         return Response<List<SimpleGachaItem>>.Success(userId.ToString(), gachaItems);
     }

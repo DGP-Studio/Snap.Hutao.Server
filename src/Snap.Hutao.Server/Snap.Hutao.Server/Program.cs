@@ -118,7 +118,6 @@ public static class Program
             .AddScoped<AnnouncementService>()
             .AddScoped<DistributionService>()
             .AddScoped<GachaLogService>()
-            .AddScoped<GachaBackupService>()
             .AddScoped<GachaWebExportService>()
             .AddScoped<GithubService>()
             .AddKeyedScoped<IOAuthProvider, GithubService>(OAuthProviderKind.Github)
@@ -266,8 +265,10 @@ public static class Program
         // Also cover validation/body-limit errors before controller action filters execute.
         app.Use(async (context, next) =>
         {
-            if (context.Request.Path.StartsWithSegments("/GachaLog/WebExport", StringComparison.OrdinalIgnoreCase)
-                || context.Request.Path.StartsWithSegments("/GachaLog/Restore", StringComparison.OrdinalIgnoreCase))
+            PathString path = context.Request.Path;
+            if (path.StartsWithSegments("/GachaLog/WebExport", StringComparison.OrdinalIgnoreCase)
+                || path.StartsWithSegments("/GachaLog/Entries", StringComparison.OrdinalIgnoreCase)
+                || path.StartsWithSegments("/GachaLog/Retrieve", StringComparison.OrdinalIgnoreCase))
             {
                 context.Response.OnStarting(() =>
                 {

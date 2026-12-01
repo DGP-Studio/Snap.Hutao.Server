@@ -40,7 +40,7 @@
 - 页面入口为 `/gacha-export.html`，接口位于 `/GachaLog/WebExport`，相关服务在 `Service/GachaLog/WebExport`。页面查询的是胡桃账号已上传的原神数据，不访问客户端本地记录或米游社。
 - Turnstile 容器使用 `turnstile-widget`，不得使用 `id="turnstile"`：浏览器的具名 DOM 属性会冒充尚未加载的 `window.turnstile`。必须等待 SDK 的 onload 回调且确认 API 方法存在后才能渲染；配置与 SDK 的加载顺序均需覆盖。页面品牌图使用与主页相同的 `/favicon.ico`。
 - 已注册与未注册邮箱的发送成功响应必须保持相同状态码、提示和数据结构，均返回随机请求标识及重发等待时间。未注册邮箱同样执行验证码限流，但不调用邮件服务；错误验证码的响应不得透露账号是否存在。
-- 网页导出允许服务到期账号取回尚存的数据，包括被排除出统计的 UID；不要给新接口加 `ValidateGachaLogPermission`，也不要改变现有客户端接口权限。
+- 网页导出允许服务到期账号取回尚存的数据，包括被排除出统计的 UID。桌面接口 `GET /GachaLog/Entries` 与 `POST /GachaLog/Retrieve` 同样允许已登录账号读回自己的现存备份。上传仍通过 `ValidateGachaLogPermission` 检查祈愿云服务权限。
 - 默认关闭导出功能，通过 `App:GachaWebExport:Enabled` 启用。三个网页共用下述 `App:Turnstile` 配置；配置缺失时拒绝发送和导出。原有 `App:GachaWebExport` 的密钥与允许域名仅作为未设置统一配置时的兼容来源。
 - `TrustedProxies` 默认空数组，可配置实际入口代理的 IP 或 CIDR。仅可信代理提供的单个 `X-Real-IP` 用于限流；入口代理必须覆盖该请求头，不能透传用户提供的值。未配置时使用连接来源 IP，代理后方的访问者会共用代理 IP 配额。
 - Redis 使用现有 `App:RedisAddress`、数据库 15 与 `{gacha-web-export}:` 独立前缀。验证码有效期 10 分钟，重发间隔 60 秒，错误 5 次失效；发送限制为每邮箱每小时 5 次、每 IP 每小时 20 次，验证限制为每 IP 每分钟 10 次。邮件复用现有 SMTP 配置。
