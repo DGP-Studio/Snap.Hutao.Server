@@ -9,7 +9,7 @@ using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.IdentityModel.Tokens;
-using Microsoft.OpenApi.Models;
+using Microsoft.OpenApi;
 using Snap.Hutao.Server.Controller;
 using Snap.Hutao.Server.Controller.Filter;
 using Snap.Hutao.Server.Model.Entity.Passport;
@@ -256,9 +256,11 @@ public sealed class WebExportHttpTests
         using HttpClient client = server.CreateClient();
         using HttpResponseMessage response = await client.GetAsync("/swagger/GachaLog/swagger.json");
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
-        JsonElement paths = (await ReadAsync(response)).GetProperty("paths");
+        JsonElement document = await ReadAsync(response);
+        Assert.Equal("Bearer", document.GetProperty("security")[0].EnumerateObject().Single().Name);
+        JsonElement paths = document.GetProperty("paths");
         JsonElement download = paths.GetProperty("/GachaLog/WebExport/Download").GetProperty("post");
-        Assert.True(!download.TryGetProperty("security", out JsonElement security) || security.GetArrayLength() == 0);
+        Assert.Empty(download.GetProperty("security").EnumerateArray());
         Assert.Contains(download.GetProperty("parameters").EnumerateArray(), parameter => parameter.GetProperty("name").GetString() == ExportSecurity.TokenHeader && parameter.GetProperty("required").GetBoolean());
         foreach (string action in new[] { "Config", "SendCode", "VerifyCode", "Entries", "Download", "Logout" })
         {
@@ -316,6 +318,8 @@ public sealed class WebExportHttpTests
             services.AddSwaggerGen(options =>
             {
                 options.SwaggerDoc("GachaLog", new OpenApiInfo { Title = "Gacha export tests", Version = "1.0" });
+                options.AddSecurityDefinition("Bearer", new OpenApiSecurityScheme { Type = SecuritySchemeType.ApiKey, Name = "Authorization", In = ParameterLocation.Header });
+                options.AddSecurityRequirement(document => new OpenApiSecurityRequirement { [new OpenApiSecuritySchemeReference("Bearer", document)] = [] });
                 options.EnableAnnotations();
                 options.OperationFilter<WebExportDocumentationFilter>();
             });

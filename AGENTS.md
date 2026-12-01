@@ -23,7 +23,8 @@
 
 ## 项目结构与开发
 
-- 应用与测试项目当前均面向 `net9.0`；部署镜像和 SDK 版本见 `src/Snap.Hutao.Server/Dockerfile`。不要为了本地环境擅自更改目标框架或语言版本。
+- 应用与测试项目当前均面向 `net11.0`，MySQL 使用 Microting 维护的 Pomelo 分支；部署镜像和 SDK 版本见 `src/Snap.Hutao.Server/Dockerfile`。不要为了本地环境擅自更改目标框架或语言版本。
+- Microting 11 的迁移锁名称包含数据库名；MySQL 数据库名超过 45 个字符时可能超出锁名称的 64 字符限制，导致自动迁移失败。
 - 应用入口、依赖注入、认证、Swagger 和中间件配置在 `Snap.Hutao.Server/Program.cs`；共享命名空间在 `GlobalUsing.cs`。
 - 接口位于 `Controller/`，业务逻辑位于 `Service/`，数据库上下文和实体位于 `Model/`，配置类型位于 `Option/`，定时任务位于 `Job/`，静态页面位于 `wwwroot/`。公共基础设施和扩展分别位于 `Core/`、`Extension/`。
 - 从仓库根目录依次运行 `dotnet restore src/Snap.Hutao.Server/Snap.Hutao.Server.sln`、`dotnet build src/Snap.Hutao.Server/Snap.Hutao.Server.sln -c Debug` 和 `dotnet test src/Snap.Hutao.Server/Snap.Hutao.Server.Tests/Snap.Hutao.Server.Tests.csproj`。针对变更补充或更新测试；完整应用启动和集成测试需要隔离的外部服务及配置，禁止使用生产凭据或数据库。
@@ -76,7 +77,7 @@
 - 运行 `dotnet test src/Snap.Hutao.Server/Snap.Hutao.Server.Tests/Snap.Hutao.Server.Tests.csproj`，默认执行 SQLite、HTTP 与服务测试。
 - 设置 `HUTAO_EXPORT_TEST_REDIS` 为隔离 Redis 的连接配置，`HUTAO_EXPORT_TEST_MYSQL` 为隔离 MySQL 8 的连接字符串后执行同一命令；测试会创建并删除唯一的 `hutao_export_test_` 数据库，不得提供生产数据库服务。未设置对应变量时，集成测试显式跳过。
 - 在 WSL 中运行临时 Docker 服务时，保持前台 WSL 进程直到测试结束，避免发行版空闲退出导致容器被停止。MySQL 初始化阶段的 Unix socket 可以提前响应，应使用 `mysqladmin ping -h 127.0.0.1 --protocol=tcp` 确认正式 TCP 服务就绪。
-- 可额外传入 `-p:HutaoClientSourceRoot=<Snap.Hutao 客户端 src/Snap.Hutao/Snap.Hutao 的绝对路径>`，使用 .NET 10 SDK 的 C# 14 编译客户端原始 JSON 模型、转换器、版本分发及导入逻辑，运行实际客户端代码的兼容测试。仅 UI 元数据、生成构造函数、调度和仓库 IO 使用测试适配器，不修改客户端仓库。
+- 可额外传入 `-p:HutaoClientSourceRoot=<Snap.Hutao 客户端 src/Snap.Hutao/Snap.Hutao 的绝对路径>`，使用 .NET 11 SDK 的 C# 14 编译客户端原始 JSON 模型、转换器、版本分发及导入逻辑，运行实际客户端代码的兼容测试。仅 UI 元数据、生成构造函数、调度和仓库 IO 使用测试适配器，不修改客户端仓库。
 - 浏览器测试在测试项目的 `browser` 目录：安装 npm 依赖并执行 `npx playwright install chromium` 后运行 `npm test`。截图写入仓库 `output/playwright`。测试以本地静态服务器、模拟邮件/API/Turnstile 校验 UI 状态，不代表生产 CAPTCHA 或 SMTP 已完成验收。
 - 上线前配置真实域名、Turnstile 与 SMTP，用真实邮箱完成发送、验证、下载及重新导入客户端的端到端验收。
 

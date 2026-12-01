@@ -28,7 +28,7 @@ public class SpiralAbyssRecordCleanJob : IJob
     }
 
     /// <inheritdoc/>
-    public async Task Execute(IJobExecutionContext context)
+    public async ValueTask Execute(IJobExecutionContext context, CancellationToken cancellationToken)
     {
         SentryId id = SentrySdk.CaptureCheckIn("SpiralAbyssRecordCleanJob", CheckInStatus.InProgress);
         try

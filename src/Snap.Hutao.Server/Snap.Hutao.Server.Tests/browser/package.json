@@ -2,5 +2,5 @@
   "name": "hutao-web-export-browser-tests",
   "private": true,
   "scripts": { "test": "node web-export.cjs && node turnstile-forms.cjs" },
-  "devDependencies": { "playwright": "1.62.1" }
+  "devDependencies": { "playwright": "1.65.1" }
 }

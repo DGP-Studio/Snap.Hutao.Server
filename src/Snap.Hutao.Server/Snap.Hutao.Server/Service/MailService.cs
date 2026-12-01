@@ -1,6 +1,7 @@
 // Copyright (c) DGP Studio. All rights reserved.
 // Licensed under the MIT license.
 
+using MailKit;
 using MailKit.Net.Smtp;
 using MimeKit;
 using Snap.Hutao.Server.Option;

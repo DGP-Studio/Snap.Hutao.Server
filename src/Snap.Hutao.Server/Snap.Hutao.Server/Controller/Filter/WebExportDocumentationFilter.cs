@@ -2,7 +2,7 @@
 // Licensed under the MIT license.
 
 using Microsoft.AspNetCore.Mvc.Controllers;
-using Microsoft.OpenApi.Models;
+using Microsoft.OpenApi;
 using Snap.Hutao.Server.Service.GachaLog.WebExport;
 using Swashbuckle.AspNetCore.SwaggerGen;
 
@@ -33,13 +33,14 @@ public sealed class WebExportDocumentationFilter : IOperationFilter
         operation.Security = [];
         if (action.ActionName is "Entries" or "Download" or "Logout")
         {
-            operation.Parameters.Add(new()
+            operation.Parameters ??= [];
+            operation.Parameters.Add(new OpenApiParameter
             {
                 Name = ExportSecurity.TokenHeader,
                 In = ParameterLocation.Header,
                 Required = action.ActionName != "Logout",
                 Description = "邮箱验证成功后取得的导出凭证，有效期 15 分钟。",
-                Schema = new() { Type = "string" },
+                Schema = new OpenApiSchema { Type = JsonSchemaType.String },
             });
         }
     }

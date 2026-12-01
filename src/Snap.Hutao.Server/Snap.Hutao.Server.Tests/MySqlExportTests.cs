@@ -3,6 +3,9 @@
 
 using Microsoft.AspNetCore.Identity;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Infrastructure;
+using Microsoft.EntityFrameworkCore.Migrations;
+using Snap.Hutao.Server.Model.Context;
 using Snap.Hutao.Server.Option;
 using Snap.Hutao.Server.Service.GachaLog.WebExport;
 using Xunit;
@@ -11,6 +14,33 @@ namespace Snap.Hutao.Server.Tests;
 
 public sealed class MySqlExportTests
 {
+    [ExportIntegrationFact("HUTAO_EXPORT_TEST_MYSQL")]
+    public async Task ExistingMigrationsApplyWithUpgradedProvider()
+    {
+        string connection = Environment.GetEnvironmentVariable("HUTAO_EXPORT_TEST_MYSQL")!;
+        MySqlConnector.MySqlConnectionStringBuilder connectionBuilder = new(connection)
+        {
+            Database = "hutao_export_test_" + Guid.NewGuid().ToString("N")[..16],
+        };
+        DbContextOptions<AppDbContext> options = new DbContextOptionsBuilder<AppDbContext>()
+            .UseMySql(connectionBuilder.ConnectionString, new MySqlServerVersion(new Version(8, 4, 0)))
+            .Options;
+        using AppDbContext context = new(options);
+        try
+        {
+            await context.GetService<IMigrator>().MigrateAsync("20250713031215_RemoveLegacyGithubOAuth");
+            Assert.NotEmpty(await context.Database.GetPendingMigrationsAsync());
+
+            await context.Database.MigrateAsync();
+            Assert.Empty(await context.Database.GetPendingMigrationsAsync());
+            Assert.Equal(0, await context.Users.CountAsync());
+        }
+        finally
+        {
+            await context.Database.EnsureDeletedAsync();
+        }
+    }
+
     [ExportIntegrationFact("HUTAO_EXPORT_TEST_MYSQL")]
     public async Task RealMySqlQueriesPreserveOwnershipTimezoneAndCompleteRecords()
     {

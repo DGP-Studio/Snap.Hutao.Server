@@ -42,7 +42,7 @@ public class ServiceController : ControllerBase
     public async Task<IActionResult> RunStatisticsAsync()
     {
         LegacyStatisticsRefreshJob job = serviceProvider.GetRequiredService<LegacyStatisticsRefreshJob>();
-        await job.Execute(default!).ConfigureAwait(false);
+        await job.Execute(default!, CancellationToken.None).ConfigureAwait(false);
         return Model.Response.Response.Success("操作成功");
     }
 
