@@ -14,11 +14,34 @@
 │   └── Snap.Hutao.Server/
 │       ├── Snap.Hutao.Server.sln  主解决方案
 │       ├── Dockerfile, docker-compose.yml, run.sh 等部署资产
-│       └── Snap.Hutao.Server/     具体 Web API 项目（见该目录下 AGENTS.md）
+│       ├── Snap.Hutao.Server/     Web API 项目
+│       └── Snap.Hutao.Server.Tests/  xUnit 测试
 ├── README.md
 └── LICENSE
 ```
 进入子目录前，请先检查是否存在额外的 `AGENTS.md`，遵循就近原则：越靠近文件的说明优先级越高。
+
+## 项目结构与开发
+
+- 应用与测试项目当前均面向 `net9.0`；部署镜像和 SDK 版本见 `src/Snap.Hutao.Server/Dockerfile`。不要为了本地环境擅自更改目标框架或语言版本。
+- 应用入口、依赖注入、认证、Swagger 和中间件配置在 `Snap.Hutao.Server/Program.cs`；共享命名空间在 `GlobalUsing.cs`。
+- 接口位于 `Controller/`，业务逻辑位于 `Service/`，数据库上下文和实体位于 `Model/`，配置类型位于 `Option/`，定时任务位于 `Job/`，静态页面位于 `wwwroot/`。公共基础设施和扩展分别位于 `Core/`、`Extension/`。
+- 从仓库根目录依次运行 `dotnet restore src/Snap.Hutao.Server/Snap.Hutao.Server.sln`、`dotnet build src/Snap.Hutao.Server/Snap.Hutao.Server.sln -c Debug` 和 `dotnet test src/Snap.Hutao.Server/Snap.Hutao.Server.Tests/Snap.Hutao.Server.Tests.csproj`。针对变更补充或更新测试；完整应用启动和集成测试需要隔离的外部服务及配置，禁止使用生产凭据或数据库。
+- 代码风格以 `src/Snap.Hutao.Server/.editorconfig`、项目中的 `stylecop.json` 和周边代码为准。C# 文件使用 CRLF；不要改变无关文件的换行或编码。
+
+## C# 约定
+
+- 新增或修改类型时，成员依次排列为字段、构造函数、析构函数、嵌套委托、事件、嵌套枚举、嵌套接口、属性、索引器、转换运算符、其他运算符、方法、嵌套结构体和嵌套类。同一类成员按 `public`、`internal`、`protected internal`、`protected`、`private protected`、`private` 排序；同一可访问性内按 `const`、`static readonly`、`readonly`、普通成员排序。在不违反上述顺序时将相关成员放在一起。
+- 遵循现有 API、序列化和依赖注入要求决定类型可访问性；不要照搬桌面客户端的 XAML 或类型可见性规则。优先每个文件一个顶层类型；新增记录类型优先使用显式属性和对象初始化器，而非位置参数。修改已有公开契约时保持兼容性，必要的破坏性变更须明确说明。
+- 方法、构造函数和运算符使用块体；属性访问器可使用简洁的表达式形式。`using` 语句使用大括号，单行 `using` 声明除外。避免无意义的微型抽象。
+- 优先复用现有服务和运行库能力。不可变且频繁查找的集合可考虑 `FrozenSet` 或 `FrozenDictionary`。结构体通过接口传参会装箱，应结合调用场景选择类型。
+- 注意事件订阅和闭包的生命周期，避免内存泄漏；尽量减少捕获，必要时使用接受状态参数的重载。异步 I/O 不要阻塞线程；实际类型同时实现 `IDisposable` 和 `IAsyncDisposable` 时，优先使用同步释放。
+- 不区分大小写的比较优先使用 `StringComparison.OrdinalIgnoreCase`；非 `const` 字符串需要空值时优先使用 `string.Empty`。处理请求、认证、数据库和网络错误时遵循现有模式，不记录令牌、验证码、密钥或敏感正文。
+- 如果环境提供 `ilspycmd-find-implementation` 技能，可在不确定外部 C# 符号行为时使用它；换行规范化工具仅在可用且需要时使用，遵守仓库的 `.editorconfig`。
+
+## 文本编码
+
+使用 Windows PowerShell 读取或写入包含非 ASCII 字符的文件时显式指定 UTF-8，例如 `Get-Content -Raw -Encoding UTF8 <path>`；解析 XML 时同样先用 UTF-8 读取。写入时指定预期编码，避免错误转码。
 
 ## 控制器接口文档规范
 - 所有公开的控制器动作（HTTP 接口函数）必须使用 `[SwaggerOperation]` 特性提供 `Summary` 与 `Description`，描述应指导对接方完成调用。
@@ -29,7 +52,7 @@
 - 说明文字应保持简洁、面向调用方，避免暴露内部实现。
 
 ## 编码与提交守则
-- 先阅读并遵守子目录的 `AGENTS.md`。
+- 如果子目录存在 `AGENTS.md`，先阅读并遵守其中的说明。
 - 不得移除或修改现有版权头部注释。
 - PR/提交信息需清晰描述改动目的；若引入 Breaking Change，需在说明中明确指出并更新相关文档。
 
