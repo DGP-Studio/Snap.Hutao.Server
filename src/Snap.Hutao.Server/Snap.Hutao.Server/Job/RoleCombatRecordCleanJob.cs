@@ -23,7 +23,7 @@ public sealed class RoleCombatRecordCleanJob : IJob
     }
 
     /// <inheritdoc/>
-    public async Task Execute(IJobExecutionContext context)
+    public async ValueTask Execute(IJobExecutionContext context, CancellationToken cancellationToken)
     {
         SentryId id = SentrySdk.CaptureCheckIn("RoleCombatRecordCleanJob", CheckInStatus.InProgress);
         try
