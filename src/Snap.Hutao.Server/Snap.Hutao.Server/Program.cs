@@ -118,6 +118,7 @@ public static class Program
             .AddScoped<AnnouncementService>()
             .AddScoped<DistributionService>()
             .AddScoped<GachaLogService>()
+            .AddScoped<GachaBackupService>()
             .AddScoped<GachaWebExportService>()
             .AddScoped<GithubService>()
             .AddKeyedScoped<IOAuthProvider, GithubService>(OAuthProviderKind.Github)
@@ -265,10 +266,15 @@ public static class Program
         // Also cover validation/body-limit errors before controller action filters execute.
         app.Use(async (context, next) =>
         {
-            if (context.Request.Path.StartsWithSegments("/GachaLog/WebExport", StringComparison.OrdinalIgnoreCase))
+            if (context.Request.Path.StartsWithSegments("/GachaLog/WebExport", StringComparison.OrdinalIgnoreCase)
+                || context.Request.Path.StartsWithSegments("/GachaLog/Restore", StringComparison.OrdinalIgnoreCase))
             {
-                context.Response.Headers.CacheControl = "no-store";
-                context.Response.Headers.Pragma = "no-cache";
+                context.Response.OnStarting(() =>
+                {
+                    context.Response.Headers.CacheControl = "no-store";
+                    context.Response.Headers.Pragma = "no-cache";
+                    return Task.CompletedTask;
+                });
             }
 
             await next(context).ConfigureAwait(false);
