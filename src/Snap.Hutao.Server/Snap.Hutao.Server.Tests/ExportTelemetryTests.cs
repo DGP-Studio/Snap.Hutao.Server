@@ -13,6 +13,8 @@ public sealed class ExportTelemetryTests
     [InlineData("https://example.com/GachaLog/WebExport/SendCode")]
     [InlineData("https://example.com/gachalog/webexport/verifycode")]
     [InlineData("https://example.com/GachaLog/WebExport/Download")]
+    [InlineData("https://example.com/GachaLog/Entries")]
+    [InlineData("https://example.com/GachaLog/Retrieve")]
     [InlineData("https://example.com/GachaLog/%57ebExport/SendCode")]
     [InlineData("https://example.com/Accession/ApplyOpenSourceLicense")]
     [InlineData("https://example.com/Redeem/Use")]

@@ -265,10 +265,17 @@ public static class Program
         // Also cover validation/body-limit errors before controller action filters execute.
         app.Use(async (context, next) =>
         {
-            if (context.Request.Path.StartsWithSegments("/GachaLog/WebExport", StringComparison.OrdinalIgnoreCase))
+            PathString path = context.Request.Path;
+            if (path.StartsWithSegments("/GachaLog/WebExport", StringComparison.OrdinalIgnoreCase)
+                || path.StartsWithSegments("/GachaLog/Entries", StringComparison.OrdinalIgnoreCase)
+                || path.StartsWithSegments("/GachaLog/Retrieve", StringComparison.OrdinalIgnoreCase))
             {
-                context.Response.Headers.CacheControl = "no-store";
-                context.Response.Headers.Pragma = "no-cache";
+                context.Response.OnStarting(() =>
+                {
+                    context.Response.Headers.CacheControl = "no-store";
+                    context.Response.Headers.Pragma = "no-cache";
+                    return Task.CompletedTask;
+                });
             }
 
             await next(context).ConfigureAwait(false);
