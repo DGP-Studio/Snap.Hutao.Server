@@ -26,6 +26,8 @@ public enum ReturnCode
     InvalidUploadData = 511001,
     InvalidQueryString = 511002,
     InvalidRequestBody = 511003,
+    ClientUserAgentNotAllowed = 511004,
+    ClientVersionNotAllowed = 511005,
     BannedUid = 512001,
     NotCurrentSchedule = 512002,
     GachaLogServiceNotAllowed = 513001,

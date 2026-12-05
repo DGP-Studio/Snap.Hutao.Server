@@ -3,6 +3,7 @@
 
 using MailKit.Net.Smtp;
 using MimeKit;
+using Snap.Hutao.Server.Controller.Filter;
 using Snap.Hutao.Server.Model.Context;
 using Snap.Hutao.Server.Model.Entity.Passport;
 using Snap.Hutao.Server.Model.Passport;
@@ -14,6 +15,7 @@ namespace Snap.Hutao.Server.Controller;
 
 [Obsolete]
 [ApiController]
+[ValidateClientUserAgent]
 [Route("[controller]")]
 [ApiExplorerSettings(GroupName = "Passport")]
 public class PassportController : ControllerBase

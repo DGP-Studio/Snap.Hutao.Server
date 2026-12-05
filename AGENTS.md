@@ -102,3 +102,12 @@
 
 - Docker Compose 需要使用 `environment` 或 `env_file` 将环境变量注入应用；仅挂载 `.env` 文件不会被应用读取。保留现有 SMTP、Redis 与可信代理配置，无数据库迁移。`App:ReCaptchaKey` 已停用，可以从部署配置移除。
 - `browser/turnstile-forms.cjs` 覆盖普通表单的提交、重复点击、失败重试及 SDK 加载顺序；这些测试使用模拟 API/SDK，并不验证生产 Cloudflare、SMTP 或 Bootstrap CDN。Playwright 开启路由时会自动中止 `/favicon.ico` 请求，导出页面测试使用相同资源加查询参数避免测试工具误判，生产地址保持不变。
+
+## 胡桃云桌面 User-Agent 校验
+
+- 管理页位于 `/admin/user-agent.html`，API 位于 `/admin/user-agent/api`。先部署并应用 `AddClientUserAgentPolicy` 迁移，通过 HTTPS 使用现有维护者账号登录。若由反向代理终止 TLS，确保应用通过受信任的代理识别请求协议为 HTTPS。后台通过短期 Cookie 验证会话和维护者权限。管理 API 的写操作需先请求 `/admin/user-agent/api/antiforgery` 并携带 `X-Hutao-CSRF`，登录后重新获取令牌。
+- 新策略默认关闭。管理员先添加客户端规则，再手动开启。校验开启时可删除最后一条规则，此时所有受管请求被拒绝，后台登录与规则管理仍可恢复访问。规则和启用状态保存在 MySQL，同一次修改用并发令牌防止相互覆盖。崩溃上报继续使用原有 `allowed_versions`。
+- 规则按完整客户端名称匹配，忽略名称大小写。版本条件支持不限版本、严格大于、区间三种。区间默认包含两端，可分别切换。上下限填写标准 SemVer。旧版 Snap Hutao 的 `Snap Hutao/x.y.z.0` 按 `x.y.z` 比较。
+- 校验覆盖胡桃通行证旧版和 v2、祈愿云、CDN 授权、桌面兑换、云权益维护动作和所有 `POST /Record/Upload` 请求。`/Redeem/Use` 仅在已登录且省略 username 的桌面分支校验。网页祈愿导出、公开兑换及 OAuth 浏览器跳转和回调沿用各自的验证。通过 UA 校验后仍须满足原有账号与权益要求。
+- 客户端不受支持和版本不符合条件分别使用现有响应格式的 `511004`、`511005`。后台登录和管理请求从 Sentry 事件及事务过滤，不得记录密码、会话或表单令牌。
+- `ClientUserAgentHttpTests` 覆盖规则 CRUD、权限撤销、CSRF、防并发覆盖所需的持久化约束、版本边界和清空名单后恢复。设置 `HUTAO_EXPORT_TEST_MYSQL` 时可在隔离 MySQL 8 验证旧库升级，测试使用唯一的 `hutao_ua_` 数据库。

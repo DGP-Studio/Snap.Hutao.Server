@@ -14,6 +14,7 @@ using Snap.Hutao.Server.Model.Entity.Passport;
 using Snap.Hutao.Server.Model.Response;
 using Snap.Hutao.Server.Service;
 using Snap.Hutao.Server.Service.Authorization;
+using Snap.Hutao.Server.Service.ClientUserAgent;
 using Snap.Hutao.Server.Service.Expire;
 using Snap.Hutao.Server.Service.Licensing;
 using Snap.Hutao.Server.Service.Redeem;
@@ -75,6 +76,8 @@ public sealed class WebTurnstileHttpTests
     public async Task AnonymousRedemptionRequiresRedeemActionBeforeUsingCode(string action, ReturnCode expected)
     {
         using ExportTestEnvironment environment = new();
+        environment.Context.ClientUserAgentPolicies.Single().Enabled = true;
+        environment.Context.SaveChanges();
         environment.Handler.Payload = JsonSerializer.Serialize(new { success = true, hostname = "export.example.com", action });
         using TestServer server = CreateServer(environment);
         using HttpClient client = server.CreateClient();
@@ -112,6 +115,22 @@ public sealed class WebTurnstileHttpTests
         Assert.Equal(0, environment.Handler.Calls);
     }
 
+    [Fact]
+    public async Task EnabledPolicyRejectsAuthenticatedDesktopRedemptionWithoutAnAllowedUserAgent()
+    {
+        using ExportTestEnvironment environment = new();
+        environment.Context.ClientUserAgentPolicies.Single().Enabled = true;
+        environment.Context.SaveChanges();
+        using TestServer server = CreateServer(environment);
+        using HttpClient client = server.CreateClient();
+        JwtSecurityToken credential = new(claims: [new Claim(PassportClaimTypes.UserId, "1")], expires: DateTime.UtcNow.AddMinutes(5), signingCredentials: new(SigningKey, SecurityAlgorithms.HmacSha256));
+        client.DefaultRequestHeaders.Authorization = new("Bearer", new JwtSecurityTokenHandler().WriteToken(credential));
+        client.DefaultRequestHeaders.TryAddWithoutValidation("User-Agent", "Snap Hutao/1.17.1.0");
+        using HttpResponseMessage response = await client.PostAsJsonAsync("/Redeem/Use", new { code = "invalid" });
+        Assert.Equal(ReturnCode.ClientUserAgentNotAllowed, await CodeAsync(response));
+        Assert.Equal(0, environment.Handler.Calls);
+    }
+
     private static async Task<ReturnCode> CodeAsync(HttpResponseMessage response)
     {
         using JsonDocument body = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
@@ -131,6 +150,7 @@ public sealed class WebTurnstileHttpTests
             services.AddScoped<MailService>();
             services.AddScoped<AccessionService>();
             services.AddScoped<RedeemService>();
+            services.AddScoped<ClientUserAgentService>();
             services.AddSingleton<GachaLogExpireService>();
             services.AddSingleton<CdnExpireService>();
             services.AddIdentityCore<HutaoUser>().AddEntityFrameworkStores<Snap.Hutao.Server.Model.Context.AppDbContext>();

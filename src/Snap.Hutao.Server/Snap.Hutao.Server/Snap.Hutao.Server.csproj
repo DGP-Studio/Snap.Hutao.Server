@@ -30,6 +30,7 @@
     </PackageReference>
     <PackageReference Include="Microting.EntityFrameworkCore.MySql" Version="11.0.0" />
     <PackageReference Include="Quartz.AspNetCore" Version="4.9.0" />
+    <PackageReference Include="Semver" Version="3.0.0" />
     <PackageReference Include="Sentry.AspNetCore" Version="7.1.0" />
     <PackageReference Include="StackExchange.Redis" Version="3.4.35" />
     <PackageReference Include="StyleCop.Analyzers.Unstable" Version="1.2.0.556">

@@ -20,6 +20,7 @@ using Snap.Hutao.Server.Service;
 using Snap.Hutao.Server.Service.Afdian;
 using Snap.Hutao.Server.Service.Announcement;
 using Snap.Hutao.Server.Service.Authorization;
+using Snap.Hutao.Server.Service.ClientUserAgent;
 using Snap.Hutao.Server.Service.Discord;
 using Snap.Hutao.Server.Service.Distribution;
 using Snap.Hutao.Server.Service.Expire;
@@ -54,7 +55,7 @@ public static class Program
             options.TracesSampleRate = 1D;
             options.SendDefaultPii = true;
 
-            // Export credentials and email verification must never enter error or trace payloads.
+            // Export, verification and administrator credentials must never enter error or trace payloads.
             options.SetBeforeSend(ExportTelemetry.FilterEvent);
             options.SetBeforeSendTransaction(ExportTelemetry.FilterTransaction);
         });
@@ -147,6 +148,7 @@ public static class Program
                 options.SwaggerDoc("Services", new() { Version = "1.0", Title = "服务管理", Description = "维护专用管理接口，调用需要维护权限" });
                 options.SwaggerDoc("Redeem", new() { Version = "1.0", Title = "兑换码", Description = "兑换码相关接口" });
                 options.SwaggerDoc("OAuth", new() { Version = "1.0", Title = "OAuth", Description = "OAuth相关接口" });
+                options.SwaggerDoc("ClientUserAgentAdmin", new() { Version = "1.0", Title = "UA 管理", Description = "维护者会话专用的桌面客户端允许名单管理接口" });
 
                 // 添加JWT Bearer认证支持
                 options.AddSecurityDefinition("Bearer", new OpenApiSecurityScheme
@@ -168,6 +170,7 @@ public static class Program
 
                 options.IncludeXmlComments(Path.Combine(AppContext.BaseDirectory, "Snap.Hutao.Server.xml"));
                 options.EnableAnnotations();
+                options.OperationFilter<ClientUserAgentAdminDocumentationFilter>();
                 options.OperationFilter<WebExportDocumentationFilter>();
             })
             .AddTransient<GachaLogStatisticsRefreshJob>()
@@ -203,6 +206,8 @@ public static class Program
                     ClockSkew = TimeSpan.FromSeconds(10),
                 };
             });
+
+        services.AddClientUserAgentManagement();
 
         // Identity
         services
@@ -259,7 +264,8 @@ public static class Program
             PathString path = context.Request.Path;
             if (path.StartsWithSegments("/GachaLog/WebExport", StringComparison.OrdinalIgnoreCase)
                 || path.StartsWithSegments("/GachaLog/Entries", StringComparison.OrdinalIgnoreCase)
-                || path.StartsWithSegments("/GachaLog/Retrieve", StringComparison.OrdinalIgnoreCase))
+                || path.StartsWithSegments("/GachaLog/Retrieve", StringComparison.OrdinalIgnoreCase)
+                || path.StartsWithSegments(ClientUserAgentAdminAuthentication.ApiPath, StringComparison.OrdinalIgnoreCase))
             {
                 context.Response.OnStarting(() =>
                 {
@@ -284,11 +290,21 @@ public static class Program
                 "index.html",
             },
         });
-        app.UseStaticFiles();
+        app.UseStaticFiles(new StaticFileOptions
+        {
+            OnPrepareResponse = context =>
+            {
+                if (context.Context.Request.Path.Equals("/admin/user-agent.html", StringComparison.OrdinalIgnoreCase))
+                {
+                    context.Context.Response.Headers.XFrameOptions = "DENY";
+                }
+            },
+        });
 
         // Routes
         // CORS
         app.UseCors();
+        app.UseRateLimiter();
 
         // Authentication
         app.UseAuthentication();
@@ -313,6 +329,7 @@ public static class Program
             option.SwaggerEndpoint("/swagger/Distribution/swagger.json", "分发管理");
             option.SwaggerEndpoint("/swagger/Redeem/swagger.json", "兑换码");
             option.SwaggerEndpoint("/swagger/OAuth/swagger.json", "OAuth");
+            option.SwaggerEndpoint("/swagger/ClientUserAgentAdmin/swagger.json", "UA 管理");
 
             option.DefaultModelExpandDepth(-1);
             option.DocExpansion(DocExpansion.None);

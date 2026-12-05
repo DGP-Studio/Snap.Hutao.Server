@@ -1,6 +1,7 @@
 ﻿// Copyright (c) DGP Studio. All rights reserved.
 // Licensed under the MIT license.
 
+using Snap.Hutao.Server.Controller.Filter;
 using Snap.Hutao.Server.Model.Context;
 using Snap.Hutao.Server.Model.Entity.Passport;
 using Snap.Hutao.Server.Model.Response;
@@ -53,6 +54,7 @@ public class OAuthController : ControllerBase
 
     [Authorize]
     [HttpGet("Unbind")]
+    [ValidateClientUserAgent]
     public async Task<IActionResult> UnbindAsync([FromQuery(Name = "provider")] OAuthProviderKind kind)
     {
         int userId = this.GetUserId();
@@ -65,6 +67,7 @@ public class OAuthController : ControllerBase
 
     [Authorize]
     [HttpGet("Status")]
+    [ValidateClientUserAgent]
     public async Task<IActionResult> GetBindStatusAsync([FromQuery(Name = "provider")] OAuthProviderKind kind)
     {
         int userId = this.GetUserId();

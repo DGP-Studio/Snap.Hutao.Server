@@ -5,6 +5,7 @@ using Snap.Hutao.Server.Model.Context;
 using Snap.Hutao.Server.Model.Entity.Redeem;
 using Snap.Hutao.Server.Model.Redeem;
 using Snap.Hutao.Server.Model.Response;
+using Snap.Hutao.Server.Service.ClientUserAgent;
 using Snap.Hutao.Server.Service.Redeem;
 using Snap.Hutao.Server.Service.Turnstile;
 using Swashbuckle.AspNetCore.Annotations;
@@ -19,12 +20,14 @@ public class RedeemController : ControllerBase
     private readonly RedeemService redeemService;
     private readonly AppDbContext appDbContext;
     private readonly TurnstileService turnstile;
+    private readonly ClientUserAgentService clientUserAgent;
 
     public RedeemController(IServiceProvider serviceProvider)
     {
         redeemService = serviceProvider.GetRequiredService<RedeemService>();
         appDbContext = serviceProvider.GetRequiredService<AppDbContext>();
         turnstile = serviceProvider.GetRequiredService<TurnstileService>();
+        clientUserAgent = serviceProvider.GetRequiredService<ClientUserAgentService>();
     }
 
     [HttpPost("Use")]
@@ -41,6 +44,11 @@ public class RedeemController : ControllerBase
             if (await this.GetUserAsync(appDbContext.Users).ConfigureAwait(false) is not { } user)
             {
                 return Model.Response.Response.Fail(ReturnCode.NoUserIdentity, "请先登录或注册胡桃账号");
+            }
+
+            if (await clientUserAgent.CheckAsync(HttpContext).ConfigureAwait(false) is { } rejection)
+            {
+                return rejection;
             }
 
             req.Username = user.UserName;

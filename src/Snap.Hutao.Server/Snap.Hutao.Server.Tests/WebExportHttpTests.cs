@@ -15,6 +15,7 @@ using Snap.Hutao.Server.Controller.Filter;
 using Snap.Hutao.Server.Model.Entity.Passport;
 using Snap.Hutao.Server.Model.Response;
 using Snap.Hutao.Server.Service.Authorization;
+using Snap.Hutao.Server.Service.ClientUserAgent;
 using Snap.Hutao.Server.Service.GachaLog;
 using Snap.Hutao.Server.Service.GachaLog.WebExport;
 using System.IdentityModel.Tokens.Jwt;
@@ -300,6 +301,7 @@ public sealed class WebExportHttpTests
             services.AddSingleton(environment.Context);
             services.AddMemoryCache();
             services.AddScoped<GachaLogService>();
+            services.AddScoped<ClientUserAgentService>();
             if (registerService) services.AddSingleton(environment.Service);
             services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme).AddJwtBearer(options =>
             {

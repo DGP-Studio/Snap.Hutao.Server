@@ -1,0 +1,305 @@
+// Copyright (c) DGP Studio. All rights reserved.
+// Licensed under the MIT license.
+
+using Microsoft.AspNetCore.Authorization;
+using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Identity;
+using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.TestHost;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
+using Snap.Hutao.Server.Controller;
+using Snap.Hutao.Server.Model.ClientUserAgent;
+using Snap.Hutao.Server.Model.Context;
+using Snap.Hutao.Server.Model.Entity;
+using Snap.Hutao.Server.Model.Entity.Passport;
+using Snap.Hutao.Server.Model.Response;
+using Snap.Hutao.Server.Service.Authorization;
+using Snap.Hutao.Server.Service.ClientUserAgent;
+using Snap.Hutao.Server.Service.GachaLog;
+using System.Data.Common;
+using System.Net;
+using System.Net.Http.Json;
+using System.Text.Json;
+using Xunit;
+
+namespace Snap.Hutao.Server.Tests;
+
+public sealed class ClientUserAgentHttpTests
+{
+    private const string Maintainer = "maintainer@example.com";
+    private const string Password = "FixturePassword1!";
+    private const string Api = ClientUserAgentAdminAuthentication.ApiPath;
+    private const string GachaStatistics = "/GachaLog/Statistics/CurrentEventStatistics";
+
+    [Fact]
+    public async Task MaintainerCanManageRulesAndRecoverFromAnEnabledEmptyList()
+    {
+        using ExportTestEnvironment environment = new();
+        await using WebApplication app = await CreateServerAsync(environment);
+        TestServer server = app.GetTestServer();
+        using (IServiceScope scope = app.Services.CreateScope())
+        {
+            UserManager<HutaoUser> users = scope.ServiceProvider.GetRequiredService<UserManager<HutaoUser>>();
+            Assert.True((await users.CreateAsync(new() { UserName = Maintainer, IsMaintainer = true }, Password)).Succeeded);
+            Assert.True((await users.CreateAsync(new() { UserName = "regular@example.com" }, Password)).Succeeded);
+        }
+
+        using HttpClient desktop = server.CreateClient();
+        using HttpResponseMessage initiallyDisabled = await desktop.GetAsync(GachaStatistics);
+        Assert.Equal(ReturnCode.Success, await ReadCodeAsync(initiallyDisabled));
+
+        using AdminSession session = new(server);
+        using HttpResponseMessage anonymous = await session.SendAsync(HttpMethod.Get);
+        Assert.Equal(HttpStatusCode.Unauthorized, anonymous.StatusCode);
+        using HttpResponseMessage regular = await session.WriteAsync(HttpMethod.Post, "/login", new { UserName = "regular@example.com", Password });
+        Assert.Equal(HttpStatusCode.Unauthorized, regular.StatusCode);
+        using HttpResponseMessage login = await session.WriteAsync(HttpMethod.Post, "/login", new { UserName = Maintainer, Password });
+        Assert.Equal(HttpStatusCode.NoContent, login.StatusCode);
+        string adminCookie = Assert.Single(login.Headers.GetValues("Set-Cookie"));
+        Assert.Contains("httponly", adminCookie, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("secure", adminCookie, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("samesite=strict", adminCookie, StringComparison.OrdinalIgnoreCase);
+
+        using HttpResponseMessage unprotected = await session.SendAsync(HttpMethod.Put, "/settings", new { Enabled = true });
+        Assert.Equal(HttpStatusCode.BadRequest, unprotected.StatusCode);
+        using HttpResponseMessage add = await session.WriteAsync(HttpMethod.Post, "/rules", new ClientUserAgentRule { ClientName = "Snap Hutao" });
+        Assert.Equal(HttpStatusCode.NoContent, add.StatusCode);
+        using HttpResponseMessage duplicate = await session.WriteAsync(HttpMethod.Post, "/rules", new ClientUserAgentRule { ClientName = "snap hutao" });
+        Assert.Equal(HttpStatusCode.Conflict, duplicate.StatusCode);
+
+        Guid ruleId = await GetRuleIdAsync(session);
+        using HttpResponseMessage invalidRange = await session.WriteAsync(HttpMethod.Put, $"/rules/{ruleId}", new ClientUserAgentRule
+        {
+            ClientName = "Snap Hutao", Mode = ClientVersionMode.Range, MinimumVersion = "2.0.0", MaximumVersion = "1.0.0",
+        });
+        Assert.Equal(HttpStatusCode.BadRequest, invalidRange.StatusCode);
+        using HttpResponseMessage edited = await session.WriteAsync(HttpMethod.Put, $"/rules/{ruleId}", new ClientUserAgentRule
+        {
+            ClientName = "Snap Hutao", Mode = ClientVersionMode.Range, MinimumVersion = "1.17.1", MaximumVersion = "2.0.0", IncludeMaximum = false,
+        });
+        Assert.Equal(HttpStatusCode.NoContent, edited.StatusCode);
+        using HttpResponseMessage enabled = await session.WriteAsync(HttpMethod.Put, "/settings", new { Enabled = true });
+        Assert.Equal(HttpStatusCode.NoContent, enabled.StatusCode);
+
+        using HttpResponseMessage missing = await desktop.PostAsJsonAsync("/Passport/v2/RefreshToken", new { });
+        Assert.Equal(ReturnCode.ClientUserAgentNotAllowed, await ReadCodeAsync(missing));
+        using HttpResponseMessage old = await DesktopPostAsync(desktop, "/Passport/v2/Login", "Snap Hutao/1.17.0.0");
+        Assert.Equal(ReturnCode.ClientVersionNotAllowed, await ReadCodeAsync(old));
+        using HttpResponseMessage allowed = await DesktopRequestAsync(desktop, HttpMethod.Get, GachaStatistics, "Snap Hutao/1.17.1.0");
+        Assert.Equal(ReturnCode.Success, await ReadCodeAsync(allowed));
+        using HttpResponseMessage record = await DesktopPostAsync(desktop, "/Record/Upload", "OtherClient/1.0.0");
+        Assert.Equal(ReturnCode.ClientUserAgentNotAllowed, await ReadCodeAsync(record));
+
+        using HttpResponseMessage deleted = await session.WriteAsync(HttpMethod.Delete, $"/rules/{ruleId}");
+        Assert.Equal(HttpStatusCode.NoContent, deleted.StatusCode);
+        using HttpResponseMessage empty = await DesktopPostAsync(desktop, "/Passport/v2/RefreshToken", "Snap Hutao/1.17.1.0");
+        Assert.Equal(ReturnCode.ClientUserAgentNotAllowed, await ReadCodeAsync(empty));
+
+        using AdminSession fresh = new(server);
+        using HttpResponseMessage newLogin = await fresh.WriteAsync(HttpMethod.Post, "/login", new { UserName = Maintainer, Password });
+        Assert.Equal(HttpStatusCode.NoContent, newLogin.StatusCode);
+        using HttpResponseMessage recovery = await fresh.WriteAsync(HttpMethod.Post, "/rules", new ClientUserAgentRule { ClientName = "Snap Hutao" });
+        Assert.Equal(HttpStatusCode.NoContent, recovery.StatusCode);
+        using HttpResponseMessage recovered = await DesktopRequestAsync(desktop, HttpMethod.Get, GachaStatistics, "Snap Hutao/1.17.1.0");
+        Assert.Equal(ReturnCode.Success, await ReadCodeAsync(recovered));
+
+        HutaoUser maintainer = environment.Context.Users.Single(user => user.UserName == Maintainer);
+        maintainer.IsMaintainer = false;
+        environment.Context.SaveChanges();
+        using HttpResponseMessage revoked = await fresh.SendAsync(HttpMethod.Get);
+        Assert.Equal(HttpStatusCode.Unauthorized, revoked.StatusCode);
+    }
+
+    [ExportIntegrationFact("HUTAO_EXPORT_TEST_MYSQL")]
+    public async Task MySqlMigrationAddsDisabledPolicyToExistingSchema()
+    {
+        MySqlConnector.MySqlConnectionStringBuilder connection = new(Environment.GetEnvironmentVariable("HUTAO_EXPORT_TEST_MYSQL")!)
+        {
+            Database = $"hutao_ua_{Guid.NewGuid():N}",
+        };
+        DbContextOptionsBuilder<AppDbContext> builder = new();
+        builder.UseMySql(connection.ConnectionString, new MySqlServerVersion(new Version(8, 4, 0)));
+        await using AppDbContext db = new(builder.Options);
+        try
+        {
+            await db.Database.MigrateAsync("20250714120810_FlattenRefreshTokenDeviceInfo");
+            await db.Database.MigrateAsync();
+            Assert.False(db.Database.HasPendingModelChanges());
+            ClientUserAgentPolicy policy = await db.ClientUserAgentPolicies.SingleAsync();
+            Assert.False(policy.Enabled);
+            Assert.Empty(ClientUserAgentService.ReadRules(policy));
+        }
+        finally
+        {
+            await db.Database.EnsureDeletedAsync();
+        }
+    }
+
+    [Fact]
+    public async Task StalePolicyWriteCannotUndoAnotherManagersChange()
+    {
+        using ExportTestEnvironment environment = new();
+        DbContextOptionsBuilder<AppDbContext> builder = new();
+        builder.UseSqlite(environment.Context.Database.GetDbConnection());
+        await using AppDbContext firstContext = new(builder.Options);
+        await using AppDbContext secondContext = new(builder.Options);
+        ClientUserAgentService first = new(firstContext);
+        ClientUserAgentService second = new(secondContext);
+        ClientUserAgentPolicy current = await first.ReadPolicyAsync(default);
+        ClientUserAgentPolicy stale = await second.ReadPolicyAsync(default);
+        current.Enabled = true;
+        await first.SaveAsync(current, [new() { ClientName = "Snap Hutao" }], default);
+        await Assert.ThrowsAsync<DbUpdateConcurrencyException>(() => second.SaveAsync(stale, [], default));
+        Assert.True(await environment.Context.ClientUserAgentPolicies.AsNoTracking().Select(policy => policy.Enabled).SingleAsync());
+    }
+
+    [Theory]
+    [InlineData("sNAP hUTAO/1.17.1.0", null)]
+    [InlineData("Snap Hutao/1.17.1+build.42", null)]
+    [InlineData("Snap Hutao/1.17.1-rc.1", ReturnCode.ClientVersionNotAllowed)]
+    [InlineData("Snap Hutao/1.17.1.1", ReturnCode.ClientVersionNotAllowed)]
+    [InlineData("Snap Hutao/1.18.0-rc.1", null)]
+    [InlineData("Snap Hutao/1.18.0", ReturnCode.ClientVersionNotAllowed)]
+    [InlineData("Snap Hutao", ReturnCode.ClientVersionNotAllowed)]
+    [InlineData("Snap Hutao Beta/1.17.1", ReturnCode.ClientUserAgentNotAllowed)]
+    [InlineData("Snap Hutao/1.17.1, OtherClient/2.0.0", ReturnCode.ClientUserAgentNotAllowed)]
+    public async Task VersionRangeMatchesFullClientNameAndSemVerPrecedence(string userAgent, ReturnCode? expected)
+    {
+        using ExportTestEnvironment environment = new();
+        ClientUserAgentService service = new(environment.Context);
+        ClientUserAgentPolicy policy = await service.ReadPolicyAsync(default);
+        policy.Enabled = true;
+        await service.SaveAsync(policy, [new()
+        {
+            ClientName = "Snap Hutao", Mode = ClientVersionMode.Range, MinimumVersion = "1.17.1", MaximumVersion = "1.18.0", IncludeMaximum = false,
+        }], default);
+        DefaultHttpContext context = new();
+        context.Request.Headers.UserAgent = userAgent;
+        IActionResult? actual = await service.CheckAsync(context);
+        if (expected is null)
+        {
+            Assert.Null(actual);
+        }
+        else
+        {
+            Assert.Equal(expected, Assert.IsType<Response>(Assert.IsType<JsonResult>(actual).Value).Code);
+        }
+    }
+
+    private static async Task<WebApplication> CreateServerAsync(ExportTestEnvironment environment)
+    {
+        WebApplicationBuilder builder = WebApplication.CreateBuilder();
+        builder.WebHost.UseTestServer();
+        IServiceCollection services = builder.Services;
+        services.AddCors();
+        services.AddSingleton(environment.Options);
+        services.AddSingleton(environment.Context.Database.GetDbConnection());
+        services.AddDbContext<AppDbContext>((provider, options) => options.UseSqlite(provider.GetRequiredService<DbConnection>()));
+        services.AddIdentityCore<HutaoUser>().AddEntityFrameworkStores<AppDbContext>();
+        services.AddAuthentication("Bearer").AddJwtBearer();
+        services.AddAuthorization();
+        services.AddClientUserAgentManagement();
+        services.AddMemoryCache();
+        services.AddScoped<GachaLogService>();
+        services.AddSingleton<IAuthorizationMiddlewareResultHandler, ResponseAuthorizationMiddlewareResultHandler>();
+        services.AddControllers(options => options.SuppressImplicitRequiredAttributeForNonNullableReferenceTypes = true)
+            .AddApplicationPart(typeof(ClientUserAgentAdminController).Assembly)
+            .AddJsonOptions(options => options.JsonSerializerOptions.PropertyNamingPolicy = null);
+
+        WebApplication app = builder.Build();
+        app.UseCors();
+        app.UseRateLimiter();
+        app.UseAuthentication();
+        app.UseAuthorization();
+        app.MapControllers();
+        await app.StartAsync();
+        app.GetTestServer().BaseAddress = new("https://localhost");
+        return app;
+    }
+
+    private static async Task<Guid> GetRuleIdAsync(AdminSession session)
+    {
+        using HttpResponseMessage response = await session.SendAsync(HttpMethod.Get);
+        response.EnsureSuccessStatusCode();
+        using JsonDocument body = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+        Assert.False(body.RootElement.GetProperty("enabled").GetBoolean());
+        return body.RootElement.GetProperty("rules")[0].GetProperty("Id").GetGuid();
+    }
+
+    private static async Task<ReturnCode?> ReadCodeAsync(HttpResponseMessage response)
+    {
+        using JsonDocument json = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+        return json.RootElement.TryGetProperty("retcode", out JsonElement code) ? (ReturnCode)code.GetInt32() : null;
+    }
+
+    private static async Task<HttpResponseMessage> DesktopPostAsync(HttpClient client, string path, string userAgent)
+    {
+        return await DesktopRequestAsync(client, HttpMethod.Post, path, userAgent);
+    }
+
+    private static async Task<HttpResponseMessage> DesktopRequestAsync(HttpClient client, HttpMethod method, string path, string userAgent)
+    {
+        using HttpRequestMessage request = new(method, path);
+        if (method == HttpMethod.Post)
+        {
+            request.Content = JsonContent.Create(new { });
+        }
+
+        request.Headers.TryAddWithoutValidation("User-Agent", userAgent);
+        return await client.SendAsync(request);
+    }
+
+    private sealed class AdminSession : IDisposable
+    {
+        private readonly HttpClient client;
+        private readonly CookieContainer cookies = new();
+
+        public AdminSession(TestServer server)
+        {
+            client = server.CreateClient();
+        }
+
+        public async Task<HttpResponseMessage> WriteAsync(HttpMethod method, string path, object? body = null)
+        {
+            using HttpResponseMessage response = await SendAsync(HttpMethod.Get, "/antiforgery");
+            response.EnsureSuccessStatusCode();
+            using JsonDocument token = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+            return await SendAsync(method, path, body, token.RootElement.GetProperty("token").GetString());
+        }
+
+        public async Task<HttpResponseMessage> SendAsync(HttpMethod method, string path = "", object? body = null, string? token = null)
+        {
+            Uri uri = new(client.BaseAddress!, $"{Api}{path}");
+            using HttpRequestMessage request = new(method, uri);
+            request.Headers.TryAddWithoutValidation("Cookie", cookies.GetCookieHeader(uri));
+            if (body is not null)
+            {
+                request.Content = JsonContent.Create(body);
+            }
+
+            if (token is not null)
+            {
+                request.Headers.Add(ClientUserAgentAdminAuthentication.AntiforgeryHeader, token);
+            }
+
+            HttpResponseMessage response = await client.SendAsync(request);
+            if (response.Headers.TryGetValues("Set-Cookie", out IEnumerable<string>? headers))
+            {
+                foreach (string header in headers)
+                {
+                    cookies.SetCookies(uri, header);
+                }
+            }
+
+            return response;
+        }
+
+        public void Dispose()
+        {
+            client.Dispose();
+        }
+    }
+}

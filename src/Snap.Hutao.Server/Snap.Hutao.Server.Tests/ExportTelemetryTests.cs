@@ -18,6 +18,8 @@ public sealed class ExportTelemetryTests
     [InlineData("https://example.com/GachaLog/%57ebExport/SendCode")]
     [InlineData("https://example.com/Accession/ApplyOpenSourceLicense")]
     [InlineData("https://example.com/Redeem/Use")]
+    [InlineData("https://example.com/admin/user-agent/api/login")]
+    [InlineData("https://example.com/admin/user-agent/api/rules")]
     public void ExportEventsAreDropped(string url)
     {
         SentryEvent sentryEvent = new() { Request = new() { Url = url, Data = "synthetic sensitive body" } };
@@ -29,6 +31,7 @@ public sealed class ExportTelemetryTests
     {
         SentryEvent sentryEvent = new() { Request = new() { Url = "https://example.com/other" } };
         sentryEvent.Request.Headers["x-gacha-export-token"] = "synthetic-test-credential";
+        sentryEvent.Request.Headers["x-hutao-csrf"] = "synthetic-test-form-token";
         sentryEvent.Request.Headers["Accept"] = "application/json";
         Assert.Same(sentryEvent, ExportTelemetry.FilterEvent(sentryEvent));
         Assert.Single(sentryEvent.Request.Headers);

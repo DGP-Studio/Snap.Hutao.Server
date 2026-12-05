@@ -47,6 +47,7 @@ public class ServiceController : ControllerBase
     }
 
     [HttpGet("GachaLog/Compensation")]
+    [ValidateClientUserAgent]
     public async Task<IActionResult> GachaLogCompensationAsync([FromQuery] int days)
     {
         DateTimeOffset target = await gachaLogExpireService.ExtendTermForAllUsersAsync(days).ConfigureAwait(false);
@@ -54,6 +55,7 @@ public class ServiceController : ControllerBase
     }
 
     [HttpGet("GachaLog/Designation")]
+    [ValidateClientUserAgent]
     public async Task<IActionResult> GachaLogDesignationAsync([FromQuery] string userName, [FromQuery] int days)
     {
         TermExtendResult result = await gachaLogExpireService.ExtendTermForUserNameAsync(userName, days).ConfigureAwait(false);
@@ -66,6 +68,7 @@ public class ServiceController : ControllerBase
     }
 
     [HttpGet("Distribution/Compensation")]
+    [ValidateClientUserAgent]
     public async Task<IActionResult> DistributionCompensationAsync([FromQuery] int days)
     {
         DateTimeOffset target = await cdnExpireService.ExtendTermForAllUsersAsync(days).ConfigureAwait(false);
@@ -73,6 +76,7 @@ public class ServiceController : ControllerBase
     }
 
     [HttpGet("Distribution/Designation")]
+    [ValidateClientUserAgent]
     public async Task<IActionResult> DistributionDesignationAsync([FromQuery] string userName, [FromQuery] int days)
     {
         TermExtendResult result = await cdnExpireService.ExtendTermForUserNameAsync(userName, days).ConfigureAwait(false);
@@ -92,6 +96,7 @@ public class ServiceController : ControllerBase
     }
 
     [HttpPost("Redeem/Generate")]
+    [ValidateClientUserAgent]
     public async Task<IActionResult> GenerateRedeemCodesAsync([FromBody] RedeemGenerateRequest req)
     {
         HutaoUser? hutaoUser = await this.GetUserAsync(appDbContext.Users).ConfigureAwait(false);

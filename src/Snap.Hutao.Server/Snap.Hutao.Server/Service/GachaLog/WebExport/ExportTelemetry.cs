@@ -2,6 +2,7 @@
 // Licensed under the MIT license.
 
 using Sentry;
+using Snap.Hutao.Server.Service.ClientUserAgent;
 
 namespace Snap.Hutao.Server.Service.GachaLog.WebExport;
 
@@ -24,7 +25,8 @@ public static class ExportTelemetry
             return false;
         }
 
-        foreach (string header in request.Headers.Keys.Where(key => string.Equals(key, ExportSecurity.TokenHeader, StringComparison.OrdinalIgnoreCase)).ToArray())
+        foreach (string header in request.Headers.Keys.Where(key => string.Equals(key, ExportSecurity.TokenHeader, StringComparison.OrdinalIgnoreCase)
+            || string.Equals(key, ClientUserAgentAdminAuthentication.AntiforgeryHeader, StringComparison.OrdinalIgnoreCase)).ToArray())
         {
             request.Headers.Remove(header);
         }
@@ -34,6 +36,7 @@ public static class ExportTelemetry
             || url.Contains("/GachaLog/Entries", StringComparison.OrdinalIgnoreCase)
             || url.Contains("/GachaLog/Retrieve", StringComparison.OrdinalIgnoreCase)
             || url.Contains("/Accession/ApplyOpenSourceLicense", StringComparison.OrdinalIgnoreCase)
-            || url.Contains("/Redeem/Use", StringComparison.OrdinalIgnoreCase);
+            || url.Contains("/Redeem/Use", StringComparison.OrdinalIgnoreCase)
+            || url.Contains(ClientUserAgentAdminAuthentication.ApiPath, StringComparison.OrdinalIgnoreCase);
     }
 }
