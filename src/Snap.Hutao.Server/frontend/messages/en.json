@@ -83,6 +83,7 @@
   "account": {
     "profile": "Profile",
     "users": "User management",
+    "userActivity": "User activity",
     "workspace": "Your account",
     "navigation": "Account navigation",
     "overview": "Overview",
@@ -101,6 +102,23 @@
     "unlicensed": "No license",
     "turnstile": "Turnstile verification",
     "adminTools": "Maintainer tools"
+  },
+  "benefitGrants": {
+    "title": "Grant service time",
+    "allUsers": "Grant service time to all users",
+    "benefit": "Service",
+    "selectBenefit": "Select a service",
+    "gachaLog": "Cloud wish backups",
+    "cdn": "Accelerated downloads",
+    "days": "Days to add",
+    "submit": "Grant service time",
+    "reviewAll": "Review grant",
+    "confirmTitle": "Confirm grant for all users",
+    "confirmAll": "Add {days, plural, one {# day} other {# days}} of {service} to every currently registered account, including accounts without an active subscription.",
+    "confirm": "Grant to all users",
+    "completedAll": "{count, plural, one {Granted service time to # account.} other {Granted service time to # accounts.}}",
+    "pending": "Awaiting confirmation for {days, plural, one {# day} other {# days}} of {service}. Retrying checks the same grant.",
+    "retry": "Retry this grant"
   },
   "redeem": {
     "title": "Redeem a code",
@@ -232,6 +250,7 @@
     "signIn": "Sign in"
   },
   "errors": {
+    "grantOperationConflict": "This grant ID belongs to a different operation. Review the details before submitting a new grant.",
     "invalidAccountCode": "This code is incorrect, expired, or already used. Check it or request a new one.",
     "emailUnavailable": "Choose a different email address that’s available.",
     "invalidNewPassword": "Choose a password of 8 to 1,024 characters.",

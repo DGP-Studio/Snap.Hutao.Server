@@ -125,6 +125,7 @@ public sealed class RedeemService
     {
         using (IDbContextTransaction transaction = await appDbContext.Database.BeginTransactionAsync().ConfigureAwait(false))
         {
+            await appDbContext.LockAccountAsync(user.Id).ConfigureAwait(false);
             var entry = appDbContext.Entry(user);
             await entry.ReloadAsync().ConfigureAwait(false);
             if (entry.State is EntityState.Detached)

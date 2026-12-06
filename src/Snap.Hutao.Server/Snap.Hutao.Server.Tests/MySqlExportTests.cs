@@ -38,8 +38,10 @@ public sealed class MySqlExportTests
             await context.Database.MigrateAsync();
             Assert.Empty(await context.AccountManagementAudits.ToListAsync());
             Assert.Empty(await context.AccountEmailRecoveries.ToListAsync());
+            Assert.Empty(await context.BenefitGrants.ToListAsync());
             await context.GetService<IMigrator>().MigrateAsync(previous);
-            Assert.Single(await context.Database.GetPendingMigrationsAsync());
+            Assert.Equal(["20261206153125_AddWebAccountManagement", "20261207000000_AddBenefitGrants"],
+                await context.Database.GetPendingMigrationsAsync());
             await context.Database.MigrateAsync();
             Assert.Empty(await context.Database.GetPendingMigrationsAsync());
             Assert.Equal(0, await context.Users.CountAsync());

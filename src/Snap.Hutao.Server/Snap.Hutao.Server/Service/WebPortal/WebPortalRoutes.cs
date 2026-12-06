@@ -15,6 +15,7 @@ public static class WebPortalRoutes
         "account/maintenance/user-agent/",
         "account/maintenance/turnstile/",
         "account/maintenance/users/",
+        "account/maintenance/user-activity/",
     }.ToFrozenSet(StringComparer.Ordinal);
 
     public static string GetDestination(string? returnTo)

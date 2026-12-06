@@ -15,6 +15,8 @@ using Snap.Hutao.Server.Model.Context;
 using Snap.Hutao.Server.Model.Entity;
 using Snap.Hutao.Server.Model.Entity.Passport;
 using Snap.Hutao.Server.Model.Entity.Redeem;
+using Snap.Hutao.Server.Model.Redeem;
+using Snap.Hutao.Server.Model.WebPortal;
 using Snap.Hutao.Server.Service;
 using Snap.Hutao.Server.Service.Authorization;
 using Snap.Hutao.Server.Service.ClientUserAgent;
@@ -406,6 +408,122 @@ public sealed class WebPortalHttpTests
         Assert.Equal(HttpStatusCode.Forbidden, revoked.StatusCode);
     }
 
+    [Fact]
+    public async Task MaintainersCanGrantServiceTimeWithoutApplyingTheSameOperationTwice()
+    {
+        using ExportTestEnvironment environment = new();
+        long now = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+        long activeExpiry = now + (15 * 86_400);
+        await environment.Context.Users.Where(user => user.Id == 2).ExecuteUpdateAsync(setters => setters
+            .SetProperty(user => user.GachaLogExpireAt, activeExpiry)
+            .SetProperty(user => user.CdnExpireAt, now - 86_400));
+        environment.Context.Users.Add(new() { Id = 3, IsLicensedDeveloper = true, CdnExpireAt = activeExpiry });
+        await environment.Context.SaveChangesAsync();
+        environment.Handler.Payload = LoginCaptcha;
+        await using WebApplication app = await CreateServerAsync(environment);
+        using Browser browser = new(app.GetTestServer());
+        const string Single = "/api/web/maintenance/users/2/benefit-grants";
+        const string All = "/api/web/maintenance/user-activity/benefit-grants";
+        var single = new { Service = "gachaLog", Days = 2, OperationId = Guid.NewGuid() };
+        var all = new { Service = "cdn", Days = 3, OperationId = Guid.NewGuid() };
+
+        using HttpResponseMessage anonymous = await browser.WriteAsync(HttpMethod.Post, Single, single);
+        Assert.Equal(HttpStatusCode.Unauthorized, anonymous.StatusCode);
+        using HttpResponseMessage login = await browser.WriteAsync(HttpMethod.Post, Auth + "/login", new { UserName = Owner, Password, TurnstileToken });
+        login.EnsureSuccessStatusCode();
+
+        using HttpResponseMessage ordinary = await browser.WriteAsync(HttpMethod.Post, All, all);
+        Assert.Equal(HttpStatusCode.Forbidden, ordinary.StatusCode);
+        await environment.Context.Users.Where(user => user.Id == 1).ExecuteUpdateAsync(setters => setters.SetProperty(user => user.IsMaintainer, true));
+        using HttpResponseMessage withoutCsrf = await browser.SendAsync(HttpMethod.Post, All, all);
+        Assert.Equal(HttpStatusCode.BadRequest, withoutCsrf.StatusCode);
+        using HttpResponseMessage invalid = await browser.WriteAsync(HttpMethod.Post, All, new { all.OperationId, all.Service, Days = 0 });
+        Assert.Equal(HttpStatusCode.BadRequest, invalid.StatusCode);
+        using HttpResponseMessage unknownService = await browser.WriteAsync(HttpMethod.Post, All, new { all.OperationId, Service = "other", all.Days });
+        Assert.Equal(HttpStatusCode.BadRequest, unknownService.StatusCode);
+        using HttpResponseMessage missingOperation = await browser.WriteAsync(HttpMethod.Post, All, new { all.Service, all.Days });
+        Assert.Equal(HttpStatusCode.BadRequest, missingOperation.StatusCode);
+        using HttpResponseMessage missing = await browser.WriteAsync(HttpMethod.Post, "/api/web/maintenance/users/99/benefit-grants", single);
+        Assert.Equal(HttpStatusCode.NotFound, missing.StatusCode);
+
+        using HttpResponseMessage granted = await browser.WriteAsync(HttpMethod.Post, Single, single);
+        granted.EnsureSuccessStatusCode();
+        Assert.True(granted.Headers.CacheControl?.NoStore);
+        JsonElement receipt = await granted.Content.ReadFromJsonAsync<JsonElement>();
+        Assert.Equal(1, receipt.GetProperty("affectedUsers").GetInt32());
+        Assert.Equal(activeExpiry + (2 * 86_400), receipt.GetProperty("expiresAt").GetInt64());
+        using HttpResponseMessage replay = await browser.WriteAsync(HttpMethod.Post, Single, single);
+        Assert.Equal(receipt.GetRawText(), (await replay.Content.ReadFromJsonAsync<JsonElement>()).GetRawText());
+        using HttpResponseMessage wrongScope = await browser.WriteAsync(HttpMethod.Post, All, single);
+        Assert.Equal(HttpStatusCode.Conflict, wrongScope.StatusCode);
+
+        using HttpResponseMessage bulk = await browser.WriteAsync(HttpMethod.Post, All, all);
+        bulk.EnsureSuccessStatusCode();
+        Assert.Equal(3, (await bulk.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("affectedUsers").GetInt32());
+        environment.Context.Users.Add(new() { Id = 4 });
+        await environment.Context.SaveChangesAsync();
+        using HttpResponseMessage bulkReplay = await browser.WriteAsync(HttpMethod.Post, All, all);
+        bulkReplay.EnsureSuccessStatusCode();
+        Assert.Equal(3, (await bulkReplay.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("affectedUsers").GetInt32());
+        Assert.Equal(2, await environment.Context.BenefitGrants.CountAsync());
+        BenefitGrant audit = await environment.Context.BenefitGrants.SingleAsync(grant => grant.Id == all.OperationId);
+        Assert.Equal(1, audit.ActorId);
+        Assert.Null(audit.UserId);
+        Assert.Equal(RedeemCodeTargetServiceType.Cdn, audit.Service);
+        Assert.Equal(3, audit.Days);
+        var expiries = await environment.Context.Users.OrderBy(user => user.Id).Select(user => new { user.GachaLogExpireAt, user.CdnExpireAt }).ToListAsync();
+        Assert.Equal([0L, activeExpiry + (2 * 86_400), 0L, 0L], expiries.Select(user => user.GachaLogExpireAt));
+        Assert.Equal([audit.CreatedAt + (3 * 86_400), audit.CreatedAt + (3 * 86_400), activeExpiry + (3 * 86_400), 0L],
+            expiries.Select(user => user.CdnExpireAt));
+
+        await environment.Context.Users.Where(user => user.Id == 1).ExecuteUpdateAsync(setters => setters.SetProperty(user => user.IsMaintainer, false));
+        using HttpResponseMessage revoked = await browser.WriteAsync(HttpMethod.Post, All, all);
+        Assert.Equal(HttpStatusCode.Forbidden, revoked.StatusCode);
+    }
+
+    [ExportIntegrationFact("HUTAO_EXPORT_TEST_MYSQL")]
+    public async Task BenefitGrantsRollBackAsAUnitAndComposeWithConcurrentRedemptions()
+    {
+        using ExportTestEnvironment environment = new(mysql: true);
+        long maxExpiry = DateTimeOffset.MaxValue.ToUnixTimeSeconds();
+        long activeExpiry = DateTimeOffset.UtcNow.AddDays(10).ToUnixTimeSeconds();
+        await environment.Context.Users.Where(user => user.Id == 1).ExecuteUpdateAsync(setters => setters.SetProperty(user => user.GachaLogExpireAt, maxExpiry));
+        await environment.Context.Users.Where(user => user.Id == 2).ExecuteUpdateAsync(setters => setters.SetProperty(user => user.GachaLogExpireAt, activeExpiry));
+
+        const string Code = "11111111-2222-3333";
+        environment.Context.RedeemCodes.Add(new()
+        {
+            Code = Code, Creator = "fixture", Description = "fixture", ServiceType = RedeemCodeTargetServiceType.GachaLog,
+            Value = 7, CreateTime = DateTimeOffset.UtcNow,
+        });
+        await environment.Context.SaveChangesAsync();
+        await using WebApplication app = await CreateServerAsync(environment);
+        BenefitGrantRequest all = new() { Service = "gachaLog", Days = 3, OperationId = Guid.NewGuid() };
+
+        var rejected = await GrantAsync(null, all);
+        Assert.Equal(AccountManagementResult.Invalid, rejected.Result);
+        Assert.Empty(await environment.Context.BenefitGrants.ToListAsync());
+        Assert.Equal([maxExpiry, activeExpiry], await environment.Context.Users.OrderBy(user => user.Id).Select(user => user.GachaLogExpireAt).ToListAsync());
+
+        await environment.Context.Users.Where(user => user.Id == 1).ExecuteUpdateAsync(setters => setters.SetProperty(user => user.GachaLogExpireAt, 0));
+        BenefitGrantRequest single = new() { Service = "gachaLog", Days = 2, OperationId = Guid.NewGuid() };
+        using IServiceScope redemption = app.Services.CreateScope();
+        Task<RedeemUseResponse> redeem = redemption.ServiceProvider.GetRequiredService<RedeemService>().UseRedeemCodeAsync(2, Code);
+        var grants = await Task.WhenAll(GrantAsync(null, all), GrantAsync(null, all), GrantAsync(2, single));
+        Assert.All(grants, result => Assert.Equal(AccountManagementResult.Success, result.Result));
+        Assert.Equal(2, grants[0].Grant?.AffectedUsers);
+        Assert.Equal(grants[0].Grant?.Id, grants[1].Grant?.Id);
+        Assert.Equal(RedeemStatus.Ok, (await redeem).Status);
+        Assert.Equal(2, await environment.Context.BenefitGrants.CountAsync());
+        Assert.Equal(activeExpiry + (12 * 86_400), await environment.Context.Users.Where(user => user.Id == 2).Select(user => user.GachaLogExpireAt).SingleAsync());
+
+        async Task<(AccountManagementResult Result, BenefitGrant? Grant)> GrantAsync(int? target, BenefitGrantRequest request)
+        {
+            using IServiceScope scope = app.Services.CreateScope();
+            return await scope.ServiceProvider.GetRequiredService<BenefitGrantService>().GrantAsync(1, target, request, default);
+        }
+    }
+
     [ExportIntegrationFact("HUTAO_EXPORT_TEST_REDIS")]
     public Task AccountEmailRecoveryReplacesCredentialsOnlyAfterMailboxConfirmation()
     {
@@ -713,6 +831,7 @@ public sealed class WebPortalHttpTests
         services.AddSingleton<MailService>();
         services.AddSingleton<IAccountRecoveryMailer>(recoveryMailer ?? new RecoveryMailer());
         services.AddScoped<AccountManagementService>();
+        services.AddScoped<BenefitGrantService>();
         services.AddScoped<AccountEmailRecoveryService>();
         if (profile is { } fixture)
         {

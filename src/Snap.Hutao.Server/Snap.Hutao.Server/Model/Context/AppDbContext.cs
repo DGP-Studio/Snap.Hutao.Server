@@ -98,6 +98,8 @@ public sealed class AppDbContext : IdentityDbContext<HutaoUser, IdentityRole<int
     public DbSet<AccountEmailRecovery> AccountEmailRecoveries { get; set; } = default!;
 
     public DbSet<AccountManagementAudit> AccountManagementAudits { get; set; } = default!;
+
+    public DbSet<BenefitGrant> BenefitGrants { get; set; } = default!;
     #endregion
 
     internal Task LockAccountAsync(int userId)

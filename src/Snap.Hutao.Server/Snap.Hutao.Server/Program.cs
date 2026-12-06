@@ -211,6 +211,7 @@ public static class Program
         services.AddClientUserAgentManagement(appOptions.ClientUserAgentAdmin);
         services.AddWebPortal();
         services.AddScoped<AccountManagementService>();
+        services.AddScoped<BenefitGrantService>();
         services.AddScoped<AccountEmailRecoveryService>();
         services.AddScoped<WebAccountProfileService>();
         services.AddSingleton<WebAccountCodeStore>();

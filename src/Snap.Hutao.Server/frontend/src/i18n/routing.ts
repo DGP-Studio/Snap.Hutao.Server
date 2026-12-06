@@ -11,6 +11,7 @@ export const accountPaths = {
   maintenance: 'account/maintenance/user-agent/',
   turnstile: 'account/maintenance/turnstile/',
   users: 'account/maintenance/users/',
+  userActivity: 'account/maintenance/user-activity/',
 } as const;
 
 export function localPath(page = '') {

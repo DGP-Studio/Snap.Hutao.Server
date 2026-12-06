@@ -83,6 +83,7 @@
   "account": {
     "profile": "个人中心",
     "users": "用户管理",
+    "userActivity": "用户活动",
     "workspace": "账号后台",
     "navigation": "账号导航",
     "overview": "账号概览",
@@ -101,6 +102,23 @@
     "unlicensed": "尚未获得许可",
     "turnstile": "Turnstile 验证",
     "adminTools": "维护者工具"
+  },
+  "benefitGrants": {
+    "title": "发放服务时长",
+    "allUsers": "为全体用户发放时长",
+    "benefit": "权益",
+    "selectBenefit": "选择权益",
+    "gachaLog": "祈愿备份",
+    "cdn": "下载加速",
+    "days": "增加天数",
+    "submit": "发放时长",
+    "reviewAll": "核对发放",
+    "confirmTitle": "确认全体发放",
+    "confirmAll": "向当前所有已注册账号发放 {days, plural, one {# 天} other {# 天}}{service}，包括从未开通或已到期的账号。",
+    "confirm": "向全体用户发放",
+    "completedAll": "{count, plural, one {已为 # 个账号发放时长。} other {已为 # 个账号发放时长。}}",
+    "pending": "正在确认 {days, plural, one {# 天} other {# 天}}{service}的发放结果。重试会继续确认同一次发放。",
+    "retry": "重试本次发放"
   },
   "redeem": {
     "title": "使用兑换码",
@@ -232,6 +250,7 @@
     "signIn": "登录"
   },
   "errors": {
+    "grantOperationConflict": "此发放编号已用于其他操作。请核对后再发起新的发放。",
     "invalidAccountCode": "验证码错误、已过期或已使用，请核对验证码或重新获取。",
     "emailUnavailable": "请填写另一个可用的邮箱地址。",
     "invalidNewPassword": "请输入 8 至 1024 个字符的密码。",
