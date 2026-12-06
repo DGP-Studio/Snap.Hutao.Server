@@ -13,7 +13,7 @@ namespace Snap.Hutao.Server.Migrations
     [DbContext(typeof(AppDbContext))]
     partial class AppDbContextModelSnapshot : ModelSnapshot
     {
-        public override string LastMigrationId => "20261206153125_AddWebAccountManagement";
+        public override string LastMigrationId => "20261207000000_AddBenefitGrants";
 
         protected override void BuildModel(ModelBuilder modelBuilder)
         {
@@ -463,6 +463,39 @@ namespace Snap.Hutao.Server.Migrations
                     b.HasIndex("UserId", "Id");
 
                     b.ToTable("account_management_audit");
+                });
+
+            modelBuilder.Entity("Snap.Hutao.Server.Model.Entity.Passport.BenefitGrant", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .HasColumnType("char(36)");
+
+                    b.Property<int>("ActorId")
+                        .HasColumnType("int");
+
+                    b.Property<int>("AffectedUsers")
+                        .HasColumnType("int");
+
+                    b.Property<long>("CreatedAt")
+                        .HasColumnType("bigint");
+
+                    b.Property<int>("Days")
+                        .HasColumnType("int");
+
+                    b.Property<long?>("ExpiresAt")
+                        .HasColumnType("bigint");
+
+                    b.Property<uint>("Service")
+                        .HasColumnType("int unsigned");
+
+                    b.Property<int?>("UserId")
+                        .HasColumnType("int");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("ActorId", "UserId", "CreatedAt");
+
+                    b.ToTable("benefit_grants");
                 });
 
             modelBuilder.Entity("Snap.Hutao.Server.Model.Entity.Passport.HutaoUser", b =>

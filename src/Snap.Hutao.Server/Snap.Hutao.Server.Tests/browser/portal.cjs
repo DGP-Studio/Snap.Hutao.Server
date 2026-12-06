@@ -13,6 +13,7 @@ const auth = '/api/web/auth';
 const account = '/api/web/account';
 const ua = '/admin/user-agent/api';
 const users = '/api/web/maintenance/users';
+const bulkGrant = '/api/web/maintenance/user-activity/benefit-grants';
 const metadataHost = 'https://hutao-metadata-pages.snapgenshin.cn';
 const untrustedBanner = 'https://untrusted-wish-assets.example/banner.png';
 const wishRecord = (id, item, type, time) => ({
@@ -218,12 +219,16 @@ async function main() {
   let recovery = null;
   const history = [];
   const recoveryCode = 'A'.repeat(64);
+  const grantReceipts = new Map();
+  const bulkRequests = [];
   const server = http.createServer(async (request, response) => {
     try {
       const url = new URL(request.url, 'http://localhost');
       const route = url.pathname;
       const cookies = request.headers.cookie ?? '';
-      const maintainer = cookies.includes('fixture=admin');
+      const otherMaintainer = cookies.includes('fixture=admin2');
+      const maintainer = otherMaintainer || cookies.includes('fixture=admin');
+      const actorId = otherMaintainer ? 3 : maintainer ? 1 : 2;
       const signedIn = maintainer || cookies.includes('fixture=user');
       if (Object.hasOwn(paths, route)) {
         response.writeHead(302, { Location: '/' + paths[route] }).end();
@@ -232,7 +237,7 @@ async function main() {
       if (route === auth + '/session') {
         if (!signedIn) return json(response, 401);
         return json(response, 200, {
-          userName: 'fixture@example.com', isMaintainer: maintainer, isLicensedDeveloper: false,
+          userId: actorId, userName: 'fixture@example.com', isMaintainer: maintainer, isLicensedDeveloper: false,
           gachaLogExpireAt: '2025-01-01T00:00:00Z', cdnExpireAt: '1970-01-01T00:00:00Z',
         });
       }
@@ -322,6 +327,35 @@ async function main() {
         assert.deepEqual(await readBody(request), { ProjectUrl: 'https://example.com/open-source' });
         licenseSubmitted++;
         return json(response, 204);
+      }
+      if (route === bulkGrant || route === users + '/2/benefit-grants') {
+        if (!maintainer) return json(response, 403);
+        if (request.method === 'GET') {
+          const receipts = [...grantReceipts.values()].filter((receipt) => receipt.actorId === actorId && receipt.route === route);
+          return json(response, 200, receipts);
+        }
+
+        assert.equal(request.method, 'POST');
+        assert.equal(request.headers['x-hutao-csrf'], 'fixture-csrf');
+        const { operationId, service, days } = await readBody(request);
+        assert.match(operationId, /^[a-f0-9-]{36}$/);
+        const allUsers = route === bulkGrant;
+        if (allUsers) bulkRequests.push(operationId);
+        const receipt = grantReceipts.get(operationId);
+        if (receipt) {
+          return receipt.actorId === actorId && receipt.route === route && receipt.service === service && receipt.days === days
+            ? json(response, 200, receipt) : json(response, 409, { error: 'grantOperationConflict' });
+        }
+        assert.deepEqual({ service, days }, allUsers ? { service: 'cdn', days: 3 } : { service: 'gachaLog', days: 5 });
+        const targets = allUsers ? userRows : [userRows[1]];
+        const field = service === 'cdn' ? 'cdnExpireAt' : 'gachaLogExpireAt';
+        for (const target of targets) target[field] = Math.max(1796550000, target[field]) + days * 86400;
+        const result = {
+          operationId, service, days, actorId, route, createdAt: 1796550000,
+          affectedUsers: targets.length, expiresAt: allUsers ? null : targets[0][field],
+        };
+        grantReceipts.set(operationId, result);
+        return json(response, 200, result);
       }
       if (route.startsWith(users + '/')) {
         if (!maintainer) return json(response, 403);
@@ -607,6 +641,10 @@ async function main() {
     await page.getByRole('region', { name: 'Notifications' }).getByRole('status').getByText('Application submitted.').waitFor();
     assert.equal(licenseSubmitted, 1);
 
+    assert.equal(await page.getByRole('link', { name: 'User activity' }).count(), 0);
+    await page.goto(local + '/account/maintenance/user-activity/');
+    await page.getByRole('main').getByText('Your account does not have access.').waitFor();
+    assert.equal(await page.getByRole('button', { name: 'Review grant' }).count(), 0);
     await page.goto(local + '/en/account/maintenance/user-agent/');
     await page.getByRole('region', { name: 'Notifications' }).getByRole('alert').getByText('Your account does not have access.').waitFor();
     await page.getByRole('button', { name: 'Sign out' }).click();
@@ -689,6 +727,15 @@ async function main() {
     await page.getByRole('option', { name: 'No', exact: true }).click();
     await page.getByRole('button', { name: 'Search', exact: true }).click();
     await page.getByRole('button', { name: 'View user 2' }).click();
+    await page.getByRole('combobox', { name: 'Service', exact: true }).click();
+    await page.getByRole('option', { name: 'Cloud wish backups' }).click();
+    await page.getByLabel('Days to add').fill('5');
+    await page.getByRole('button', { name: 'Grant service time', exact: true }).click();
+    const gachaExpiry = page.locator('dl div').filter({ has: page.getByText('Wish backup subscription expires', { exact: true }) });
+    await gachaExpiry.getByText(/UTC/).waitFor();
+    assert.equal(userRows[1].gachaLogExpireAt, 1796550000 + 5 * 86400);
+    assert.equal(userRows[0].gachaLogExpireAt, 0);
+    assert.equal(userRows[1].cdnExpireAt, 0);
     await page.locator('#developer-reason').fill('Reviewed project');
     await page.getByRole('button', { name: 'Grant developer license' }).click();
     await page.getByText('Developer license granted', { exact: true }).waitFor();
@@ -700,6 +747,52 @@ async function main() {
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), true);
     await page.setViewportSize({ width: 1440, height: 930 });
     await page.screenshot({ path: path.join(artifacts, 'portal-users-en-desktop.png'), fullPage: true });
+
+    await maintainerTools.getByRole('link', { name: 'User activity' }).click();
+    await page.getByRole('heading', { name: 'User activity', exact: true }).waitFor();
+    await page.getByRole('combobox', { name: 'Service', exact: true }).click();
+    await page.getByRole('option', { name: 'Accelerated downloads' }).click();
+    await page.getByLabel('Days to add').fill('3');
+    await page.getByRole('button', { name: 'Review grant' }).click();
+    const confirmGrant = page.getByRole('alertdialog', { name: 'Confirm grant for all users' });
+    await confirmGrant.getByText(/3 days of Accelerated downloads to every currently registered account/).waitFor();
+    await confirmGrant.getByRole('button', { name: 'Cancel' }).click();
+    assert.equal(bulkRequests.length, 0);
+    await page.route(local + bulkGrant, async (route) => {
+      // Commit the grant in the fixture and drop its response before the browser receives it.
+      const committed = await route.fetch();
+      assert.equal(committed.ok(), true);
+      await route.abort();
+    }, { times: 1 });
+    await page.getByRole('button', { name: 'Review grant' }).click();
+    await confirmGrant.getByRole('button', { name: 'Grant to all users' }).click();
+    await page.getByRole('main').getByText('Could not reach the server. Check your connection and try again.').waitFor();
+    assert.equal(bulkRequests.length, 1);
+    await page.getByText('Your recent grants', { exact: true }).waitFor();
+
+    await page.context().addCookies([{ name: 'fixture', value: 'admin2', url: local }]);
+    const otherHistory = page.waitForResponse((response) => response.url() === local + bulkGrant && response.request().method() === 'GET');
+    await page.reload();
+    assert.deepEqual(await (await otherHistory).json(), []);
+    await page.getByRole('button', { name: 'Review grant' }).waitFor();
+    assert.equal(await page.getByRole('button', { name: 'Retry this grant' }).count(), 0);
+
+    await page.context().addCookies([{ name: 'fixture', value: 'admin', url: local }]);
+    await page.reload();
+    await page.getByRole('button', { name: 'Retry this grant' }).click();
+    await page.getByRole('main').getByText('Granted service time to 2 accounts.').waitFor();
+    assert.equal(bulkRequests.length, 2);
+    assert.equal(bulkRequests[0], bulkRequests[1]);
+    assert.ok(userRows.every((user) => user.cdnExpireAt === 1796550000 + 3 * 86400));
+
+    // A fresh browser session can recover the server receipt without pending browser state.
+    const receiptPage = await browser.newPage({ locale: 'en-US' });
+    await receiptPage.context().addCookies([{ name: 'fixture', value: 'admin', url: local }]);
+    await receiptPage.goto(local + '/account/maintenance/user-activity/');
+    await receiptPage.getByText('Your recent grants', { exact: true }).waitFor();
+    await receiptPage.getByRole('row').filter({ hasText: 'Accelerated downloads' }).getByRole('cell', { name: '2', exact: true }).waitFor();
+    assert.equal(await receiptPage.getByRole('button', { name: 'Retry this grant' }).count(), 0);
+    await receiptPage.close();
 
     const recipient = await browser.newPage({ locale: 'en-US' });
     recipient.on('pageerror', (error) => errors.push(error.message));

@@ -4,6 +4,7 @@ import { ArrowLeft, RefreshCw } from 'lucide-react';
 import { useFormatter, useTranslations } from 'next-intl';
 import { useEffect, useState, type FormEvent } from 'react';
 import { PageHeading } from '@/components/account-frame';
+import { BenefitGrantForm } from '@/components/benefit-grant-form';
 import { ActionProgress, PortalErrorNotice, SuccessNotice } from '@/components/portal-feedback';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -156,6 +157,7 @@ export function UserManagementPanel() {
 function UserDetails({ userId, onBack }: { userId: number; onBack: () => void }) {
   const t = useTranslations('users');
   const common = useTranslations('common');
+  const benefits = useTranslations('benefitGrants');
   const format = useFormatter();
   const url = endpoint + '/' + userId;
   const [detail, setDetail] = useState<Detail>();
@@ -225,6 +227,14 @@ function UserDetails({ userId, onBack }: { userId: number; onBack: () => void })
             <div><dt>{t('cdnExpiry')}</dt><dd>{date(info.cdnExpireAt)}</dd></div>
             <div><dt>{t('github')}</dt><dd>{t(info.githubLinked ? 'yes' : 'no')}</dd></div>
           </dl>
+          <section aria-labelledby="user-grant-heading" className="stack mt-6 border-t pt-4">
+            <h3 id="user-grant-heading" className="font-semibold">{benefits('title')}</h3>
+            <BenefitGrantForm userId={info.id} disabled={busy} onBusyChange={setBusy} onGranted={() => {
+              setActionError(undefined);
+              setSaved(true);
+              refresh();
+            }} />
+          </section>
         </CardContent>
       </Card>
       <Card>

@@ -30,6 +30,19 @@ public sealed class CdnExpireService : IExpireService
                 return new(TermExtendResultKind.NoSuchUser);
             }
 
+            AppDbContext db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+            using var transaction = await db.Database.BeginTransactionAsync().ConfigureAwait(false);
+            string? originalName = user.NormalizedUserName;
+            if (!await db.ReloadAccountForUpdateAsync(user).ConfigureAwait(false))
+            {
+                return new(TermExtendResultKind.NoSuchUser);
+            }
+
+            if (!string.Equals(originalName, user.NormalizedUserName, StringComparison.Ordinal))
+            {
+                return new(TermExtendResultKind.DbError);
+            }
+
             long now = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
             if (user.CdnExpireAt < now)
             {
@@ -45,7 +58,9 @@ public sealed class CdnExpireService : IExpireService
                 return new(TermExtendResultKind.DbError);
             }
 
-            return new(TermExtendResultKind.Ok, DateTimeOffset.FromUnixTimeSeconds(user.CdnExpireAt));
+            DateTimeOffset expiresAt = DateTimeOffset.FromUnixTimeSeconds(user.CdnExpireAt);
+            await transaction.CommitAsync().ConfigureAwait(false);
+            return new(TermExtendResultKind.Ok, expiresAt);
         }
     }
 

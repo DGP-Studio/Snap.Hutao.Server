@@ -98,6 +98,8 @@ public sealed class AppDbContext : IdentityDbContext<HutaoUser, IdentityRole<int
     public DbSet<AccountEmailRecovery> AccountEmailRecoveries { get; set; } = default!;
 
     public DbSet<AccountManagementAudit> AccountManagementAudits { get; set; } = default!;
+
+    public DbSet<BenefitGrant> BenefitGrants { get; set; } = default!;
     #endregion
 
     internal Task LockAccountAsync(int userId)
@@ -105,6 +107,14 @@ public sealed class AppDbContext : IdentityDbContext<HutaoUser, IdentityRole<int
         // With a transaction open, serialize state changes for the same account.
         return Users.Where(user => user.Id == userId)
             .ExecuteUpdateAsync(setters => setters.SetProperty(user => user.SecurityStamp, user => user.SecurityStamp));
+    }
+
+    internal async Task<bool> ReloadAccountForUpdateAsync(HutaoUser user)
+    {
+        await LockAccountAsync(user.Id).ConfigureAwait(false);
+        var entry = Entry(user);
+        await entry.ReloadAsync().ConfigureAwait(false);
+        return entry.State is not EntityState.Detached;
     }
 
     /// <inheritdoc/>
