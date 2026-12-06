@@ -2,6 +2,7 @@ export const web = '/api/web';
 export const ua = '/admin/user-agent/api';
 
 export type Session = {
+  userId: number;
   userName: string;
   isMaintainer: boolean;
   isLicensedDeveloper: boolean;

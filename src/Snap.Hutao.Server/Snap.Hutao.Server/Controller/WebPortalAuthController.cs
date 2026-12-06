@@ -72,6 +72,7 @@ public sealed class WebPortalAuthController : ControllerBase
         HutaoUser user = WebPortalAuthentication.CurrentUser(HttpContext);
         return Ok(new
         {
+            userId = user.Id,
             userName = user.UserName,
             isMaintainer = user.IsMaintainer,
             isLicensedDeveloper = user.IsLicensedDeveloper,

@@ -118,7 +118,11 @@
     "confirm": "向全体用户发放",
     "completedAll": "{count, plural, one {已为 # 个账号发放时长。} other {已为 # 个账号发放时长。}}",
     "pending": "正在确认 {days, plural, one {# 天} other {# 天}}{service}的发放结果。重试会继续确认同一次发放。",
-    "retry": "重试本次发放"
+    "retry": "重试本次发放",
+    "recent": "你最近的发放记录",
+    "grantedAt": "发放时间",
+    "recipients": "账号数",
+    "historyFailed": "无法读取你最近的发放记录。"
   },
   "redeem": {
     "title": "使用兑换码",

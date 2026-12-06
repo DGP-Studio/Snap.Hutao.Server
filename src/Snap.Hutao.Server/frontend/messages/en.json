@@ -118,7 +118,11 @@
     "confirm": "Grant to all users",
     "completedAll": "{count, plural, one {Granted service time to # account.} other {Granted service time to # accounts.}}",
     "pending": "Awaiting confirmation for {days, plural, one {# day} other {# days}} of {service}. Retrying checks the same grant.",
-    "retry": "Retry this grant"
+    "retry": "Retry this grant",
+    "recent": "Your recent grants",
+    "grantedAt": "Granted at",
+    "recipients": "Accounts",
+    "historyFailed": "Could not load your recent grants."
   },
   "redeem": {
     "title": "Redeem a code",

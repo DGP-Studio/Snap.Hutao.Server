@@ -8,6 +8,7 @@ using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.TestHost;
 using Microsoft.AspNetCore.WebUtilities;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.Extensions.DependencyInjection;
 using Snap.Hutao.Server.Controller;
 using Snap.Hutao.Server.Controller.Filter;
@@ -20,6 +21,7 @@ using Snap.Hutao.Server.Model.Metadata;
 using Snap.Hutao.Server.Model.Redeem;
 using Snap.Hutao.Server.Model.WebPortal;
 using Snap.Hutao.Server.Service;
+using Snap.Hutao.Server.Service.Afdian;
 using Snap.Hutao.Server.Service.Authorization;
 using Snap.Hutao.Server.Service.ClientUserAgent;
 using Snap.Hutao.Server.Service.Expire;
@@ -535,6 +537,28 @@ public sealed class WebPortalHttpTests
         Assert.Equal([audit.CreatedAt + (3 * 86_400), audit.CreatedAt + (3 * 86_400), activeExpiry + (3 * 86_400), 0L],
             expiries.Select(user => user.CdnExpireAt));
 
+        using HttpResponseMessage history = await browser.SendAsync(HttpMethod.Get, All);
+        JsonElement bulkEntry = Assert.Single((await history.Content.ReadFromJsonAsync<JsonElement>()).EnumerateArray());
+        Assert.Equal(all.OperationId, bulkEntry.GetProperty("operationId").GetGuid());
+        Assert.Equal(3, bulkEntry.GetProperty("affectedUsers").GetInt32());
+        using HttpResponseMessage singleHistory = await browser.SendAsync(HttpMethod.Get, Single);
+        Assert.Equal(single.OperationId, Assert.Single((await singleHistory.Content.ReadFromJsonAsync<JsonElement>()).EnumerateArray()).GetProperty("operationId").GetGuid());
+
+        using IServiceScope otherScope = app.Services.CreateScope();
+        UserManager<HutaoUser> users = otherScope.ServiceProvider.GetRequiredService<UserManager<HutaoUser>>();
+        HutaoUser otherUser = (await users.FindByNameAsync("other@example.com"))!;
+        otherUser.IsMaintainer = true;
+        Assert.True((await users.AddPasswordAsync(otherUser, Password)).Succeeded);
+        using Browser other = new(app.GetTestServer());
+        using HttpResponseMessage otherLogin = await other.WriteAsync(HttpMethod.Post, Auth + "/login",
+            new { UserName = otherUser.UserName, Password, TurnstileToken });
+        otherLogin.EnsureSuccessStatusCode();
+        using HttpResponseMessage otherHistory = await other.SendAsync(HttpMethod.Get, All);
+        otherHistory.EnsureSuccessStatusCode();
+        Assert.Empty((await otherHistory.Content.ReadFromJsonAsync<JsonElement>()).EnumerateArray());
+        using HttpResponseMessage otherRetry = await other.WriteAsync(HttpMethod.Post, All, all);
+        Assert.Equal(HttpStatusCode.Conflict, otherRetry.StatusCode);
+
         await environment.Context.Users.Where(user => user.Id == 1).ExecuteUpdateAsync(setters => setters.SetProperty(user => user.IsMaintainer, false));
         using HttpResponseMessage revoked = await browser.WriteAsync(HttpMethod.Post, All, all);
         Assert.Equal(HttpStatusCode.Forbidden, revoked.StatusCode);
@@ -581,6 +605,53 @@ public sealed class WebPortalHttpTests
             using IServiceScope scope = app.Services.CreateScope();
             return await scope.ServiceProvider.GetRequiredService<BenefitGrantService>().GrantAsync(1, target, request, default);
         }
+    }
+
+    [ExportIntegrationFact("HUTAO_EXPORT_TEST_MYSQL")]
+    public async Task PaidRenewalsReloadBothExpiriesAfterAConcurrentGrant()
+    {
+        using ExportTestEnvironment environment = new(mysql: true);
+        long expiry = DateTimeOffset.UtcNow.AddDays(10).ToUnixTimeSeconds();
+        await environment.Context.Users.Where(user => user.Id == 1).ExecuteUpdateAsync(setters => setters
+            .SetProperty(user => user.GachaLogExpireAt, expiry)
+            .SetProperty(user => user.CdnExpireAt, expiry)
+            .SetProperty(user => user.SecurityStamp, "paid-renewal-fixture"));
+
+        PaidRenewalGate gate = new();
+        ServiceCollection services = new();
+        string connection = environment.Context.Database.GetConnectionString()!;
+        services.AddDbContext<AppDbContext>(options => options.UseMySql(connection, new MySqlServerVersion(new Version(8, 4, 0)))
+            .AddInterceptors(gate));
+        services.AddIdentityCore<HutaoUser>().AddEntityFrameworkStores<AppDbContext>();
+        await using ServiceProvider provider = services.BuildServiceProvider();
+        AfdianOrderInformation order = new() { UserName = Owner, OrderCount = 1 };
+        Task<TermExtendResult> gacha = new GachaLogExpireService(provider).ExtendGachaLogTermForAfdianOrderAsync(order).AsTask();
+        Task<TermExtendResult> cdn = new CdnExpireService(provider).ExtendCdnTermForAfdianOrderAsync(order).AsTask();
+        try
+        {
+            await gate.BothPurchasesRead.Task.WaitAsync(TimeSpan.FromSeconds(10));
+            BenefitGrantService grants = new(environment.Context);
+            foreach (string service in new[] { "gachaLog", "cdn" })
+            {
+                var granted = await grants.GrantAsync(1, null, new() { Service = service, Days = 3, OperationId = Guid.NewGuid() }, default);
+                Assert.Equal(AccountManagementResult.Success, granted.Result);
+            }
+        }
+        finally
+        {
+            gate.Resume.TrySetResult();
+        }
+
+        var purchases = await Task.WhenAll(gacha, cdn);
+        Assert.All(purchases, result =>
+        {
+            Assert.Equal(TermExtendResultKind.Ok, result.Kind);
+            Assert.Equal(expiry + (33 * 86_400), result.ExpiredAt.ToUnixTimeSeconds());
+        });
+        var user = await environment.Context.Users.Where(user => user.Id == 1)
+            .Select(user => new { user.GachaLogExpireAt, user.CdnExpireAt }).SingleAsync();
+        Assert.Equal(expiry + (33 * 86_400), user.GachaLogExpireAt);
+        Assert.Equal(expiry + (33 * 86_400), user.CdnExpireAt);
     }
 
     [ExportIntegrationFact("HUTAO_EXPORT_TEST_REDIS")]
@@ -937,6 +1008,28 @@ public sealed class WebPortalHttpTests
         UserManager<HutaoUser> users = scope.ServiceProvider.GetRequiredService<UserManager<HutaoUser>>();
         Assert.True((await users.AddPasswordAsync((await users.FindByNameAsync(Owner))!, Password)).Succeeded);
         return app;
+    }
+
+    private sealed class PaidRenewalGate : DbTransactionInterceptor
+    {
+        private int started;
+
+        public TaskCompletionSource BothPurchasesRead { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public TaskCompletionSource Resume { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public override async ValueTask<InterceptionResult<DbTransaction>> TransactionStartingAsync(
+            DbConnection connection, TransactionStartingEventData eventData, InterceptionResult<DbTransaction> result,
+            CancellationToken cancellationToken = default)
+        {
+            if (Interlocked.Increment(ref started) == 2)
+            {
+                BothPurchasesRead.TrySetResult();
+            }
+
+            await Resume.Task.WaitAsync(cancellationToken);
+            return result;
+        }
     }
 
     private sealed class Browser : IDisposable

@@ -18,6 +18,25 @@ public sealed class BenefitGrantService
         this.db = db;
     }
 
+    public async Task<object> GetRecentAsync(int actorId, int? userId, CancellationToken cancellationToken)
+    {
+        return await db.BenefitGrants.AsNoTracking()
+            .Where(grant => grant.ActorId == actorId && grant.UserId == userId)
+            .OrderByDescending(grant => grant.CreatedAt)
+            .ThenByDescending(grant => grant.Id)
+            .Take(10)
+            .Select(grant => new
+            {
+                operationId = grant.Id,
+                service = grant.Service == RedeemCodeTargetServiceType.GachaLog ? "gachaLog" : "cdn",
+                days = grant.Days,
+                affectedUsers = grant.AffectedUsers,
+                createdAt = grant.CreatedAt,
+                expiresAt = grant.ExpiresAt,
+            })
+            .ToListAsync(cancellationToken).ConfigureAwait(false);
+    }
+
     public async Task<(AccountManagementResult Result, BenefitGrant? Grant)> GrantAsync(
         int actorId, int? userId, BenefitGrantRequest request, CancellationToken cancellationToken)
     {

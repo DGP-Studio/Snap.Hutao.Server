@@ -109,6 +109,14 @@ public sealed class AppDbContext : IdentityDbContext<HutaoUser, IdentityRole<int
             .ExecuteUpdateAsync(setters => setters.SetProperty(user => user.SecurityStamp, user => user.SecurityStamp));
     }
 
+    internal async Task<bool> ReloadAccountForUpdateAsync(HutaoUser user)
+    {
+        await LockAccountAsync(user.Id).ConfigureAwait(false);
+        var entry = Entry(user);
+        await entry.ReloadAsync().ConfigureAwait(false);
+        return entry.State is not EntityState.Detached;
+    }
+
     /// <inheritdoc/>
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {

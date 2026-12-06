@@ -493,6 +493,8 @@ namespace Snap.Hutao.Server.Migrations
 
                     b.HasKey("Id");
 
+                    b.HasIndex("ActorId", "UserId", "CreatedAt");
+
                     b.ToTable("benefit_grants");
                 });
 

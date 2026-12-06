@@ -7,10 +7,12 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Infrastructure;
 using Microsoft.EntityFrameworkCore.Migrations;
 using Snap.Hutao.Server.Model.Context;
+using Snap.Hutao.Server.Model.Entity.Passport;
 using Snap.Hutao.Server.Model.WebPortal;
 using Snap.Hutao.Server.Option;
 using Snap.Hutao.Server.Service.GachaLog.WebExport;
 using Snap.Hutao.Server.Service.Turnstile;
+using Snap.Hutao.Server.Service.WebPortal;
 using Xunit;
 
 namespace Snap.Hutao.Server.Tests;
@@ -40,12 +42,26 @@ public sealed class MySqlExportTests
             Assert.Empty(await context.AccountManagementAudits.ToListAsync());
             Assert.Empty(await context.AccountEmailRecoveries.ToListAsync());
             Assert.Empty(await context.BenefitGrants.ToListAsync());
+            HutaoUser user = new() { GachaLogExpireAt = DateTimeOffset.UtcNow.AddDays(10).ToUnixTimeSeconds() };
+            context.Users.Add(user);
+            await context.SaveChangesAsync();
+            BenefitGrantService grants = new(context);
+            BenefitGrantRequest request = new() { OperationId = Guid.NewGuid(), Service = "gachaLog", Days = 3 };
+            var issued = await grants.GrantAsync(1, user.Id, request, default);
+            Assert.Equal(AccountManagementResult.Success, issued.Result);
+            long expiry = user.GachaLogExpireAt + (3 * 86_400);
+            Assert.Equal(expiry, issued.Grant?.ExpiresAt);
+
             await context.GetService<IMigrator>().MigrateAsync(previous);
             Assert.Equal(["20261206153125_AddWebAccountManagement", "20261207000000_AddBenefitGrants"],
                 await context.Database.GetPendingMigrationsAsync());
             await context.Database.MigrateAsync();
             Assert.Empty(await context.Database.GetPendingMigrationsAsync());
-            Assert.Equal(0, await context.Users.CountAsync());
+            var replay = await grants.GrantAsync(1, user.Id, request, default);
+            Assert.Equal(AccountManagementResult.Success, replay.Result);
+            Assert.Equal(expiry, replay.Grant?.ExpiresAt);
+            Assert.Equal(expiry, await context.Users.Select(item => item.GachaLogExpireAt).SingleAsync());
+            Assert.Equal(1, await context.BenefitGrants.CountAsync());
             Assert.False(context.Database.HasPendingModelChanges());
             Assert.Equal(context.Database.GetMigrations().Last(), context.GetService<IMigrationsAssembly>().ModelSnapshot!.LastMigrationId);
 

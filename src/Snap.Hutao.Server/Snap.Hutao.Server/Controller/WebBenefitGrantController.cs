@@ -26,6 +26,22 @@ public sealed class WebBenefitGrantController : ControllerBase
         this.grants = grants;
     }
 
+    private int ActorId => int.Parse(User.FindFirstValue(ClaimTypes.NameIdentifier)!, CultureInfo.InvariantCulture);
+
+    [HttpGet("users/{userId:int:min(1)}/benefit-grants")]
+    [SwaggerOperation(Summary = "查看本人最近对指定通行证的发放记录", Description = "使用维护者网页会话。返回本人向该通行证发放的最近 10 条记录，时间为 Unix 秒。")]
+    public async Task<IActionResult> GetRecentForUserAsync(int userId, CancellationToken cancellationToken)
+    {
+        return Ok(await grants.GetRecentAsync(ActorId, userId, cancellationToken).ConfigureAwait(false));
+    }
+
+    [HttpGet("user-activity/benefit-grants")]
+    [SwaggerOperation(Summary = "查看本人最近的全体发放记录", Description = "使用维护者网页会话。返回本人最近 10 条全体发放记录，时间为 Unix 秒。")]
+    public async Task<IActionResult> GetRecentForAllUsersAsync(CancellationToken cancellationToken)
+    {
+        return Ok(await grants.GetRecentAsync(ActorId, null, cancellationToken).ConfigureAwait(false));
+    }
+
     [HttpPost("users/{userId:int:min(1)}/benefit-grants")]
     [SwaggerOperation(Summary = "为指定通行证发放云权益", Description = """
         使用维护者网页会话和 X-Hutao-CSRF。
@@ -52,8 +68,7 @@ public sealed class WebBenefitGrantController : ControllerBase
 
     private async Task<IActionResult> GrantAsync(int? userId, BenefitGrantRequest request, CancellationToken cancellationToken)
     {
-        int actorId = int.Parse(User.FindFirstValue(ClaimTypes.NameIdentifier)!, CultureInfo.InvariantCulture);
-        var (result, grant) = await grants.GrantAsync(actorId, userId, request, cancellationToken).ConfigureAwait(false);
+        var (result, grant) = await grants.GrantAsync(ActorId, userId, request, cancellationToken).ConfigureAwait(false);
 
         return result switch
         {

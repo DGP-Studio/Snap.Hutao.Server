@@ -6,6 +6,7 @@ using Snap.Hutao.Server.Model.Entity.Redeem;
 namespace Snap.Hutao.Server.Model.Entity.Passport;
 
 [Table("benefit_grants")]
+[Index(nameof(ActorId), nameof(UserId), nameof(CreatedAt))]
 public sealed class BenefitGrant
 {
     [DatabaseGenerated(DatabaseGeneratedOption.None)]
