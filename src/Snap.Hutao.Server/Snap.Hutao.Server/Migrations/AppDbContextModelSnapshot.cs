@@ -13,7 +13,7 @@ namespace Snap.Hutao.Server.Migrations
     [DbContext(typeof(AppDbContext))]
     partial class AppDbContextModelSnapshot : ModelSnapshot
     {
-        public override string LastMigrationId => "20261206045204_ConfigureClientUserAgentEndpoints";
+        public override string LastMigrationId => "20261206055600_EnsureUniqueOAuthProviderIdentity";
 
         protected override void BuildModel(ModelBuilder modelBuilder)
         {
@@ -483,7 +483,9 @@ namespace Snap.Hutao.Server.Migrations
 
                     b.Property<string>("ProviderId")
                         .IsRequired()
-                        .HasColumnType("longtext");
+                        .HasMaxLength(255)
+                        .HasColumnType("varchar(255)")
+                        .UseCollation("utf8mb4_bin");
 
                     b.Property<int>("ProviderKind")
                         .HasColumnType("int");
@@ -498,6 +500,9 @@ namespace Snap.Hutao.Server.Migrations
                     b.HasKey("Id");
 
                     b.HasIndex("UserId");
+
+                    b.HasIndex("ProviderKind", "ProviderId")
+                        .IsUnique();
 
                     b.ToTable("OAuthBindIdentities");
                 });

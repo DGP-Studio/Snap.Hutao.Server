@@ -1,6 +1,7 @@
 ﻿// Copyright (c) DGP Studio. All rights reserved.
 // Licensed under the MIT license.
 
+using Microsoft.AspNetCore.WebUtilities;
 using Snap.Hutao.Server.Model.Context;
 using Snap.Hutao.Server.Model.Entity.Passport;
 using Snap.Hutao.Server.Model.Response;
@@ -8,6 +9,7 @@ using Snap.Hutao.Server.Option;
 using Snap.Hutao.Server.Service.Github;
 using Snap.Hutao.Server.Service.OAuth;
 using Swashbuckle.AspNetCore.Annotations;
+using System.Globalization;
 using System.Security.Cryptography;
 
 namespace Snap.Hutao.Server.Controller;
@@ -17,6 +19,9 @@ namespace Snap.Hutao.Server.Controller;
 [ApiExplorerSettings(GroupName = "OAuth")]
 public class OAuthController : ControllerBase
 {
+    private const int StateNonceLength = 12;
+    private const int StateTagLength = 16;
+
     private readonly IServiceProvider serviceProvider;
     private readonly AppDbContext appDbContext;
     private readonly AppOptions appOptions;
@@ -29,27 +34,46 @@ public class OAuthController : ControllerBase
     }
 
     [HttpGet("Auth")]
+    [SwaggerOperation(Summary = "开始 GitHub 登录、绑定或注册", Description = """
+        提供 provider、device_id、device_name、device_os 和桌面回调地址。
+        注册时传入 register=true，回调使用 HTTP 环回 IP 地址。服务端须启用注册。
+        绑定已有通行证时，先提供该账号的 Bearer 凭证并省略 register。
+        """)]
     public async Task<IActionResult> RequestAuthAsync(
         [FromQuery(Name = "provider")] OAuthProviderKind kind,
         [FromQuery(Name = "device_id")][Required] string deviceId,
         [FromQuery(Name = "device_name")][Required(AllowEmptyStrings = true)] string deviceName,
         [FromQuery(Name = "device_os")][Required(AllowEmptyStrings = true)] string deviceOs,
-        [FromQuery(Name = "callback")][Required] string callbackUri)
+        [FromQuery(Name = "callback")][Required] string callbackUri,
+        [FromQuery(Name = "register")] bool register = false)
     {
-        OAuthBindState state;
-        if (this.TryGetUserId(out int userId))
+        if (kind is not OAuthProviderKind.Github)
         {
-            state = new(userId, deviceId, deviceName, deviceOs, callbackUri);
-        }
-        else
-        {
-            state = new(deviceId, deviceName, deviceOs, callbackUri);
+            return BadRequest("不支持该登录提供方 | Unsupported sign-in provider");
         }
 
-        string encryptedState = EncryptState(JsonSerializer.Serialize(state));
+        bool signedIn = this.TryGetUserId(out int userId);
+        string? registrationCallback = register ? GetRegistrationCallback(callbackUri) : null;
+        if (register && (!appOptions.Github.RegistrationEnabled || signedIn || registrationCallback is null))
+        {
+            return BadRequest("无法开始 GitHub 注册 | GitHub registration is not available for this request");
+        }
 
+        string codeVerifier = WebEncoders.Base64UrlEncode(RandomNumberGenerator.GetBytes(32));
+        OAuthBindState state = new()
+        {
+            UserId = signedIn ? userId : -1,
+            DeviceInfo = new(deviceId, deviceName, deviceOs),
+            CallbackUri = registrationCallback ?? callbackUri,
+            CodeVerifier = codeVerifier,
+            ExpiresAt = DateTimeOffset.UtcNow.AddMinutes(10).ToUnixTimeSeconds(),
+            Register = register,
+        };
+
+        string codeChallenge = WebEncoders.Base64UrlEncode(SHA256.HashData(Encoding.ASCII.GetBytes(codeVerifier)));
         IOAuthProvider provider = this.serviceProvider.GetRequiredKeyedService<IOAuthProvider>(kind);
-        return Redirect(await provider.RequestAuthUrlAsync(encryptedState).ConfigureAwait(false));
+        HttpContext.Response.Headers.CacheControl = "no-store";
+        return Redirect(await provider.RequestAuthUrlAsync(ProtectState(state), codeChallenge, register).ConfigureAwait(false));
     }
 
     [Authorize]
@@ -80,14 +104,19 @@ public class OAuthController : ControllerBase
     }
 
     [HttpGet("Callback/GitHub")]
+    [SwaggerOperation(Summary = "完成 GitHub 授权", Description = "由 GitHub 携带 code 和 state 跳转。授权过期或中断时，请重新发起 GitHub 登录。")]
     public async Task<IActionResult> BindGitHubCallbackAsync(
         [FromQuery(Name = "code")][Required] string code,
         [FromQuery(Name = "state")][Required] string state)
     {
-        OAuthBindState? decryptedState = JsonSerializer.Deserialize<OAuthBindState>(DecryptState(state));
-        if (decryptedState is null)
+        HttpContext.Response.Headers.CacheControl = "no-store";
+        HttpContext.Response.Headers["Referrer-Policy"] = "no-referrer";
+
+        OAuthBindState? decryptedState = UnprotectState(state);
+        if (decryptedState is null || decryptedState.ExpiresAt <= DateTimeOffset.UtcNow.ToUnixTimeSeconds() ||
+            (decryptedState.Register && (!appOptions.Github.RegistrationEnabled || GetRegistrationCallback(decryptedState.CallbackUri) is null)))
         {
-            return BadRequest("无效的状态信息 | Invalid state. ");
+            return BadRequest("授权已失效，请重新发起 GitHub 登录 | Authorization expired or invalid. Start a new GitHub sign-in.");
         }
 
         GithubService githubService = this.serviceProvider.GetRequiredService<GithubService>();
@@ -103,61 +132,59 @@ public class OAuthController : ControllerBase
         }
 
         ArgumentNullException.ThrowIfNull(result.TokenResponse);
-        return this.Redirect($"{decryptedState.CallbackUri}?access_token={result.TokenResponse.AccessToken}&refresh_token={result.TokenResponse.RefreshToken}&expires_in={result.TokenResponse.ExpiresIn}");
+        return Redirect(QueryHelpers.AddQueryString(decryptedState.CallbackUri, new Dictionary<string, string?>
+        {
+            ["access_token"] = result.TokenResponse.AccessToken,
+            ["refresh_token"] = result.TokenResponse.RefreshToken,
+            ["expires_in"] = result.TokenResponse.ExpiresIn.ToString(CultureInfo.InvariantCulture),
+        }));
     }
 
-    private string EncryptState(string state)
+    private static string? GetRegistrationCallback(string callback)
     {
-        using (Aes aes = Aes.Create())
+        if (Uri.TryCreate(callback, UriKind.Absolute, out Uri? uri) &&
+            uri.Scheme == Uri.UriSchemeHttp &&
+            uri.HostNameType is UriHostNameType.IPv4 or UriHostNameType.IPv6 &&
+            uri.IsLoopback && uri.UserInfo.Length == 0 && uri.Fragment.Length == 0)
         {
-            aes.Key = appOptions.OAuthStateEncryptKey;
-            aes.IV = new byte[16];
-            aes.Mode = CipherMode.CBC;
-            aes.Padding = PaddingMode.PKCS7;
-
-            using (MemoryStream targetStream = new())
-            {
-                using (ICryptoTransform transform = aes.CreateEncryptor())
-                {
-                    using (CryptoStream cryptoStream = new(targetStream, transform, CryptoStreamMode.Write))
-                    {
-                        using (StreamWriter streamWriter = new(cryptoStream, leaveOpen: true))
-                        {
-                            streamWriter.Write(state);
-                            streamWriter.Flush();
-                        }
-
-                        cryptoStream.FlushFinalBlock();
-                    }
-                }
-
-                return Convert.ToBase64String(targetStream.ToArray());
-            }
+            return uri.AbsoluteUri;
         }
+
+        return null;
     }
 
-    private string DecryptState(string state)
+    private string ProtectState(OAuthBindState state)
     {
-        using (Aes aes = Aes.Create())
-        {
-            aes.Key = appOptions.OAuthStateEncryptKey;
-            aes.IV = new byte[16];
-            aes.Mode = CipherMode.CBC;
-            aes.Padding = PaddingMode.PKCS7;
+        byte[] plaintext = JsonSerializer.SerializeToUtf8Bytes(state);
+        byte[] payload = new byte[StateNonceLength + StateTagLength + plaintext.Length];
+        Span<byte> nonce = payload.AsSpan(0, StateNonceLength);
+        Span<byte> tag = payload.AsSpan(StateNonceLength, StateTagLength);
+        RandomNumberGenerator.Fill(nonce);
 
-            using (MemoryStream sourceStream = new(Convert.FromBase64String(state)))
+        using AesGcm aes = new(appOptions.OAuthStateEncryptKey, StateTagLength);
+        aes.Encrypt(nonce, plaintext, payload.AsSpan(StateNonceLength + StateTagLength), tag);
+        return WebEncoders.Base64UrlEncode(payload);
+    }
+
+    private OAuthBindState? UnprotectState(string state)
+    {
+        try
+        {
+            byte[] payload = WebEncoders.Base64UrlDecode(state);
+            if (payload.Length <= StateNonceLength + StateTagLength)
             {
-                using (ICryptoTransform transform = aes.CreateDecryptor())
-                {
-                    using (CryptoStream cryptoStream = new(sourceStream, transform, CryptoStreamMode.Read))
-                    {
-                        using (StreamReader streamReader = new(cryptoStream, leaveOpen: true))
-                        {
-                            return streamReader.ReadToEnd();
-                        }
-                    }
-                }
+                return null;
             }
+
+            byte[] plaintext = new byte[payload.Length - StateNonceLength - StateTagLength];
+            using AesGcm aes = new(appOptions.OAuthStateEncryptKey, StateTagLength);
+            aes.Decrypt(payload.AsSpan(0, StateNonceLength), payload.AsSpan(StateNonceLength + StateTagLength),
+                payload.AsSpan(StateNonceLength, StateTagLength), plaintext);
+            return JsonSerializer.Deserialize<OAuthBindState>(plaintext);
+        }
+        catch (Exception exception) when (exception is FormatException or CryptographicException or JsonException)
+        {
+            return null;
         }
     }
 }

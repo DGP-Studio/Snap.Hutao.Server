@@ -5,6 +5,7 @@ using Snap.Hutao.Server.Service.OAuth;
 
 namespace Snap.Hutao.Server.Model.Entity.Passport;
 
+[Index(nameof(ProviderKind), nameof(ProviderId), IsUnique = true)]
 public class OAuthBindIdentity
 {
     [Key]
@@ -18,6 +19,7 @@ public class OAuthBindIdentity
 
     public OAuthProviderKind ProviderKind { get; set; }
 
+    [MaxLength(255)]
     public string ProviderId { get; set; } = default!;
 
     public string DisplayName { get; set; } = default!;

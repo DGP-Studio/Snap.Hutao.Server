@@ -36,6 +36,8 @@ public static class ExportTelemetry
             || url.Contains("/GachaLog/Entries", StringComparison.OrdinalIgnoreCase)
             || url.Contains("/GachaLog/Retrieve", StringComparison.OrdinalIgnoreCase)
             || url.Contains("/Accession/ApplyOpenSourceLicense", StringComparison.OrdinalIgnoreCase)
+            || url.Contains("/OAuth/Auth", StringComparison.OrdinalIgnoreCase)
+            || url.Contains("/OAuth/Callback/", StringComparison.OrdinalIgnoreCase)
             || url.Contains("/Redeem/Use", StringComparison.OrdinalIgnoreCase)
             || url.Contains(ClientUserAgentAdminAuthentication.ApiPath, StringComparison.OrdinalIgnoreCase);
     }

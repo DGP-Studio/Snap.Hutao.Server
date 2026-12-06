@@ -68,12 +68,9 @@ public sealed class PassportService
 
         TokenResponse tokenResponse = await CreateTokenResponseAsync(newUser, deviceInfo).ConfigureAwait(false);
 
-        if (!await appDbContext.RegistrationRecords.AnyAsync(r => r.UserName == passport.UserName).ConfigureAwait(false))
+        if (await IsFirstRegistrationAsync(passport.UserName).ConfigureAwait(false))
         {
-            await appDbContext.RegistrationRecords.AddAndSaveAsync(new() { UserName = passport.UserName }).ConfigureAwait(false);
-
-            newUser.CdnExpireAt = DateTimeOffset.UtcNow.ToUnixTimeSeconds() + (long)TimeSpan.FromDays(3).TotalSeconds;
-            newUser.GachaLogExpireAt = DateTimeOffset.UtcNow.ToUnixTimeSeconds() + (long)TimeSpan.FromDays(3).TotalSeconds;
+            await RecordFirstRegistrationAsync(newUser, passport.UserName).ConfigureAwait(false);
             await userManager.UpdateAsync(newUser).ConfigureAwait(false);
             return new(true, "注册成功，首次注册获赠 3 天胡桃云权限", ServerKeys.ServerPassportRegisterSucceedFirstTime, tokenResponse);
         }
@@ -237,11 +234,50 @@ public sealed class PassportService
         };
     }
 
+    internal async Task<bool> RegisterGithubAsync(string email, OAuthBindIdentity binding)
+    {
+        using var transaction = await appDbContext.Database.BeginTransactionAsync().ConfigureAwait(false);
+        HutaoUser user = new() { UserName = email, Email = email, EmailConfirmed = true };
+        IdentityResult result = await userManager.CreateAsync(user).ConfigureAwait(false);
+        if (!result.Succeeded)
+        {
+            return false;
+        }
+
+        if (await IsFirstRegistrationAsync(email).ConfigureAwait(false))
+        {
+            await RecordFirstRegistrationAsync(user, email).ConfigureAwait(false);
+            result = await userManager.UpdateAsync(user).ConfigureAwait(false);
+            if (!result.Succeeded)
+            {
+                return false;
+            }
+        }
+
+        binding.UserId = user.Id;
+        await appDbContext.OAuthBindIdentities.AddAndSaveAsync(binding).ConfigureAwait(false);
+        await transaction.CommitAsync().ConfigureAwait(false);
+        return true;
+    }
+
     private static unsafe string GenerateRefreshToken()
     {
         Span<byte> randomBytes = stackalloc byte[64];
         RandomNumberGenerator.Create().GetBytes(randomBytes);
         return Convert.ToBase64String(randomBytes);
+    }
+
+    private async Task<bool> IsFirstRegistrationAsync(string userName)
+    {
+        return !await appDbContext.RegistrationRecords.AnyAsync(r => r.UserName == userName).ConfigureAwait(false);
+    }
+
+    private async Task RecordFirstRegistrationAsync(HutaoUser user, string userName)
+    {
+        await appDbContext.RegistrationRecords.AddAndSaveAsync(new() { UserName = userName }).ConfigureAwait(false);
+        long expiresAt = DateTimeOffset.UtcNow.AddDays(3).ToUnixTimeSeconds();
+        user.CdnExpireAt = expiresAt;
+        user.GachaLogExpireAt = expiresAt;
     }
 
     private string CreateAccessToken(int userId, DeviceInfo? deviceInfo)

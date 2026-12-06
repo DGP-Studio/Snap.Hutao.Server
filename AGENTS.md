@@ -117,3 +117,12 @@
 - `ConfigureClientUserAgentEndpoints` 可从 MySQL 已提交表结构变更、EF 尚未更新迁移记录的状态继续执行。升级中断后重新运行迁移即可完成默认策略初始化或恢复回滚前的接口选择。回滚中断后重新执行相同的目标迁移。
 - 客户端不受支持和版本不符合条件分别使用现有响应格式的 `511004`、`511005`。后台登录和管理请求从 Sentry 事件及事务过滤，不得记录密码、会话或表单令牌。
 - `ClientUserAgentHttpTests` 覆盖初始接口范围、逐接口开关、规则管理、权限撤销、CSRF、过期修订号、版本边界、策略存储缺失及空名单恢复。`browser/user-agent-admin.cjs` 验证接口搜索、独立切换和过期修订号处理。设置 `HUTAO_EXPORT_TEST_MYSQL` 可在隔离 MySQL 8 验证初始默认值、升级保留现有策略、回滚以及迁移中断后重试，测试使用唯一的 `hutao_ua_` 数据库。
+
+## GitHub OAuth 注册
+
+- 桌面端通过 /OAuth/Auth 显式传入 register=true 发起注册，并提供本地 HTTP 环回 IP 回调，例如 http://127.0.0.1:<port>/oauth。默认关闭注册，通过 App:Github:RegistrationEnabled 启用。常规登录和已登录账号绑定继续使用原参数。
+- GitHub App 需要账户级 Email addresses 读取权限。使用经典 OAuth App 时通过 App:Github:RequestEmailScope 为注册请求添加 user:email。已绑定账号登录与主动绑定无需读取邮箱。
+- 首次注册使用 GitHub 已验证且可用于收件的主邮箱。邮箱已对应胡桃通行证时，先登录原账号并主动绑定。新账号可以在解除 GitHub 绑定前后，通过现有邮箱重置密码流程设置通行证密码。
+- GitHub 授权状态使用现有 App:OAuthStateEncryptKey，十分钟有效并绑定 PKCE。升级时已开始的旧版授权需要重新发起。OAuth 发起及回调请求从 Sentry 事件和事务过滤，部署侧也应避免记录回调查询字符串。
+- EnsureUniqueOAuthProviderIdentity 为提供方与账号标识添加唯一索引，保留标识的大小写。若历史数据存在重复绑定，迁移会保留原始数据并失败。应核对正确归属并处理重复后再重试。回滚会保留绑定数据。
+- GithubOAuthTests 用模拟 GitHub 响应验证授权和注册。设置 HUTAO_EXPORT_TEST_MYSQL 为隔离 MySQL 8 的连接字符串可运行 GithubOAuthMigrationTests，使用唯一的 hutao_oauth_ 数据库。真实 GitHub App 权限与客户端回调可在启用注册前验收。

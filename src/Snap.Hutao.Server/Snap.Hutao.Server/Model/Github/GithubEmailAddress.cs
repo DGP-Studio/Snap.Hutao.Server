@@ -13,7 +13,4 @@ public sealed class GithubEmailAddress
 
     [JsonPropertyName("verified")]
     public bool Verified { get; set; }
-
-    [JsonPropertyName("visibility")]
-    public string? Visibility { get; set; }
 }
