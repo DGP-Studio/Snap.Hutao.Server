@@ -12,6 +12,7 @@ namespace Snap.Hutao.Server.Service.WebPortal;
 public sealed class RedisWebPortalStore : IWebPortalStore, IDisposable
 {
     private const string Prefix = "hutao-web:";
+    private const int GithubExchangeAttemptsPerMinute = 60;
     private const string CountAttempt = """
         local count = redis.call('INCR', KEYS[1])
         if count == 1 then redis.call('EXPIRE', KEYS[1], ARGV[1]) end
@@ -55,6 +56,11 @@ public sealed class RedisWebPortalStore : IWebPortalStore, IDisposable
     {
         string scope = github ? "github" : "password";
         return await CountAsync(scope + ":ip:" + Hash(ip), 60).ConfigureAwait(false) > 30;
+    }
+
+    public async Task<bool> IsGithubExchangeRateLimitedAsync()
+    {
+        return await CountAsync("github:exchange", 60).ConfigureAwait(false) > GithubExchangeAttemptsPerMinute;
     }
 
     public async Task<bool> IsAccountRateLimitedAsync(string normalizedUserName)

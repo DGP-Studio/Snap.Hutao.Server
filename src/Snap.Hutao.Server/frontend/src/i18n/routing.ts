@@ -16,7 +16,7 @@ export function localPath(page = '') {
 }
 
 export function accountDestination(value?: string | null) {
-  const destination = value?.replace(/^\/(?:zh-CN|en)(?=\/|$)/i, '/') ?? null;
+  const destination = value?.replace(/^\/(?:zh-CN|en)(?=\/|$)/i, '') ?? null;
   return Object.values(accountPaths).map((page) => localPath(page))
     .find((path) => path === destination) ?? localPath(accountPaths.overview);
 }

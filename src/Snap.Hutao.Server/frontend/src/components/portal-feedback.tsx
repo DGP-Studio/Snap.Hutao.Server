@@ -27,7 +27,7 @@ export function PortalErrorNotice({ code, persistent = false }: { code?: string;
     showToast({ level, message });
   }, [key, level, message, showToast]);
 
-  return persistent && message ? <div className="persistent-error">{message}</div> : null;
+  return persistent && message ? <div className="persistent-error" role="alert">{message}</div> : null;
 }
 
 export function SuccessNotice({ children }: { children: ReactNode }) {

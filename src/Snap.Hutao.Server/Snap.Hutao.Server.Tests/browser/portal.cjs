@@ -37,6 +37,7 @@ async function main() {
   let endpointEnabled = false;
   let revision = 'initial';
   let failPolicyRefresh = false;
+  let failRuleSave = true;
   let ruleWrites = 0;
   const server = http.createServer(async (request, response) => {
     try {
@@ -115,6 +116,10 @@ async function main() {
       }
       if (route === ua + '/rules/rule' && request.method === 'PUT' && maintainer) {
         ruleWrites++;
+        if (failRuleSave) {
+          failRuleSave = false;
+          return json(response, 503, { error: 'unavailable' });
+        }
         failPolicyRefresh = true;
         return json(response, 204);
       }
@@ -228,6 +233,7 @@ async function main() {
     assert.equal(await page.locator('.github-mark').evaluate((image) => image.naturalWidth > 0), true);
     await page.goto(local + '/gacha-export.html');
     await page.waitForURL((url) => url.pathname === '/' && url.searchParams.has('returnTo'));
+    await page.goto(local + '/?returnTo=%2Fen%2Faccount%2Fgacha-export%2F');
     await page.getByText('Waiting for human verification…').waitFor();
     await githubButton.waitFor({ state: 'visible' });
     assert.equal(await githubButton.isEnabled(), true);
@@ -295,6 +301,8 @@ async function main() {
     await page.getByLabel('Search methods or routes').fill('GachaLog');
     assert.equal(await page.getByText('POST /Redeem/Use', { exact: true }).count(), 0);
     const endpointToggle = page.getByRole('switch', { name: 'GET /GachaLog/Entries' });
+    await page.getByText('GET /GachaLog/Entries', { exact: true }).click();
+    assert.equal(await endpointToggle.getAttribute('aria-checked'), 'false');
     await endpointToggle.click();
     await page.getByText(/Another maintainer changed the policy/).waitFor();
     assert.equal(await endpointToggle.getAttribute('aria-checked'), 'false');
@@ -306,11 +314,13 @@ async function main() {
     const ruleDialog = page.getByRole('dialog', { name: 'Edit rule' });
     await ruleDialog.getByLabel('Maximum version').fill('3.0.0');
     await ruleDialog.getByRole('button', { name: 'Save rule' }).click();
+    await ruleDialog.getByRole('alert').getByText(/This service is temporarily unavailable/).waitFor();
+    await ruleDialog.getByRole('button', { name: 'Save rule' }).click();
     await ruleDialog.waitFor({ state: 'hidden' });
-    await page.getByRole('alert').getByText(/This service is temporarily unavailable/).waitFor();
+    await page.getByRole('region', { name: 'Notifications' }).getByRole('alert').first().getByText(/This service is temporarily unavailable/).waitFor();
     await page.getByRole('button', { name: 'Try again' }).click();
     await page.getByRole('button', { name: 'Edit Snap Hutao' }).waitFor();
-    assert.equal(ruleWrites, 1);
+    assert.equal(ruleWrites, 2);
     await page.setViewportSize({ width: 1440, height: 930 });
     await page.waitForFunction(() => document.querySelector('header img')?.naturalWidth > 0);
     await page.screenshot({ path: path.join(artifacts, 'portal-maintenance-en-desktop.png'), fullPage: true });

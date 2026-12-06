@@ -341,6 +341,28 @@ public sealed class WebPortalHttpTests
         Assert.Equal(HttpStatusCode.Unauthorized, anonymous.StatusCode);
     }
 
+    [Fact]
+    public async Task GithubExchangeRateLimitConsumesChallengeAndReturnsRetryNotice()
+    {
+        using ExportTestEnvironment environment = new();
+        using GithubHandler github = new();
+        await using WebApplication app = await CreateServerAsync(environment, github);
+        MemoryWebPortalStore store = Assert.IsType<MemoryWebPortalStore>(app.Services.GetRequiredService<IWebPortalStore>());
+        store.GithubExchangeRateLimited = true;
+        using Browser browser = new(app.GetTestServer());
+        using HttpResponseMessage start = await browser.WriteAsync(HttpMethod.Post, Auth + "/github", new { Locale = "en", ReturnTo = "/account/" });
+        var authorization = await GetGithubQueryAsync(start);
+        string state = authorization["state"].ToString();
+        string browserCookie = browser.CookieHeader;
+
+        using HttpResponseMessage limited = await browser.SendAsync(HttpMethod.Get, Callback + "?code=test&state=" + state);
+        Assert.Contains("oauth=rateLimited", limited.Headers.Location?.OriginalString, StringComparison.Ordinal);
+        Assert.Equal(0, github.ExchangeCount);
+
+        using HttpResponseMessage replay = await browser.SendAsync(HttpMethod.Get, Callback + "?code=test&state=" + state, cookieOverride: browserCookie);
+        Assert.Contains("oauth=expired", replay.Headers.Location?.OriginalString, StringComparison.Ordinal);
+    }
+
     private static async Task<Dictionary<string, Microsoft.Extensions.Primitives.StringValues>> GetGithubQueryAsync(HttpResponseMessage response)
     {
         response.EnsureSuccessStatusCode();

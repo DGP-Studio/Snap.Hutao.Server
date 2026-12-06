@@ -61,7 +61,7 @@
 
 ## 胡桃云网站与会话
 
-- 前端位于 `src/Snap.Hutao.Server/frontend`，使用 Next.js 静态导出与 shadcn/ui。界面根据浏览器首选语言自动选择简体/繁体中文或英语，不使用语言前缀 URI；旧语言前缀路径兼容跳转到无前缀页面，旧 HTML 书签由 ASP.NET 跳转。Docker 构建复制完整 `out`，包括客户端导航数据。
+- 前端位于 `src/Snap.Hutao.Server/frontend`，使用 Next.js 静态导出与 shadcn/ui。浏览器首选语言以 `zh-` 开头（包括 `zh-TW`）时使用当前简体中文目录，否则使用英语；浏览器语言变化会动态更新界面，不使用语言前缀 URI。旧语言前缀路径兼容跳转到无前缀页面，旧 HTML 书签由 ASP.NET 跳转。Docker 构建复制完整 `out`，包括客户端导航数据。
 - `/api/web` 使用同源浏览器 Cookie 与 Redis 会话，支持胡桃通行证密码和已绑定的 GitHub 登录。GitHub 复用既有回调，网页状态包含一次性校验、PKCE 和浏览器关联 Cookie。桌面应用继续使用 Bearer。
 - 写操作验证 `X-Hutao-CSRF`，登录后重新获取表单令牌。账号由服务端会话确定。Cookie 会话有效期 8 小时，退出后立即撤销。UA 维护权限在每次请求时重新检查。
 - 新增界面文案时保持 `messages/zh-CN.json` 与 `messages/en.json` 的键与 ICU 参数一致。运行翻译校验、lint、类型检查、静态构建与 `browser/portal.cjs`。HTTPS 和 Redis 配置见 README。
@@ -138,6 +138,7 @@
 - GitHub App 需要账户级 Email addresses 读取权限。使用经典 OAuth App 时通过 App:Github:RequestEmailScope 为注册请求添加 user:email。已绑定账号登录与主动绑定无需读取邮箱。
 - 首次注册要求从胡桃邮件收到的单次验证码，GitHub 已验证主邮箱必须与该胡桃验证邮箱匹配。邮箱已对应胡桃通行证时，先登录原账号并主动绑定。仅通过 GitHub 登录的账号必须先验证邮箱并设置密码。邮箱重置密码完成后会同时解除 GitHub 绑定、撤销原有刷新令牌并签发新凭证，已发出的访问令牌按原有效期失效。此前签发的访问令牌和已发起的绑定授权不能继续用于绑定；用户需刷新凭证或重新登录。
 - GitHub 授权状态使用现有 App:OAuthStateEncryptKey，十分钟有效并绑定 PKCE。升级时已开始的旧版授权需要重新发起。OAuth 注册、发起和回调请求从 Sentry 事件和事务过滤，部署侧也应避免记录回调查询字符串。
+- GitHub 网页登录发起仍按来源 IP 限制每 60 秒最多 30 次；回调中的服务器端 token 兑换另由共享 Redis 限制每 60 秒最多 60 次。兑换限额在消费一次性挑战后检查，达到上限时用户需稍后重新发起登录。
 - EnsureUniqueOAuthProviderIdentity 保证每个 GitHub 账号只能绑定一个胡桃通行证，并保留标识的大小写。EnsureSingleOAuthBindingPerPassport 保证每个通行证在同一提供方只保留一个绑定；要换绑，先解除旧绑定。任一迁移遇到历史重复绑定都会保留原始数据并失败。应核对正确归属并处理重复后再重试。回滚会保留绑定数据。
 - Release 启动会自动迁移。部署前分别检查同一提供方身份是否出现在多行，以及同一通行证是否已绑定该提供方的多个身份。以下查询返回的每一组都需要核实正确绑定并人工处理后再启动新版；迁移不会选择保留哪条记录。
 
