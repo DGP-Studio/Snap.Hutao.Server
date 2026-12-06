@@ -1,27 +1,46 @@
 'use client';
 
-import { Alert, AlertDescription } from '@/components/ui/alert';
-import { CircleAlert, CircleCheck, LoaderCircle } from 'lucide-react';
+import { LoaderCircle } from 'lucide-react';
 import { useTranslations } from 'next-intl';
+import { useEffect, useRef, type ReactNode } from 'react';
+import { useToast, type ToastLevel } from './toast-provider';
 
-export function PortalErrorNotice({ code }: { code?: string }) {
+const warningCodes = new Set([
+  'captchaUnavailable', 'conflict', 'csrf', 'licensePending', 'policyConflict', 'rateLimited', 'sessionExpired', 'turnstileConflict',
+]);
+
+export function PortalErrorNotice({ code, persistent = false }: { code?: string; persistent?: boolean }) {
   const t = useTranslations('errors');
-  if (!code) return null;
-  return (
-    <Alert variant="destructive" role="alert">
-      <CircleAlert />
-      <AlertDescription>{t.has(code) ? t(code) : t('unexpected')}</AlertDescription>
-    </Alert>
-  );
+  const { showToast } = useToast();
+  const lastMessage = useRef<string | undefined>(undefined);
+  const message = code ? t.has(code) ? t(code) : t('unexpected') : undefined;
+  const level: ToastLevel = code === 'oauthCancelled' ? 'info' : code && warningCodes.has(code) ? 'warning' : 'error';
+  const key = code && message ? `${level}:${code}:${message}` : undefined;
+
+  useEffect(() => {
+    if (!message || !key) {
+      lastMessage.current = undefined;
+      return;
+    }
+    if (lastMessage.current === key) return;
+    lastMessage.current = key;
+    showToast({ level, message });
+  }, [key, level, message, showToast]);
+
+  return persistent && message ? <div className="persistent-error">{message}</div> : null;
 }
 
-export function SuccessNotice({ children }: { children: React.ReactNode }) {
-  return (
-    <Alert className="success-notice" role="status">
-      <CircleCheck />
-      <AlertDescription>{children}</AlertDescription>
-    </Alert>
-  );
+export function SuccessNotice({ children }: { children: ReactNode }) {
+  const { showToast } = useToast();
+  const lastMessage = useRef<ReactNode>(undefined);
+
+  useEffect(() => {
+    if (lastMessage.current === children) return;
+    lastMessage.current = children;
+    showToast({ level: 'success', message: children });
+  }, [children, showToast]);
+
+  return null;
 }
 
 export function ActionProgress() {

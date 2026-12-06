@@ -156,9 +156,10 @@ export function UserAgentPanel() {
           {filtered?.length ? <ul className="endpoint-list">
             {filtered.map((endpoint) => {
               const id = 'endpoint-' + encodeURIComponent(endpoint.id);
+              const labelId = id + '-label';
               return <li key={endpoint.id}>
-                <Label htmlFor={id}><code>{endpoint.id}</code>{endpoint.desktopBranchOnly && <Badge variant="secondary">{t('desktopOnly')}</Badge>}</Label>
-                <Switch id={id} disabled={busy} checked={endpoint.enabled} onCheckedChange={(Enabled) => void mutate('/endpoints', 'PUT', {
+                <div className="endpoint-label"><code id={labelId}>{endpoint.id}</code>{endpoint.desktopBranchOnly && <Badge variant="secondary">{t('desktopOnly')}</Badge>}</div>
+                <Switch id={id} aria-labelledby={labelId} disabled={busy} checked={endpoint.enabled} onCheckedChange={(Enabled) => void mutate('/endpoints', 'PUT', {
                   EndpointId: endpoint.id, Enabled, Revision: policy.revision,
                 })} />
               </li>;

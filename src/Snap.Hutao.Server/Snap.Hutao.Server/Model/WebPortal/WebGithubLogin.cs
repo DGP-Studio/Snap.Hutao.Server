@@ -10,7 +10,4 @@ public sealed class WebGithubLogin
 
     [StringLength(150)]
     public string? ReturnTo { get; init; }
-
-    [StringLength(2048)]
-    public string? TurnstileToken { get; init; }
 }

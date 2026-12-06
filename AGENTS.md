@@ -61,10 +61,17 @@
 
 ## 胡桃云网站与会话
 
-- 前端位于 `src/Snap.Hutao.Server/frontend`，使用 Next.js 静态导出、shadcn/ui 和语言前缀，默认 `zh-CN`，同时支持 `en`。根路径和旧 HTML 书签由 ASP.NET 跳转。Docker 构建复制完整 `out`，包括客户端导航数据。
+- 前端位于 `src/Snap.Hutao.Server/frontend`，使用 Next.js 静态导出与 shadcn/ui。界面根据浏览器首选语言自动选择简体/繁体中文或英语，不使用语言前缀 URI；旧语言前缀路径兼容跳转到无前缀页面，旧 HTML 书签由 ASP.NET 跳转。Docker 构建复制完整 `out`，包括客户端导航数据。
 - `/api/web` 使用同源浏览器 Cookie 与 Redis 会话，支持胡桃通行证密码和已绑定的 GitHub 登录。GitHub 复用既有回调，网页状态包含一次性校验、PKCE 和浏览器关联 Cookie。桌面应用继续使用 Bearer。
 - 写操作验证 `X-Hutao-CSRF`，登录后重新获取表单令牌。账号由服务端会话确定。Cookie 会话有效期 8 小时，退出后立即撤销。UA 维护权限在每次请求时重新检查。
 - 新增界面文案时保持 `messages/zh-CN.json` 与 `messages/en.json` 的键与 ICU 参数一致。运行翻译校验、lint、类型检查、静态构建与 `browser/portal.cjs`。HTTPS 和 Redis 配置见 README。
+
+### 前端信息层级与文案
+
+- 让布局、分组、图标、控件状态和操作名称解释直观功能；不要为明显的开关、按钮或导航重复添加辅助说明。
+- 只在说明会影响用户决定或操作时保留文案，例如资格条件、权限限制、重要后果、不可逆操作，以及必要的错误恢复指引。
+- 同一功能不要在标题、按钮和说明文字中重复表达。首页用简短主文案建立服务定位，用清晰入口覆盖账号用户、开源开发者与管理员；具体资格或登录限制放在相关操作旁说明。
+- 修改界面时检查中英文文案是否都准确、简洁；不能为了追求短而删除必要的条件与恢复信息。
 
 ## 云端祈愿记录网页导出
 
@@ -90,12 +97,12 @@
 
 ## 网页统一 Turnstile
 
-- 网页密码登录、GitHub 登录发起及原维护者登录入口使用 `web_login` Turnstile action。旧匿名兑换、许可申请和验证码导出继续验证各自的 action。登录后的开发者许可申请由网页会话确定胡桃通行证，并校验 CSRF。
+- 网页密码登录及原维护者登录入口使用 `web_login` Turnstile action。网页 GitHub OAuth 发起不要求 Turnstile，仍执行 IP 限流并绑定一次性状态、PKCE 和浏览器 Cookie。旧匿名兑换、许可申请和验证码导出继续验证各自的 action。登录后的开发者许可申请由网页会话确定胡桃通行证，并校验 CSRF。
 - 维护者通过各语言后台的 `/account/maintenance/turnstile/` 设置验证开关、Site Key、Secret Key 和允许域名。设置保存在 MySQL，写入需要 CSRF 与当前修订号。密钥须来自同一 Cloudflare Widget，Secret Key 使用 Data Protection 加密保存，读取接口仅显示是否已配置。允许域名需精确匹配浏览器访问域名。
 - `AddTurnstileSettings` 初始化为继承部署配置。首次保存后台策略前，`App:Turnstile:Enabled` 默认开启，可显式设置为 false 启动尚未配置 Widget 的网站。后台策略保存后立即生效。Widget 字段优先使用整组 `App:Turnstile`，整组未配置时兼容 `App:GachaWebExport`。Secret Key 留空时保留当前有效值。保留并备份持久化 Data Protection 密钥。
 - Turnstile 使用 `appearance: interaction-only`，只有 Cloudflare 要求交互验证时才占用可见页面空间；页面容器仍保留 65px 高度，避免交互验证出现时内容突跳。
 - `GET /Turnstile/Config` 无需登录，返回 `Required`、组件可用状态 `Enabled` 和公开 `SiteKey`。只有明确关闭时 `Required` 为 false；缺失或无法读取配置时保持要求验证。`/GachaLog/WebExport/Config` 的 `Enabled` 表示导出服务可用，`CaptchaRequired` 表示是否需要人机验证。
-- 验证开启时，服务端检查成功状态、域名及操作对应的 `web_login`、`license_application`、`redeem` 或 `gacha_export`。超时、网络故障和缺失配置均拒绝通过。不要缓存或代理 Cloudflare 的 `api.js`。验证令牌只能使用一次，登录失败后刷新令牌。
+- 验证开启时，服务端检查成功状态、域名及操作对应的 `web_login`、`license_application`、`redeem` 或 `gacha_export`。GitHub OAuth 发起不参与人机验证。超时、网络故障和缺失配置均拒绝通过。不要缓存或代理 Cloudflare 的 `api.js`。验证令牌只能使用一次，密码登录失败后刷新令牌。
 - 匿名 `/Redeem/Use` 提供 username 和 code，人机验证开启时也需提供 Token。已登录桌面客户端省略 username 并携带有效 Bearer 凭证。旧匿名许可申请与邮箱验证码导出的 Turnstile 字段也随开关启用。修改 Turnstile 设置不会使已经发送的邮箱验证码失效。
 - Sentry 丢弃导出、许可证申请、兑换接口的事件与事务，避免记录令牌。不得在服务端日志中写入令牌或密钥。
 - 环境变量配置示例（填入实际值，不要将密钥写入仓库）：

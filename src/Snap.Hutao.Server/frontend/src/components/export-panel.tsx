@@ -83,7 +83,7 @@ export function ExportPanel() {
   return <>
     <PageHeading title={t('title')} description={t('description')} />
     <Card className="form-card export-card"><CardContent className="stack">
-      {readError ? <><PortalErrorNotice code={readError} /><Button className="self-start" variant="outline" onClick={refresh}>{common('retry')}</Button></>
+      {readError ? <><PortalErrorNotice code={readError} persistent /><Button className="self-start" variant="outline" onClick={refresh}>{common('retry')}</Button></>
         : !rows ? <div role="status" aria-label={common('loading')} className="stack"><Skeleton className="h-12" /><Skeleton className="h-12" /></div>
         : !rows.length ? <div className="empty-state"><CloudDownload /><h2>{t('empty')}</h2><p>{t('emptyDetail')}</p></div>
         : <>

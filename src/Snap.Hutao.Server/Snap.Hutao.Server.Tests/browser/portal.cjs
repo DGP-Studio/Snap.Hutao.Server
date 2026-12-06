@@ -11,7 +11,7 @@ const auth = '/api/web/auth';
 const account = '/api/web/account';
 const ua = '/admin/user-agent/api';
 const paths = {
-  '/': '', '/index.html': 'account/developer-license/', '/redeem.html': 'account/redeem/',
+  '/index.html': 'account/developer-license/', '/redeem.html': 'account/redeem/',
   '/gacha-export.html': 'account/gacha-export/', '/admin/user-agent.html': 'account/maintenance/user-agent/',
 };
 
@@ -27,7 +27,7 @@ async function readBody(request) {
 }
 
 async function main() {
-  await fs.access(path.join(output, 'en/index.html'));
+  await fs.access(path.join(output, 'index.html'));
   await fs.mkdir(artifacts, { recursive: true });
   let downloaded = 0;
   let licenseSubmitted = 0;
@@ -46,8 +46,7 @@ async function main() {
       const maintainer = cookies.includes('fixture=admin');
       const signedIn = maintainer || cookies.includes('fixture=user');
       if (Object.hasOwn(paths, route)) {
-        const locale = cookies.includes('NEXT_LOCALE=en') ? 'en' : 'zh-CN';
-        response.writeHead(302, { Location: '/' + locale + '/' + paths[route] }).end();
+        response.writeHead(302, { Location: '/' + paths[route] }).end();
         return;
       }
       if (route === auth + '/session') {
@@ -77,10 +76,9 @@ async function main() {
       if (route === auth + '/github') {
         assert.equal(request.headers['x-hutao-csrf'], 'fixture-csrf');
         const body = await readBody(request);
-        assert.equal(body.Locale, 'en');
-        assert.equal(body.ReturnTo, '/en/account/gacha-export/');
-        assert.match(body.TurnstileToken, /^fixture-turnstile-\d+$/);
-        return json(response, 200, { url: '/en/?oauth=cancelled&returnTo=%2Fen%2Faccount%2Fgacha-export%2F' });
+        assert.equal(body.ReturnTo, '/account/gacha-export/');
+        assert.equal(body.TurnstileToken, undefined);
+        return json(response, 200, { url: '/?oauth=cancelled&returnTo=%2Faccount%2Fgacha-export%2F' });
       }
       if (route === auth + '/logout') return json(response, 204, undefined, { 'Set-Cookie': 'fixture=; Path=/; Max-Age=0' });
       if (route === account + '/gacha-export') {
@@ -152,7 +150,7 @@ async function main() {
       const file = path.resolve(output, '.' + requested + (requested.endsWith('/') ? 'index.html' : ''));
       if (!file.startsWith(output + path.sep)) return response.writeHead(404).end();
       const extension = path.extname(file);
-      const types = { '.html': 'text/html; charset=utf-8', '.txt': 'text/plain', '.js': 'text/javascript', '.css': 'text/css' };
+      const types = { '.html': 'text/html; charset=utf-8', '.txt': 'text/plain', '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml' };
       const content = await fs.readFile(file);
       response.writeHead(200, { 'Content-Type': types[extension] ?? 'application/octet-stream' }).end(content);
     } catch (error) {
@@ -167,25 +165,48 @@ async function main() {
   const errors = [];
   try {
     browser = await chromium.launch();
-    const page = await browser.newPage({ viewport: { width: 1440, height: 930 }, acceptDownloads: true });
-    page.on('pageerror', (error) => errors.push(error.message));
-    await page.goto(local + '/');
-    await page.getByRole('heading', { name: /你的胡桃通行证/ }).waitFor();
-    await page.getByLabel('邮箱').waitFor();
-    await page.screenshot({ path: path.join(artifacts, 'portal-home-zh-desktop.png'), fullPage: true });
-    await page.keyboard.press('Tab');
-    assert.equal(await page.evaluate(() => document.activeElement.textContent), '跳到主要内容');
+    const languagePage = await browser.newPage({ locale: 'zh-CN', viewport: { width: 1440, height: 930 } });
+    languagePage.on('pageerror', (error) => errors.push(error.message));
+    await languagePage.goto(local + '/');
+    await languagePage.getByRole('heading', { name: /你的胡桃通行证/ }).waitFor();
+    await languagePage.getByLabel('邮箱').waitFor();
+    await languagePage.screenshot({ path: path.join(artifacts, 'portal-home-zh-desktop.png'), fullPage: true });
+    await languagePage.keyboard.press('Tab');
+    assert.equal(await languagePage.evaluate(() => document.activeElement.textContent), '跳到主要内容');
+
+    await languagePage.waitForFunction(() => document.documentElement.lang === 'zh-CN');
+    await languagePage.evaluate(() => {
+      Object.defineProperty(navigator, 'languages', { configurable: true, get: () => ['en-US'] });
+      Object.defineProperty(navigator, 'language', { configurable: true, get: () => 'en-US' });
+      window.dispatchEvent(new Event('languagechange'));
+    });
+    await languagePage.getByRole('heading', { name: /Your Passport/ }).waitFor();
+    await languagePage.waitForFunction(() => document.documentElement.lang === 'en');
+    assert.equal(new URL(languagePage.url()).pathname, '/');
+    assert.equal(await languagePage.locator('html').getAttribute('lang'), 'en');
+    await languagePage.evaluate(() => {
+      Object.defineProperty(navigator, 'languages', { configurable: true, get: () => ['zh-TW'] });
+      Object.defineProperty(navigator, 'language', { configurable: true, get: () => 'zh-TW' });
+      window.dispatchEvent(new Event('languagechange'));
+    });
+    await languagePage.getByRole('heading', { name: /你的胡桃通行证/ }).waitFor();
+    assert.equal(await languagePage.locator('html').getAttribute('lang'), 'zh-CN');
+    await languagePage.setViewportSize({ width: 768, height: 1024 });
+    assert.equal(await languagePage.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), true);
+    await languagePage.close();
 
     turnstile.enabled = true;
     const turnstileScript = 'https://challenges.cloudflare.com/turnstile/v0/api.js?**';
     const serveTurnstile = async (route) => {
       await route.fulfill({ contentType: 'text/javascript', body: `
-        let count = 0;
+        window.hutaoFixtureTurnstileCount ??= 0;
+        window.hutaoFixtureTurnstileCallbacks ??= [];
+        window.hutaoCompleteTurnstile = () => window.hutaoFixtureTurnstileCallbacks.splice(0).forEach((complete) => complete());
         window.turnstile = {
           render: (_, options) => {
             if (options.action !== "web_login") { throw Error("Unexpected Turnstile action"); }
-            const token = "fixture-turnstile-" + ++count;
-            setTimeout(() => options.callback(token), 20);
+            const token = "fixture-turnstile-" + ++window.hutaoFixtureTurnstileCount;
+            window.hutaoFixtureTurnstileCallbacks.push(() => options.callback(token));
             return token;
           },
           reset() {}, remove() {}
@@ -193,23 +214,37 @@ async function main() {
         window.hutaoTurnstileReady();
       ` });
     };
+    const page = await browser.newPage({ locale: 'en-US', viewport: { width: 1440, height: 930 }, acceptDownloads: true });
+    page.on('pageerror', (error) => errors.push(error.message));
     await page.route(turnstileScript, serveTurnstile);
-
-    await page.getByRole('combobox', { name: '选择语言' }).click();
-    await page.getByRole('option', { name: 'English' }).click();
-    await page.waitForURL('**/en/');
+    await page.goto(local + '/');
+    await page.getByRole('heading', { name: /Your Passport/ }).waitFor();
+    await page.waitForFunction(() => document.documentElement.lang === 'en');
+    assert.equal(new URL(page.url()).pathname, '/');
     assert.equal(await page.locator('html').getAttribute('lang'), 'en');
+    await page.getByText('Waiting for human verification…').waitFor();
+    const githubButton = page.getByRole('button', { name: 'Continue with GitHub' });
+    assert.equal(await githubButton.isEnabled(), true);
+    assert.equal(await page.locator('.github-mark').evaluate((image) => image.naturalWidth > 0), true);
     await page.goto(local + '/gacha-export.html');
-    await page.waitForURL(/\/en\/\?returnTo=/);
-    await page.getByRole('button', { name: 'Continue with GitHub' }).click();
-    await page.getByRole('alert').getByText(/GitHub authorization was cancelled/).waitFor();
+    await page.waitForURL((url) => url.pathname === '/' && url.searchParams.has('returnTo'));
+    await page.getByText('Waiting for human verification…').waitFor();
+    await githubButton.waitFor({ state: 'visible' });
+    assert.equal(await githubButton.isEnabled(), true);
+    await githubButton.click();
+    await page.getByRole('region', { name: 'Notifications' }).getByRole('status').getByText(/GitHub authorization was cancelled/).waitFor();
+    await page.getByText('Waiting for human verification…').waitFor();
+    await page.evaluate(() => window.hutaoCompleteTurnstile());
+    await page.getByRole('button', { name: 'Sign in', exact: true }).waitFor({ state: 'visible' });
     await page.getByLabel('Email').fill('fixture@example.com');
     await page.getByLabel('Password').fill('wrong-password');
     await page.getByRole('button', { name: 'Sign in', exact: true }).click();
     await page.getByRole('alert').getByText('The email or password is incorrect.').waitFor();
+    await page.getByText('Waiting for human verification…').waitFor();
+    await page.evaluate(() => window.hutaoCompleteTurnstile());
     await page.getByLabel('Password').fill('fixture-password');
     await page.getByRole('button', { name: 'Sign in', exact: true }).click();
-    await page.waitForURL('**/en/account/gacha-export/');
+    await page.waitForURL('**/account/gacha-export/');
     await page.getByRole('heading', { name: 'Export wish history' }).waitFor();
     assert.equal(await page.getByRole('link', { name: 'User-Agent rules' }).count(), 0);
     assert.equal(await page.getByRole('link', { name: 'Turnstile verification' }).count(), 0);
@@ -230,19 +265,21 @@ async function main() {
     await page.getByRole('link', { name: 'Developer license' }).click();
     await page.getByLabel('Open-source project URL').fill('https://example.com/open-source');
     await page.getByRole('button', { name: 'Submit application' }).click();
-    await page.getByText('Application submitted.').waitFor();
+    await page.getByRole('region', { name: 'Notifications' }).getByRole('status').getByText('Application submitted.').waitFor();
     assert.equal(licenseSubmitted, 1);
 
     await page.goto(local + '/en/account/maintenance/user-agent/');
-    await page.getByText('Your account does not have access.').waitFor();
+    await page.getByRole('region', { name: 'Notifications' }).getByRole('alert').getByText('Your account does not have access.').waitFor();
     await page.getByRole('button', { name: 'Sign out' }).click();
-    await page.waitForURL('**/en/');
+    await page.waitForURL((url) => url.pathname === '/');
     await page.goto(local + '/admin/user-agent.html');
-    await page.waitForURL(/\/en\/\?returnTo=/);
+    await page.waitForURL((url) => url.pathname === '/' && url.searchParams.has('returnTo'));
     await page.getByLabel('Email').fill('admin@example.com');
     await page.getByLabel('Password').fill('fixture-password');
+    await page.getByText('Waiting for human verification…').waitFor();
+    await page.evaluate(() => window.hutaoCompleteTurnstile());
     await page.getByRole('button', { name: 'Sign in', exact: true }).click();
-    await page.waitForURL('**/en/account/maintenance/user-agent/');
+    await page.waitForURL('**/account/maintenance/user-agent/');
     const maintainerTools = page.getByRole('navigation', { name: 'Maintainer tools' });
     const regularTools = page.getByRole('navigation', { name: 'Account navigation' });
     await maintainerTools.getByRole('link', { name: 'User-Agent rules' }).waitFor();
@@ -292,21 +329,21 @@ async function main() {
     await page.getByRole('link', { name: 'Developer license' }).click();
     await page.getByLabel('Open-source project URL').fill('https://example.com/open-source');
     await page.getByRole('button', { name: 'Submit application' }).click();
-    await page.getByText('Application submitted.').waitFor();
+    await page.getByRole('region', { name: 'Notifications' }).getByRole('status').getByText('Application submitted.').waitFor();
     assert.equal(licenseSubmitted, 2);
 
     await page.getByRole('button', { name: 'Sign out' }).click();
-    await page.waitForURL('**/en/');
+    await page.waitForURL((url) => url.pathname === '/');
     await page.goto(local + '/index.html');
-    await page.waitForURL(/\/en\/\?returnTo=/);
+    await page.waitForURL((url) => url.pathname === '/' && url.searchParams.has('returnTo'));
     await page.getByLabel('Email').fill('fixture@example.com');
     await page.getByLabel('Password').fill('fixture-password');
     await page.getByRole('button', { name: 'Sign in', exact: true }).click();
-    await page.waitForURL('**/en/account/developer-license/');
+    await page.waitForURL('**/account/developer-license/');
 
-    const mobile = await browser.newPage({ viewport: { width: 390, height: 844 }, isMobile: true, deviceScaleFactor: 1, reducedMotion: 'reduce' });
+    const mobile = await browser.newPage({ locale: 'en-US', viewport: { width: 390, height: 844 }, isMobile: true, deviceScaleFactor: 1, reducedMotion: 'reduce' });
     mobile.on('pageerror', (error) => errors.push(error.message));
-    await mobile.goto(local + '/en/');
+    await mobile.goto(local + '/');
     await mobile.getByRole('button', { name: 'Toggle color theme' }).click();
     assert.match(await mobile.locator('html').getAttribute('class'), /dark/);
     assert.equal(await mobile.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), true);

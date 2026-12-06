@@ -74,7 +74,7 @@ public sealed class WebPortalSignIn
         return StatusCodes.Status204NoContent;
     }
 
-    public async Task<(int Status, string? Url)> StartGithubAsync(HttpContext context, string? locale, string? returnTo, string? token)
+    public async Task<(int Status, string? Url)> StartGithubAsync(HttpContext context, string? returnTo)
     {
         if (string.IsNullOrWhiteSpace(options.Github?.ClientId) || string.IsNullOrWhiteSpace(options.Github.ClientSecret))
         {
@@ -86,18 +86,13 @@ public sealed class WebPortalSignIn
             return (StatusCodes.Status429TooManyRequests, null);
         }
 
-        if (!await turnstile.VerifyAsync(token, TurnstileService.LoginAction, context.RequestAborted).ConfigureAwait(false))
-        {
-            return (StatusCodes.Status400BadRequest, null);
-        }
-
         string state = GithubStatePrefix + RandomSecret();
         string browserSecret = RandomSecret();
         string verifier = RandomSecret();
         await store.StoreGithubChallengeAsync(state, browserSecret, new()
         {
             Verifier = verifier,
-            Destination = WebPortalRoutes.GetDestination(locale, returnTo),
+            Destination = WebPortalRoutes.GetDestination(returnTo),
         }).ConfigureAwait(false);
 
         CookieOptions cookie = GithubCookieOptions();
@@ -110,17 +105,15 @@ public sealed class WebPortalSignIn
 
     public async Task<string> CompleteGithubAsync(HttpContext context, string state, string? code, string? error)
     {
-        string locale = WebPortalRoutes.GetLocale(context.Request.Cookies["NEXT_LOCALE"]);
         string? browserSecret = context.Request.Cookies[GithubCookie];
         if (state.Length != GithubStatePrefix.Length + 43 || browserSecret?.Length != 43
             || await store.ConsumeGithubChallengeAsync(state, browserSecret).ConfigureAwait(false) is not { } flow)
         {
-            return $"/{locale}/?oauth=expired";
+            return QueryHelpers.AddQueryString("/", "oauth", "expired");
         }
 
         context.Response.Cookies.Delete(GithubCookie, GithubCookieOptions());
-        locale = WebPortalRoutes.GetLocale(flow.Destination.Split('/')[1]);
-        string failurePage = QueryHelpers.AddQueryString($"/{locale}/", "returnTo", flow.Destination);
+        string failurePage = QueryHelpers.AddQueryString("/", "returnTo", flow.Destination);
         if (error == "access_denied")
         {
             return QueryHelpers.AddQueryString(failurePage, "oauth", "cancelled");

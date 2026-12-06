@@ -1,12 +1,13 @@
 'use client';
 
 import Link from 'next/link';
+import Image from 'next/image';
 import { useSearchParams } from 'next/navigation';
 import { useLocale, useTranslations } from 'next-intl';
-import { ArrowRight, GitFork, LockKeyhole } from 'lucide-react';
+import { ArrowRight, LockKeyhole } from 'lucide-react';
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { Button } from '@/components/ui/button';
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
+import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Separator } from '@/components/ui/separator';
@@ -24,7 +25,7 @@ export function LoginPanel() {
   const common = useTranslations('common');
   const locale = useLocale();
   const query = useSearchParams();
-  const destination = accountDestination(locale, query.get('returnTo'));
+  const destination = accountDestination(query.get('returnTo'));
   const [session, setSession] = useState<Session | null>();
   const [pending, setPending] = useState<'password' | 'github'>();
   const [error, setError] = useState<string>();
@@ -33,7 +34,7 @@ export function LoginPanel() {
   const locked = useRef(false);
   const widgetTarget = useRef<HTMLDivElement>(null);
   const isAnonymous = session === null;
-  const canSubmit = verification.status === 'disabled' || verification.status === 'verified';
+  const canSubmitPassword = verification.status === 'disabled' || verification.status === 'verified';
   const oauth = query.get('oauth');
   const oauthError = oauth === 'cancelled' ? 'oauthCancelled'
     : oauth === 'expired' ? 'oauthExpired'
@@ -103,15 +104,15 @@ export function LoginPanel() {
   }
 
   async function signIn(mode: 'password' | 'github', form?: FormData) {
-    if (locked.current || !canSubmit) return;
+    if (locked.current || (mode === 'password' && !canSubmitPassword)) return;
     locked.current = true;
     setPending(mode);
     setError(undefined);
-    const TurnstileToken = verification.status === 'verified' ? verification.token : undefined;
+    const TurnstileToken = mode === 'password' && verification.status === 'verified' ? verification.token : undefined;
     try {
       if (mode === 'github') {
         const { url } = await portalJson<{ url: string }>(web + '/auth/github', 'POST', {
-          Locale: locale, ReturnTo: destination, TurnstileToken,
+          ReturnTo: destination, TurnstileToken,
         });
         window.location.assign(url);
       } else {
@@ -124,7 +125,7 @@ export function LoginPanel() {
       }
     } catch (failure) {
       setError(errorKey(failure));
-      refreshVerification();
+      if (mode === 'password') refreshVerification();
       setPending(undefined);
       locked.current = false;
     }
@@ -140,7 +141,6 @@ export function LoginPanel() {
       <CardHeader>
         <div className="login-mark"><LockKeyhole size={20} /></div>
         <CardTitle><h2>{t('title')}</h2></CardTitle>
-        <CardDescription>{t('description')}</CardDescription>
       </CardHeader>
       <CardContent className="stack">
         <PortalErrorNotice code={error ?? (pending ? undefined : oauthError)} />
@@ -165,17 +165,17 @@ export function LoginPanel() {
                   <p className="form-help" role="status">{t(verification.status === 'loading' ? 'captchaLoading' : 'captchaPending')}</p>
                 )}
                 {verification.status === 'failed' && <div className="stack">
-                  <PortalErrorNotice code="captchaUnavailable" />
+                  <PortalErrorNotice code="captchaUnavailable" persistent />
                   <Button type="button" variant="outline" className="self-start" onClick={refreshVerification}>{common('retry')}</Button>
                 </div>}
               </div>
-              <Button type="submit" className="w-full" disabled={!!pending || !canSubmit}>
+              <Button type="submit" className="w-full" disabled={!!pending || !canSubmitPassword}>
                 {pending === 'password' ? <ActionProgress /> : <ArrowRight />} {t('submit')}
               </Button>
             </form>
             <div className="login-divider"><Separator /><span>{t('or')}</span><Separator /></div>
-            <Button type="button" variant="outline" className="w-full" disabled={!!pending || !canSubmit} onClick={() => void signIn('github')}>
-              {pending === 'github' ? <ActionProgress /> : <GitFork />} {t('github')}
+            <Button type="button" variant="outline" className="w-full" disabled={!!pending} onClick={() => void signIn('github')}>
+              {pending === 'github' ? <ActionProgress /> : <Image className="github-mark" src="/github-mark.svg" alt="" width={18} height={18} />} {t('github')}
             </Button>
             <p className="form-help">{t('help')}</p>
           </>

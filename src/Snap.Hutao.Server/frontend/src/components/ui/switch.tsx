@@ -11,22 +11,38 @@ function Switch({
 }: React.ComponentProps<typeof SwitchPrimitive.Root> & {
   size?: "sm" | "default"
 }) {
+  const gripId = React.useId().replace(/:/g, "")
+
   return (
     <SwitchPrimitive.Root
       data-slot="switch"
       data-size={size}
       className={cn(
-        "peer group/switch inline-flex shrink-0 items-center rounded-full border border-transparent shadow-xs transition-all outline-none focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50 disabled:cursor-not-allowed disabled:opacity-50 data-[size=default]:h-[1.15rem] data-[size=default]:w-8 data-[size=sm]:h-3.5 data-[size=sm]:w-6 data-[state=checked]:bg-primary data-[state=unchecked]:bg-input dark:data-[state=unchecked]:bg-input/80",
+        "tactile-switch peer group/switch inline-flex shrink-0 items-center disabled:cursor-not-allowed",
         className
       )}
       {...props}
     >
+      <svg className="tactile-switch__symbols" viewBox="0 0 48 24" aria-hidden="true">
+        <path className="tactile-switch__enabled" d="M10 8v8" />
+        <circle className="tactile-switch__idle" cx="36" cy="12" r="3.2" />
+      </svg>
       <SwitchPrimitive.Thumb
         data-slot="switch-thumb"
-        className={cn(
-          "pointer-events-none block rounded-full bg-background ring-0 transition-transform group-data-[size=default]/switch:size-4 group-data-[size=sm]/switch:size-3 data-[state=checked]:translate-x-[calc(100%-2px)] data-[state=unchecked]:translate-x-0 dark:data-[state=checked]:bg-primary-foreground dark:data-[state=unchecked]:bg-foreground"
-        )}
-      />
+        className="tactile-switch__knob"
+      >
+        <svg className="tactile-switch__grip" viewBox="0 0 24 24" aria-hidden="true">
+          <defs>
+            <pattern id={`switch-grip-${gripId}`} width="4" height="4" patternUnits="userSpaceOnUse">
+              <path className="grip-top" d="M0 0h4L2 2Z" />
+              <path className="grip-right" d="M4 0v4L2 2Z" />
+              <path className="grip-bottom" d="M4 4H0l2-2Z" />
+              <path className="grip-left" d="M0 4V0l2 2Z" />
+            </pattern>
+          </defs>
+          <circle cx="12" cy="12" r="12" fill={`url(#switch-grip-${gripId})`} />
+        </svg>
+      </SwitchPrimitive.Thumb>
     </SwitchPrimitive.Root>
   )
 }

@@ -4,9 +4,9 @@ import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import { useLocale, useTranslations } from 'next-intl';
 import { ArrowUpRight, Moon, Sun } from 'lucide-react';
+import { useEffect } from 'react';
 import { Button } from '@/components/ui/button';
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
-import { locales, localPath } from '@/i18n/routing';
+import { localPath } from '@/i18n/routing';
 
 const resources = [
   ['docs', '/doc/index.html'],
@@ -16,20 +16,7 @@ const resources = [
 ] as const;
 
 export function PortalHeader() {
-  const locale = useLocale();
   const t = useTranslations('common');
-  const pathname = usePathname();
-  function changeLocale(next: string) {
-    if (next === locale || !locales.some((item) => item === next)) return;
-    document.cookie = 'NEXT_LOCALE=' + next + '; Path=/; Max-Age=31536000; SameSite=Lax';
-    const url = new URL(window.location.href);
-    url.pathname = pathname.replace('/' + locale + '/', '/' + next + '/');
-    const target = url.searchParams.get('returnTo');
-    if (target?.startsWith('/' + locale + '/')) {
-      url.searchParams.set('returnTo', target.replace('/' + locale + '/', '/' + next + '/'));
-    }
-    window.location.assign(url);
-  }
 
   function changeTheme() {
     const dark = document.documentElement.classList.toggle('dark');
@@ -39,7 +26,7 @@ export function PortalHeader() {
   return (
     <header className="site-header">
       <div className="site-width header-inner">
-        <Link className="brand" href={localPath(locale)}>
+        <Link className="brand" href={localPath()}>
           {/* The icon comes from the existing ASP.NET static assets. */}
           {/* eslint-disable-next-line @next/next/no-img-element */}
           <img src="/favicon.ico" width={32} height={32} alt="" />
@@ -49,13 +36,6 @@ export function PortalHeader() {
           {/* Swagger is served by ASP.NET outside the Next.js router. */}
           {/* eslint-disable-next-line @next/next/no-html-link-for-pages */}
           <a href="/doc/index.html" className="desktop-docs">{t('docs')} <ArrowUpRight size={14} /></a>
-          <Select value={locale} onValueChange={changeLocale}>
-            <SelectTrigger className="locale-select" aria-label={t('language')}><SelectValue /></SelectTrigger>
-            <SelectContent position="popper">
-              <SelectItem value="zh-CN">简体中文</SelectItem>
-              <SelectItem value="en">English</SelectItem>
-            </SelectContent>
-          </Select>
           <Button type="button" variant="ghost" size="icon" onClick={changeTheme} aria-label={t('theme')}>
             <Moon className="dark:hidden" />
             <Sun className="hidden dark:block" />
@@ -64,6 +44,39 @@ export function PortalHeader() {
       </div>
     </header>
   );
+}
+
+export function PortalShell({ children }: { children: React.ReactNode }) {
+  const common = useTranslations('common');
+  const pathname = usePathname();
+  const locale = useLocale();
+  const account = useTranslations('account');
+  const redeem = useTranslations('redeem');
+  const exportMessages = useTranslations('export');
+  const license = useTranslations('license');
+  const maintenance = useTranslations('maintenance');
+  const turnstile = useTranslations('turnstileSettings');
+
+  useEffect(() => {
+    document.documentElement.lang = locale;
+    const path = pathname.replace(/\/+$/, '') || '/';
+    const title = path === '/account' ? account('overview')
+      : path === '/account/redeem' ? redeem('title')
+      : path === '/account/gacha-export' ? exportMessages('title')
+      : path === '/account/developer-license' ? license('title')
+      : path === '/account/maintenance/user-agent' ? maintenance('title')
+      : path === '/account/maintenance/turnstile' ? turnstile('title')
+      : common('brand');
+    document.title = title === common('brand') ? title : `${title} · ${common('brand')}`;
+    document.querySelector('meta[name="description"]')?.setAttribute('content', common('siteDescription'));
+  }, [account, common, exportMessages, license, locale, maintenance, pathname, redeem, turnstile]);
+
+  return <>
+    <a className="skip-link" href="#main">{common('skip')}</a>
+    <PortalHeader />
+    {children}
+    <PortalFooter />
+  </>;
 }
 
 export function PortalFooter() {

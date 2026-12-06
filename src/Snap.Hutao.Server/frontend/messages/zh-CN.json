@@ -12,30 +12,29 @@
     "skip": "跳到主要内容",
     "loading": "正在加载",
     "retry": "重试",
-    "cancel": "取消"
+    "cancel": "取消",
+    "notifications": "通知",
+    "dismiss": "关闭通知"
   },
   "landing": {
     "line1": "你的胡桃通行证",
-    "line2": "云端工作台",
-    "description": "使用胡桃通行证登录，取回你的云端祈愿记录、兑换服务，或申请开源开发者许可。",
+    "line2": "连接云端服务",
+    "description": "管理祈愿备份、兑换云服务，或申请开源开发者许可。",
     "gacha": "祈愿记录导出",
-    "gachaDetail": "将已备份的记录下载为 UIGF 文件",
     "redeem": "使用兑换码",
-    "redeemDetail": "将兑换码应用到你的胡桃通行证",
     "license": "开源开发者许可",
     "licenseDetail": "面向维护原神开源项目的开发者。",
     "apply": "申请开发者许可"
   },
   "login": {
     "title": "登录胡桃云",
-    "description": "使用你的胡桃通行证。",
     "email": "邮箱",
     "password": "密码",
     "submit": "登录",
     "github": "使用 GitHub 登录",
     "or": "或",
     "openAccount": "进入账号后台",
-    "help": "GitHub 登录适用于已在胡桃通行证中绑定 GitHub 的账号。注册、找回密码和绑定管理请使用胡桃客户端。",
+    "help": "GitHub 登录仅支持已绑定账号。注册和绑定请使用胡桃客户端。",
     "captcha": "人机验证",
     "captchaLoading": "正在加载人机验证…",
     "captchaPending": "等待完成人机验证…"

@@ -8,12 +8,14 @@ import { Card, CardContent } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { errorKey, portalJson, web } from '@/lib/portal';
+import { useToast } from './toast-provider';
 import { PageHeading, useAccount } from './account-frame';
-import { ActionProgress, PortalErrorNotice, SuccessNotice } from './portal-feedback';
+import { ActionProgress, PortalErrorNotice } from './portal-feedback';
 
 export function LicensePanel() {
   const t = useTranslations('license');
   const { userName, isLicensedDeveloper } = useAccount();
+  const { showToast } = useToast();
   const locked = useRef(false);
   const [project, setProject] = useState('');
   const [busy, setBusy] = useState(false);
@@ -29,6 +31,7 @@ export function LicensePanel() {
     try {
       await portalJson(web + '/account/developer-license', 'POST', { ProjectUrl: project.trim() });
       setSubmitted(true);
+      showToast({ level: 'success', message: t('submitted') });
     } catch (failure) {
       setError(errorKey(failure));
     } finally {
@@ -40,8 +43,8 @@ export function LicensePanel() {
   return <>
     <PageHeading title={t('title')} description={t('description', { account: userName })} />
     <Card className="form-card"><CardContent>
-      {isLicensedDeveloper ? <SuccessNotice>{t('licensed')}</SuccessNotice>
-        : submitted ? <SuccessNotice>{t('submitted')}</SuccessNotice>
+      {isLicensedDeveloper ? <div className="license-state" role="status">{t('licensed')}</div>
+        : submitted ? <div className="license-state">{t('submitted')}</div>
         : <form onSubmit={apply} className="stack" aria-busy={busy}>
           <div className="field">
             <Label htmlFor="project-url">{t('url')}</Label>
