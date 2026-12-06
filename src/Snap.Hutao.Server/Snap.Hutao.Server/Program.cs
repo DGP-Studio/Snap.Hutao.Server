@@ -133,6 +133,7 @@ public static class Program
             .AddSingleton<IAuthorizationMiddlewareResultHandler, ResponseAuthorizationMiddlewareResultHandler>()
             .AddSingleton<IRankService, RankService>()
             .AddSingleton<MailService>()
+            .AddSingleton<IAccountRecoveryMailer>(provider => provider.GetRequiredService<MailService>())
             .AddSingleton<IGachaExportMailer>(provider => provider.GetRequiredService<MailService>())
             .AddSingleton<IExportVerificationStore, RedisExportVerificationStore>()
             .AddSingleton<ISentryUserFactory, SentryUserFactory>()
@@ -209,6 +210,8 @@ public static class Program
 
         services.AddClientUserAgentManagement(appOptions.ClientUserAgentAdmin);
         services.AddWebPortal();
+        services.AddScoped<AccountManagementService>();
+        services.AddScoped<AccountEmailRecoveryService>();
         services.ConfigureWebPortalHosting(appOptions);
 
         // Identity

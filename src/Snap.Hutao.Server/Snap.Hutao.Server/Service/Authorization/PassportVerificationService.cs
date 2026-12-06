@@ -73,6 +73,17 @@ public sealed class PassportVerificationService : IPassportRegistrationVerificat
         db.KeyDelete($"{normalizedUserName}.{key}.regenerate");
     }
 
+    public Task InvalidateEmailCodesAsync(string oldNormalizedName, string newNormalizedName)
+    {
+        IDatabase db = redis.GetDatabase(15);
+        string[] purposes = [ResetPassword, CancelRegistration, Registration, ResetUserName, ResetUserNameNew];
+        RedisKey[] keys = [.. from address in new[] { oldNormalizedName, newNormalizedName }
+                           from purpose in purposes
+                           from suffix in new[] { string.Empty, ".regenerate" }
+                           select (RedisKey)$"{address}.{purpose}{suffix}"];
+        return db.KeyDeleteAsync(keys);
+    }
+
     public bool TryValidateVerifyCode(string normalizedUserName, string key, string code)
     {
         return ConsumeCode(normalizedUserName, key, code).Execute();

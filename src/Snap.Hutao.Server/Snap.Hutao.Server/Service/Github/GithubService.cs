@@ -113,7 +113,7 @@ public class GithubService : IOAuthProvider
         using var transaction = appDbContext.Database.IsMySql()
             ? await appDbContext.Database.BeginTransactionAsync(IsolationLevel.ReadCommitted).ConfigureAwait(false)
             : await appDbContext.Database.BeginTransactionAsync().ConfigureAwait(false);
-        await passportService.LockAccountAsync(state.UserId).ConfigureAwait(false);
+        await appDbContext.LockAccountAsync(state.UserId).ConfigureAwait(false);
         OAuthResult result = await BindAsync(state, userResponse, accessTokenResponse, identities).ConfigureAwait(false);
         await transaction.CommitAsync().ConfigureAwait(false);
         return result;
@@ -141,7 +141,7 @@ public class GithubService : IOAuthProvider
         }
 
         using var transaction = await appDbContext.Database.BeginTransactionAsync().ConfigureAwait(false);
-        await passportService.LockAccountAsync(userId.Value).ConfigureAwait(false);
+        await appDbContext.LockAccountAsync(userId.Value).ConfigureAwait(false);
         HutaoUser? user = await bindings.Where(binding => binding.UserId == userId.Value)
             .Select(binding => binding.User).SingleOrDefaultAsync().ConfigureAwait(false);
         await transaction.CommitAsync().ConfigureAwait(false);
@@ -224,7 +224,7 @@ public class GithubService : IOAuthProvider
     private async Task<OAuthResult> CompleteGithubSignInAsync(OAuthBindIdentity binding, DeviceInfo deviceInfo)
     {
         using var transaction = await appDbContext.Database.BeginTransactionAsync().ConfigureAwait(false);
-        await passportService.LockAccountAsync(binding.UserId).ConfigureAwait(false);
+        await appDbContext.LockAccountAsync(binding.UserId).ConfigureAwait(false);
         if (!await appDbContext.OAuthBindIdentities.AnyAsync(current => current.Id == binding.Id).ConfigureAwait(false))
         {
             return OAuthResult.Fail("GitHub 绑定已解除，请使用通行证登录 | The GitHub account is no longer linked. Sign in with your Passport.");

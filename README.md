@@ -23,3 +23,10 @@
 - 在 `src/Snap.Hutao.Server/frontend` 执行 `npm ci`、`npm run translations`、`npm run lint`、`npm run typecheck` 和 `npm run build`。中英文文案保存在 `messages`，仓库根目录提供 `crowdin.yml`。
 - 前端构建后，在测试项目的 `browser` 目录执行 `npm ci`、`npx playwright install chromium` 和 `npm test`。测试在 Chromium 中运行并模拟网站 API 与 Turnstile，截图保存到 `output/playwright`。
 - 发布前在隔离 HTTPS 站点，用测试 GitHub App、Turnstile 和邮件配置完成登录、许可申请、兑换、导出以及胡桃客户端重新导入。网页支持现有胡桃通行证，注册、找回密码和 GitHub 绑定管理通过胡桃客户端处理。
+
+## 后台用户管理
+
+- 维护者可在「维护者工具 → 用户管理」分页查询通行证，按 ID、邮箱、维护者身份、开发者身份和云权益状态筛选。用户详情显示维护者身份、权益到期时间和 GitHub 绑定状态。身份写操作仅支持授予和撤销持证开发者。
+- 普通账号无法使用旧邮箱时，维护者通过支持渠道确认归属，记录原因或工单编号，再发起恢复。验证邮件发送到新邮箱，链接有效期为 30 分钟。收件人在确认页提交后才会换绑。重发会替换原凭证，邮件发送失败时可从账号详情重试。
+- 邮件复用 SMTP。反向代理应保留用户访问的站点 Host，使验证链接返回同一 HTTPS 站点。避免记录用户管理和邮箱恢复 API 的请求正文。发布前用隔离 SMTP 收件箱验证新邮箱确认及旧邮箱通知。
+- 部署时应用 `AddWebAccountManagement` 迁移，并升级所有实例后再操作开发者身份。撤销会使该账号现有审批链接失效。回滚迁移前备份操作记录并暂停邮箱恢复，回滚会删除恢复请求和操作记录。已完成的邮箱、身份变更和已失效的审批链接随账号数据保留。

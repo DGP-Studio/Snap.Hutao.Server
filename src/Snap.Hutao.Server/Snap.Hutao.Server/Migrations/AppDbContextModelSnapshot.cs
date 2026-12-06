@@ -13,7 +13,7 @@ namespace Snap.Hutao.Server.Migrations
     [DbContext(typeof(AppDbContext))]
     partial class AppDbContextModelSnapshot : ModelSnapshot
     {
-        public override string LastMigrationId => "20261206080000_AddTurnstileSettings";
+        public override string LastMigrationId => "20261206153125_AddWebAccountManagement";
 
         protected override void BuildModel(ModelBuilder modelBuilder)
         {
@@ -370,6 +370,9 @@ namespace Snap.Hutao.Server.Migrations
                     b.Property<bool>("IsApproved")
                         .HasColumnType("tinyint(1)");
 
+                    b.Property<bool>("IsRevoked")
+                        .HasColumnType("tinyint(1)");
+
                     b.Property<string>("ProjectUrl")
                         .IsRequired()
                         .HasColumnType("longtext");
@@ -382,6 +385,84 @@ namespace Snap.Hutao.Server.Migrations
                     b.HasIndex("UserId");
 
                     b.ToTable("license_application_records");
+                });
+
+            modelBuilder.Entity("Snap.Hutao.Server.Model.Entity.Passport.AccountEmailRecovery", b =>
+                {
+                    b.Property<int>("UserId")
+                        .HasColumnType("int");
+
+                    b.Property<int>("ActorId")
+                        .HasColumnType("int");
+
+                    b.Property<string>("Address")
+                        .HasMaxLength(256)
+                        .HasColumnType("varchar(256)");
+
+                    b.Property<long>("ExpiresAt")
+                        .HasColumnType("bigint");
+
+                    b.Property<string>("OriginalName")
+                        .HasMaxLength(256)
+                        .HasColumnType("varchar(256)");
+
+                    b.Property<Guid>("Revision")
+                        .IsConcurrencyToken()
+                        .HasColumnType("char(36)");
+
+                    b.Property<string>("SecurityStamp")
+                        .HasMaxLength(128)
+                        .HasColumnType("varchar(128)");
+
+                    b.Property<string>("Status")
+                        .IsRequired()
+                        .HasMaxLength(32)
+                        .HasColumnType("varchar(32)");
+
+                    b.Property<string>("TokenHash")
+                        .HasMaxLength(64)
+                        .HasColumnType("varchar(64)");
+
+                    b.HasKey("UserId");
+
+                    b.HasIndex("TokenHash")
+                        .IsUnique();
+
+                    b.ToTable("account_email_recovery");
+                });
+
+            modelBuilder.Entity("Snap.Hutao.Server.Model.Entity.Passport.AccountManagementAudit", b =>
+                {
+                    var id = b.Property<long>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("bigint");
+
+                    MySqlPropertyBuilderExtensions.UseMySqlIdentityColumn(id);
+
+                    b.Property<string>("Action")
+                        .IsRequired()
+                        .HasMaxLength(32)
+                        .HasColumnType("varchar(32)");
+
+                    b.Property<int>("ActorId")
+                        .HasColumnType("int");
+
+                    b.Property<long>("CreatedAt")
+                        .HasColumnType("bigint");
+
+                    b.Property<string>("Reason")
+                        .IsRequired()
+                        .HasMaxLength(500)
+                        .HasColumnType("varchar(500)");
+
+                    b.Property<int>("UserId")
+                        .HasColumnType("int");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("UserId", "Id");
+
+                    b.ToTable("account_management_audit");
                 });
 
             modelBuilder.Entity("Snap.Hutao.Server.Model.Entity.Passport.HutaoUser", b =>
@@ -1122,6 +1203,17 @@ namespace Snap.Hutao.Server.Migrations
                 });
 
             modelBuilder.Entity("Snap.Hutao.Server.Model.Entity.LicenseApplicationRecord", b =>
+                {
+                    b.HasOne("Snap.Hutao.Server.Model.Entity.Passport.HutaoUser", "User")
+                        .WithMany()
+                        .HasForeignKey("UserId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("User");
+                });
+
+            modelBuilder.Entity("Snap.Hutao.Server.Model.Entity.Passport.AccountEmailRecovery", b =>
                 {
                     b.HasOne("Snap.Hutao.Server.Model.Entity.Passport.HutaoUser", "User")
                         .WithMany()

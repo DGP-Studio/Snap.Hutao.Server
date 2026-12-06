@@ -9,6 +9,7 @@ export const accountPaths = {
   license: 'account/developer-license/',
   maintenance: 'account/maintenance/user-agent/',
   turnstile: 'account/maintenance/turnstile/',
+  users: 'account/maintenance/users/',
 } as const;
 
 export function localPath(page = '') {

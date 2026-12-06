@@ -94,7 +94,18 @@ public sealed class AppDbContext : IdentityDbContext<HutaoUser, IdentityRole<int
     public DbSet<RefreshToken> RefreshTokens { get; set; } = default!;
 
     public DbSet<OAuthBindIdentity> OAuthBindIdentities { get; set; } = default!;
+
+    public DbSet<AccountEmailRecovery> AccountEmailRecoveries { get; set; } = default!;
+
+    public DbSet<AccountManagementAudit> AccountManagementAudits { get; set; } = default!;
     #endregion
+
+    internal Task LockAccountAsync(int userId)
+    {
+        // With a transaction open, serialize state changes for the same account.
+        return Users.Where(user => user.Id == userId)
+            .ExecuteUpdateAsync(setters => setters.SetProperty(user => user.SecurityStamp, user => user.SecurityStamp));
+    }
 
     /// <inheritdoc/>
     protected override void OnModelCreating(ModelBuilder modelBuilder)
