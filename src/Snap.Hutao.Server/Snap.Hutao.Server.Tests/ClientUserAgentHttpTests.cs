@@ -258,15 +258,19 @@ public sealed class ClientUserAgentHttpTests
         Assert.Equal("synthetic-account-two", await environment.Context.RefreshTokens.Select(token => token.Token).SingleAsync());
     }
 
-    [Fact]
-    public void TrustedIngressKeepsAdminLoginClientAddressesSeparate()
+    [Theory]
+    [InlineData("192.0.2.10", "192.0.2.0/24")]
+    [InlineData("192.0.2.10", "::ffff:192.0.2.10")]
+    [InlineData("::ffff:192.0.2.10", "::ffff:192.0.2.0/120")]
+    public void TrustedIngressKeepsAdminLoginClientAddressesSeparate(string peer, string trustedProxy)
     {
         DefaultHttpContext context = new();
-        context.Connection.RemoteIpAddress = IPAddress.Parse("192.0.2.10");
+        context.Connection.RemoteIpAddress = IPAddress.Parse(peer);
         context.Request.Headers["X-Forwarded-For"] = "198.51.100.99";
         context.Request.Headers["X-Real-IP"] = "198.51.100.11";
         Assert.Equal("192.0.2.10", ClientIpAddress.Resolve(context, []));
-        string[] trusted = ["192.0.2.0/24"];
+        Assert.Equal("192.0.2.10", ClientIpAddress.Resolve(context, ["::/0"]));
+        string[] trusted = [trustedProxy];
         Assert.Equal("198.51.100.11", ClientIpAddress.Resolve(context, trusted));
         context.Request.Headers["X-Real-IP"] = "198.51.100.12";
         Assert.Equal("198.51.100.12", ClientIpAddress.Resolve(context, trusted));
