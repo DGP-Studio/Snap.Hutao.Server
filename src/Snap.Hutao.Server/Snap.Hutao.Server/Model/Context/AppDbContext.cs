@@ -99,6 +99,11 @@ public sealed class AppDbContext : IdentityDbContext<HutaoUser, IdentityRole<int
     {
         base.OnModelCreating(modelBuilder);
         modelBuilder.ApplyConfiguration(new EntityFloorConfiguration());
+        if (Database.IsMySql())
+        {
+            modelBuilder.Entity<OAuthBindIdentity>().Property(identity => identity.ProviderId).UseCollation("utf8mb4_bin");
+        }
+
         modelBuilder.Entity<ClientUserAgentPolicy>().HasData(new ClientUserAgentPolicy
         {
             Id = ClientUserAgentPolicy.PolicyId,

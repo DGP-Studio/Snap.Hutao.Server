@@ -81,7 +81,7 @@ public class PassportV2Controller : ControllerBase
         请求体字段：
         - UserName：待注册的邮箱账号。
         - Password：新密码，至少 8 位。
-        - VerifyCode：通过“申请验证码”接口获取的 6 位纯数字验证码。
+        - VerifyCode：通过“申请验证码”接口获取的 8 位字母或数字验证码。
 
         注意事项：
         - 请在客户端妥善保存返回的访问令牌与刷新令牌，以便后续调用需要鉴权的接口。
@@ -161,7 +161,7 @@ public class PassportV2Controller : ControllerBase
         - VerifyCode：申请验证码时设置 IsResetPassword 标记后收到的验证码。
 
         注意事项：
-        - 操作成功后会重新签发访问令牌，请同步更新客户端持有的令牌。
+        - 操作成功后会解除 GitHub 绑定、撤销旧刷新令牌并重新签发凭证，请同步更新客户端持有的令牌。
         """)]
     [HttpPost("ResetPassword")]
     [ValidateClientUserAgent]

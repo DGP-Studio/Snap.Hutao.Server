@@ -11,5 +11,9 @@ public sealed class GithubOptions
 
     public byte[] StateEncryptKey { get; set; } = default!;
 
+    public bool RegistrationEnabled { get; set; }
+
+    public bool RequestEmailScope { get; set; }
+
     public string Token { get; set; } = default!;
 }

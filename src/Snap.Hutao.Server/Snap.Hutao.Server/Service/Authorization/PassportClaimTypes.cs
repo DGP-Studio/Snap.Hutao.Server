@@ -5,5 +5,7 @@ namespace Snap.Hutao.Server.Service.Authorization;
 
 public static class PassportClaimTypes
 {
+    public const string CredentialVersion = nameof(CredentialVersion);
+
     public const string UserId = nameof(UserId);
 }

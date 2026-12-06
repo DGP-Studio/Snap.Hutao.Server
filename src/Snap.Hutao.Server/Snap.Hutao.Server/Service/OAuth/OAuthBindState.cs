@@ -7,22 +7,19 @@ namespace Snap.Hutao.Server.Service.OAuth;
 
 public sealed class OAuthBindState
 {
-    public OAuthBindState(string deviceId, string? deviceName, string? deviceOs, string callbackUri)
-    {
-        DeviceInfo = new(deviceId, deviceName, deviceOs);
-        CallbackUri = callbackUri;
-    }
+    public int UserId { get; init; } = -1;
 
-    public OAuthBindState(int userId, string deviceId, string? deviceName, string? deviceOs, string callbackUri)
-    {
-        UserId = userId;
-        DeviceInfo = new(deviceId, deviceName, deviceOs);
-        CallbackUri = callbackUri;
-    }
+    public string? CredentialVersion { get; init; }
 
-    public int UserId { get; set; } = -1;
+    public required DeviceInfo DeviceInfo { get; init; }
 
-    public DeviceInfo DeviceInfo { get; set; }
+    public required string CallbackUri { get; init; }
 
-    public string CallbackUri { get; set; }
+    public required string CodeVerifier { get; init; }
+
+    public required long ExpiresAt { get; init; }
+
+    public bool Register { get; init; }
+
+    public string? RegistrationEmail { get; init; }
 }

@@ -18,6 +18,9 @@ public sealed class ExportTelemetryTests
     [InlineData("https://example.com/GachaLog/%57ebExport/SendCode")]
     [InlineData("https://example.com/Accession/ApplyOpenSourceLicense")]
     [InlineData("https://example.com/Redeem/Use")]
+    [InlineData("https://example.com/OAuth/Auth")]
+    [InlineData("https://example.com/OAuth/Register")]
+    [InlineData("https://example.com/OAuth/Callback/GitHub")]
     [InlineData("https://example.com/admin/user-agent/api/login")]
     [InlineData("https://example.com/admin/user-agent/api/rules")]
     public void ExportEventsAreDropped(string url)

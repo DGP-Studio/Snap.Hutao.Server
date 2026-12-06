@@ -7,6 +7,7 @@ using Snap.Hutao.Server.Model.Context;
 using Snap.Hutao.Server.Model.Entity.Passport;
 using Snap.Hutao.Server.Model.Passport;
 using Snap.Hutao.Server.Option;
+using Snap.Hutao.Server.Service.OAuth;
 using System.IdentityModel.Tokens.Jwt;
 using System.Security.Claims;
 using System.Security.Cryptography;
@@ -68,12 +69,9 @@ public sealed class PassportService
 
         TokenResponse tokenResponse = await CreateTokenResponseAsync(newUser, deviceInfo).ConfigureAwait(false);
 
-        if (!await appDbContext.RegistrationRecords.AnyAsync(r => r.UserName == passport.UserName).ConfigureAwait(false))
+        if (await IsFirstRegistrationAsync(passport.UserName).ConfigureAwait(false))
         {
-            await appDbContext.RegistrationRecords.AddAndSaveAsync(new() { UserName = passport.UserName }).ConfigureAwait(false);
-
-            newUser.CdnExpireAt = DateTimeOffset.UtcNow.ToUnixTimeSeconds() + (long)TimeSpan.FromDays(3).TotalSeconds;
-            newUser.GachaLogExpireAt = DateTimeOffset.UtcNow.ToUnixTimeSeconds() + (long)TimeSpan.FromDays(3).TotalSeconds;
+            await RecordFirstRegistrationAsync(newUser, passport.UserName).ConfigureAwait(false);
             await userManager.UpdateAsync(newUser).ConfigureAwait(false);
             return new(true, "注册成功，首次注册获赠 3 天胡桃云权限", ServerKeys.ServerPassportRegisterSucceedFirstTime, tokenResponse);
         }
@@ -90,10 +88,26 @@ public sealed class PassportService
                 return new(false, "新密码不能与旧密码相同", ServerKeys.ServerPassportResetPasswordTheSamePassword);
             }
 
-            await userManager.RemovePasswordAsync(user).ConfigureAwait(false);
-            await userManager.AddPasswordAsync(user, passport.Password).ConfigureAwait(false);
+            using var transaction = await appDbContext.Database.BeginTransactionAsync().ConfigureAwait(false);
+            if (await userManager.HasPasswordAsync(user).ConfigureAwait(false) &&
+                !(await userManager.RemovePasswordAsync(user).ConfigureAwait(false)).Succeeded)
+            {
+                return new(false, "密码更新失败", ServerKeys.ServerPassportServiceInternalException);
+            }
 
+            IdentityResult result = await userManager.AddPasswordAsync(user, passport.Password).ConfigureAwait(false);
+            if (!result.Succeeded)
+            {
+                string message = string.Join(Environment.NewLine, result.Errors.Select(error => error.Description));
+                return new(false, message, ServerKeys.ServerPassportServiceInternalException);
+            }
+
+            await appDbContext.OAuthBindIdentities
+                .Where(binding => binding.UserId == user.Id && binding.ProviderKind == OAuthProviderKind.Github)
+                .ExecuteDeleteAsync().ConfigureAwait(false);
+            await RevokeAllUserTokensAsync(user.Id).ConfigureAwait(false);
             TokenResponse tokenResponse = await CreateTokenResponseAsync(user, deviceInfo).ConfigureAwait(false);
+            await transaction.CommitAsync().ConfigureAwait(false);
             return new(true, "新密码设置成功", ServerKeys.ServerPassportResetPasswordSucceed, tokenResponse);
         }
 
@@ -125,16 +139,28 @@ public sealed class PassportService
 
     public async Task<PassportResult> LoginAsync(Passport passport, DeviceInfo? deviceInfo)
     {
-        if (await userManager.FindByNameAsync(passport.UserName).ConfigureAwait(false) is { } user)
+        string? normalizedUserName = userManager.NormalizeName(passport.UserName);
+        int? userId = await appDbContext.Users.Where(user => user.NormalizedUserName == normalizedUserName)
+            .Select(user => (int?)user.Id).SingleOrDefaultAsync().ConfigureAwait(false);
+        if (userId is null)
         {
-            if (await userManager.CheckPasswordAsync(user, passport.Password).ConfigureAwait(false))
-            {
-                TokenResponse tokenResponse = await CreateTokenResponseAsync(user, deviceInfo).ConfigureAwait(false);
-                return new(true, "登录成功", ServerKeys.ServerPassportLoginSucceed, tokenResponse);
-            }
+            return new(false, "邮箱或密码不正确", ServerKeys.ServerPassportUserNameOrPasswordIncorrect);
         }
 
-        return new(false, "邮箱或密码不正确", ServerKeys.ServerPassportUserNameOrPasswordIncorrect);
+        using var transaction = await appDbContext.Database.BeginTransactionAsync().ConfigureAwait(false);
+        await LockAccountAsync(userId.Value).ConfigureAwait(false);
+        HutaoUser? user = await appDbContext.Users
+            .SingleOrDefaultAsync(account => account.Id == userId.Value && account.NormalizedUserName == normalizedUserName)
+            .ConfigureAwait(false);
+        if (user is null ||
+            !await userManager.CheckPasswordAsync(user, passport.Password).ConfigureAwait(false))
+        {
+            return new(false, "邮箱或密码不正确", ServerKeys.ServerPassportUserNameOrPasswordIncorrect);
+        }
+
+        TokenResponse tokenResponse = await CreateTokenResponseAsync(user, deviceInfo).ConfigureAwait(false);
+        await transaction.CommitAsync().ConfigureAwait(false);
+        return new(true, "登录成功", ServerKeys.ServerPassportLoginSucceed, tokenResponse);
     }
 
     public async Task<PassportResult> CancelAsync(Passport passport)
@@ -172,18 +198,30 @@ public sealed class PassportService
 
     public async Task<TokenResponse?> RefreshTokenAsync(string refreshTokenValue)
     {
-        RefreshToken? refreshToken = await appDbContext.RefreshTokens
-            .Include(rt => rt.User)
-            .FirstOrDefaultAsync(rt => rt.Token == refreshTokenValue)
-            .ConfigureAwait(false);
+        int? userId = await appDbContext.RefreshTokens.Where(token => token.Token == refreshTokenValue)
+            .Select(token => (int?)token.UserId).FirstOrDefaultAsync().ConfigureAwait(false);
+        if (userId is null)
+        {
+            return null;
+        }
 
+        using var transaction = await appDbContext.Database.BeginTransactionAsync().ConfigureAwait(false);
+        await LockAccountAsync(userId.Value).ConfigureAwait(false);
+
+        RefreshToken? refreshToken = await appDbContext.RefreshTokens
+            .Include(token => token.User)
+            .FirstOrDefaultAsync(token => token.UserId == userId.Value && token.Token == refreshTokenValue)
+            .ConfigureAwait(false);
         if (refreshToken is null || refreshToken.ExpiresAt <= DateTime.UtcNow)
         {
-            return default;
+            return null;
         }
 
         await appDbContext.RefreshTokens.RemoveAndSaveAsync(refreshToken).ConfigureAwait(false);
-        return await CreateTokenResponseAsync(refreshToken);
+        DeviceInfo device = new(refreshToken.DeviceId, refreshToken.DeviceName, refreshToken.OperatingSystem);
+        TokenResponse response = await CreateTokenResponseAsync(refreshToken.User, device).ConfigureAwait(false);
+        await transaction.CommitAsync().ConfigureAwait(false);
+        return response;
     }
 
     public async Task<bool> RevokeRefreshTokenAsync(int userId, string deviceId)
@@ -210,12 +248,71 @@ public sealed class PassportService
 
     public Task<TokenResponse> CreateTokenResponseAsync(HutaoUser user, DeviceInfo? deviceInfo)
     {
-        return CreateTokenResponseAsync(user.Id, deviceInfo);
+        return CreateTokenResponseAsync(user.Id, deviceInfo, HashCredentialStamp(user.SecurityStamp ?? string.Empty));
     }
 
     public async Task<TokenResponse> CreateTokenResponseAsync(int userId, DeviceInfo? deviceInfo)
     {
-        string accessToken = CreateAccessToken(userId, deviceInfo);
+        string? credentialVersion = await GetCredentialVersionAsync(userId).ConfigureAwait(false);
+        return await CreateTokenResponseAsync(userId, deviceInfo, credentialVersion).ConfigureAwait(false);
+    }
+
+    internal async Task<string?> GetCredentialVersionAsync(int userId)
+    {
+        string? stamp = await appDbContext.Users.Where(user => user.Id == userId)
+            .Select(user => user.SecurityStamp ?? string.Empty).SingleOrDefaultAsync().ConfigureAwait(false);
+        return stamp is null ? null : HashCredentialStamp(stamp);
+    }
+
+    internal async Task LockAccountAsync(int userId)
+    {
+        // With a transaction open, serialize issuance and OAuth binding with password recovery.
+        await appDbContext.Users.Where(user => user.Id == userId)
+            .ExecuteUpdateAsync(setters => setters.SetProperty(user => user.SecurityStamp, user => user.SecurityStamp))
+            .ConfigureAwait(false);
+    }
+
+    internal async Task<bool> RegisterGithubAsync(string email, OAuthBindIdentity binding)
+    {
+        using var transaction = await appDbContext.Database.BeginTransactionAsync().ConfigureAwait(false);
+        HutaoUser user = new() { UserName = email, Email = email, EmailConfirmed = true };
+        IdentityResult result = await userManager.CreateAsync(user).ConfigureAwait(false);
+        if (!result.Succeeded)
+        {
+            return false;
+        }
+
+        if (await IsFirstRegistrationAsync(email).ConfigureAwait(false))
+        {
+            await RecordFirstRegistrationAsync(user, email).ConfigureAwait(false);
+            result = await userManager.UpdateAsync(user).ConfigureAwait(false);
+            if (!result.Succeeded)
+            {
+                return false;
+            }
+        }
+
+        binding.UserId = user.Id;
+        await appDbContext.OAuthBindIdentities.AddAndSaveAsync(binding).ConfigureAwait(false);
+        await transaction.CommitAsync().ConfigureAwait(false);
+        return true;
+    }
+
+    private static string HashCredentialStamp(string stamp)
+    {
+        return Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(stamp)));
+    }
+
+    private static unsafe string GenerateRefreshToken()
+    {
+        Span<byte> randomBytes = stackalloc byte[64];
+        RandomNumberGenerator.Create().GetBytes(randomBytes);
+        return Convert.ToBase64String(randomBytes);
+    }
+
+    private async Task<TokenResponse> CreateTokenResponseAsync(int userId, DeviceInfo? deviceInfo, string? credentialVersion)
+    {
+        string accessToken = CreateAccessToken(userId, deviceInfo, credentialVersion);
         int expirationMinutes = deviceInfo is null ? LegacyAccessTokenExpirationMinutes : AccessTokenExpirationMinutes;
         if (deviceInfo is null)
         {
@@ -237,19 +334,30 @@ public sealed class PassportService
         };
     }
 
-    private static unsafe string GenerateRefreshToken()
+    private async Task<bool> IsFirstRegistrationAsync(string userName)
     {
-        Span<byte> randomBytes = stackalloc byte[64];
-        RandomNumberGenerator.Create().GetBytes(randomBytes);
-        return Convert.ToBase64String(randomBytes);
+        return !await appDbContext.RegistrationRecords.AnyAsync(r => r.UserName == userName).ConfigureAwait(false);
     }
 
-    private string CreateAccessToken(int userId, DeviceInfo? deviceInfo)
+    private async Task RecordFirstRegistrationAsync(HutaoUser user, string userName)
+    {
+        await appDbContext.RegistrationRecords.AddAndSaveAsync(new() { UserName = userName }).ConfigureAwait(false);
+        long expiresAt = DateTimeOffset.UtcNow.AddDays(3).ToUnixTimeSeconds();
+        user.CdnExpireAt = expiresAt;
+        user.GachaLogExpireAt = expiresAt;
+    }
+
+    private string CreateAccessToken(int userId, DeviceInfo? deviceInfo, string? credentialVersion)
     {
         JwtSecurityTokenHandler handler = new();
         ClaimsIdentity claimsIdentity = new ClaimsIdentity([
             new(PassportClaimTypes.UserId, userId.ToString()),
         ]);
+
+        if (credentialVersion is not null)
+        {
+            claimsIdentity.AddClaim(new(PassportClaimTypes.CredentialVersion, credentialVersion));
+        }
 
         if (deviceInfo is not null)
         {

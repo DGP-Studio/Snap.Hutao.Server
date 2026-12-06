@@ -122,6 +122,7 @@ public static class Program
             .AddKeyedScoped<IOAuthProvider, GithubService>(OAuthProviderKind.Github)
             .AddScoped<PassportService>()
             .AddScoped<PassportVerificationService>()
+            .AddScoped<IPassportRegistrationVerification, PassportVerificationService>()
             .AddScoped<PizzaHelperRecordService>()
             .AddScoped<RecordService>()
             .AddScoped<SpiralAbyssStatisticsService>()

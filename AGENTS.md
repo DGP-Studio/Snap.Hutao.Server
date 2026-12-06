@@ -117,3 +117,23 @@
 - `ConfigureClientUserAgentEndpoints` 可从 MySQL 已提交表结构变更、EF 尚未更新迁移记录的状态继续执行。升级中断后重新运行迁移即可完成默认策略初始化或恢复回滚前的接口选择。回滚中断后重新执行相同的目标迁移。
 - 客户端不受支持和版本不符合条件分别使用现有响应格式的 `511004`、`511005`。后台登录和管理请求从 Sentry 事件及事务过滤，不得记录密码、会话或表单令牌。
 - `ClientUserAgentHttpTests` 覆盖初始接口范围、逐接口开关、规则管理、权限撤销、CSRF、过期修订号、版本边界、策略存储缺失及空名单恢复。`browser/user-agent-admin.cjs` 验证接口搜索、独立切换和过期修订号处理。设置 `HUTAO_EXPORT_TEST_MYSQL` 可在隔离 MySQL 8 验证初始默认值、升级保留现有策略、回滚以及迁移中断后重试，测试使用唯一的 `hutao_ua_` 数据库。
+
+## GitHub OAuth 注册
+
+- 桌面端先按普通通行证注册流程请求 POST /Passport/v2/Verify，再向 POST /OAuth/Register 提交 Email、VerifyCode、DeviceId、Callback，可选 DeviceName、DeviceOs。Callback 使用本地 HTTP 环回 IP，如 http://127.0.0.1:<port>/oauth。客户端读取响应的 Location 并在浏览器打开；验证码通过请求体提交。GET /OAuth/Auth 继续用于登录和绑定。注册默认关闭，通过 App:Github:RegistrationEnabled 启用。
+- GitHub App 需要账户级 Email addresses 读取权限。使用经典 OAuth App 时通过 App:Github:RequestEmailScope 为注册请求添加 user:email。已绑定账号登录与主动绑定无需读取邮箱。
+- 首次注册要求从胡桃邮件收到的单次验证码，GitHub 已验证主邮箱必须与该胡桃验证邮箱匹配。邮箱已对应胡桃通行证时，先登录原账号并主动绑定。仅通过 GitHub 登录的账号必须先验证邮箱并设置密码。邮箱重置密码完成后会同时解除 GitHub 绑定、撤销原有刷新令牌并签发新凭证，已发出的访问令牌按原有效期失效。此前签发的访问令牌和已发起的绑定授权不能继续用于绑定；用户需刷新凭证或重新登录。
+- GitHub 授权状态使用现有 App:OAuthStateEncryptKey，十分钟有效并绑定 PKCE。升级时已开始的旧版授权需要重新发起。OAuth 注册、发起和回调请求从 Sentry 事件和事务过滤，部署侧也应避免记录回调查询字符串。
+- EnsureUniqueOAuthProviderIdentity 保证每个 GitHub 账号只能绑定一个胡桃通行证，并保留标识的大小写。EnsureSingleOAuthBindingPerPassport 保证每个通行证在同一提供方只保留一个绑定；要换绑，先解除旧绑定。任一迁移遇到历史重复绑定都会保留原始数据并失败。应核对正确归属并处理重复后再重试。回滚会保留绑定数据。
+- Release 启动会自动迁移。部署前分别检查同一提供方身份是否出现在多行，以及同一通行证是否已绑定该提供方的多个身份。以下查询返回的每一组都需要核实正确绑定并人工处理后再启动新版；迁移不会选择保留哪条记录。
+
+  ```sql
+  SELECT ProviderKind, CONVERT(ProviderId USING utf8mb4) COLLATE utf8mb4_bin AS IdentityKey, COUNT(*) AS LinkCount
+  FROM OAuthBindIdentities GROUP BY ProviderKind, IdentityKey HAVING COUNT(*) > 1;
+
+  SELECT ProviderKind, UserId, COUNT(*) AS LinkCount
+  FROM OAuthBindIdentities GROUP BY ProviderKind, UserId HAVING COUNT(*) > 1;
+  ```
+
+- 回滚到不具备解绑保护的版本前，关闭新注册并让入口拦截发往旧实例的 /OAuth/Unbind 请求，或继续将该路由交给保留解绑保护的版本。只有核对现存无密码 GitHub 通行证均具备另一种可用凭证后，才恢复旧版的解绑路由。回滚唯一索引不会恢复解绑保护。
+- GithubOAuthTests 用模拟 GitHub 响应验证授权和注册。设置 HUTAO_EXPORT_TEST_MYSQL 为隔离 MySQL 8 的连接字符串可运行 GithubOAuthMigrationTests，使用唯一的 hutao_oauth_ 数据库。真实 GitHub App 权限与客户端回调可在启用注册前验收。

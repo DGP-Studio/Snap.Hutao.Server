@@ -1,45 +1,67 @@
 ﻿// Copyright (c) DGP Studio. All rights reserved.
 // Licensed under the MIT license.
 
+using Microsoft.AspNetCore.Identity;
+using Microsoft.AspNetCore.WebUtilities;
+using Microsoft.EntityFrameworkCore;
 using Snap.Hutao.Server.Extension;
 using Snap.Hutao.Server.Model.Context;
 using Snap.Hutao.Server.Model.Entity.Passport;
 using Snap.Hutao.Server.Model.Github;
+using Snap.Hutao.Server.Model.Passport;
 using Snap.Hutao.Server.Option;
 using Snap.Hutao.Server.Service.Authorization;
 using Snap.Hutao.Server.Service.Discord;
 using Snap.Hutao.Server.Service.OAuth;
-using System.Web;
+using System.Data;
 
 namespace Snap.Hutao.Server.Service.Github;
 
 // Scoped
 public class GithubService : IOAuthProvider
 {
+    private const string BindingOwnedByAnotherPassport = "当前 GitHub 账号已绑定其他的胡桃通行证 | The current GitHub account is already bound to another Snap Hutao Passport";
+    private const string PassportAlreadyLinked = "当前胡桃通行证已绑定其他 GitHub 账号，请先解除旧绑定 | Unlink the existing GitHub account before linking another one";
+
     private readonly GithubApiService githubApiService;
     private readonly PassportService passportService;
-    private readonly DiscordService discordService;
+    private readonly IServiceProvider serviceProvider;
     private readonly GithubOptions githubOptions;
     private readonly AppDbContext appDbContext;
+    private readonly UserManager<HutaoUser> userManager;
 
     public GithubService(IServiceProvider serviceProvider)
     {
         githubApiService = serviceProvider.GetRequiredService<GithubApiService>();
         passportService = serviceProvider.GetRequiredService<PassportService>();
-        discordService = serviceProvider.GetRequiredService<DiscordService>();
+        this.serviceProvider = serviceProvider;
         githubOptions = serviceProvider.GetRequiredService<AppOptions>().Github;
         appDbContext = serviceProvider.GetRequiredService<AppDbContext>();
+        userManager = serviceProvider.GetRequiredService<UserManager<HutaoUser>>();
     }
 
-    public Task<string> RequestAuthUrlAsync(string state)
+    public Task<string> RequestAuthUrlAsync(string state, string codeChallenge, bool register)
     {
-        return Task.FromResult($"https://github.com/login/oauth/authorize?client_id={githubOptions.ClientId}&state={HttpUtility.UrlEncode(state)}");
+        Dictionary<string, string?> parameters = new()
+        {
+            ["client_id"] = githubOptions.ClientId,
+            ["state"] = state,
+            ["code_challenge"] = codeChallenge,
+            ["code_challenge_method"] = "S256",
+        };
+
+        if (register && githubOptions.RequestEmailScope)
+        {
+            parameters["scope"] = "user:email";
+        }
+
+        return Task.FromResult(QueryHelpers.AddQueryString("https://github.com/login/oauth/authorize", parameters));
     }
 
     public async Task<bool> RefreshTokenAsync(OAuthBindIdentity identity)
     {
         GithubAccessTokenResponse? accessTokenResponse = await githubApiService.GetAccessTokenByRefreshTokenAsync(identity.RefreshToken).ConfigureAwait(false);
-        if (accessTokenResponse is null)
+        if (string.IsNullOrEmpty(accessTokenResponse?.RefreshToken))
         {
             return false;
         }
@@ -53,59 +75,49 @@ public class GithubService : IOAuthProvider
 
     public async ValueTask<OAuthResult> HandleOAuthCallbackAsync(string code, OAuthBindState state)
     {
-        GithubAccessTokenResponse? accessTokenResponse = await githubApiService.GetAccessTokenByCodeAsync(code).ConfigureAwait(false);
-        if (accessTokenResponse is null)
+        GithubAccessTokenResponse? accessTokenResponse = await githubApiService.GetAccessTokenByCodeAsync(code, state.CodeVerifier).ConfigureAwait(false);
+        if (string.IsNullOrEmpty(accessTokenResponse?.AccessToken))
         {
             return OAuthResult.Fail("获取 AccessToken 失败 | Failed to get AccessToken");
         }
 
         GithubUserResponse? userResponse = await githubApiService.GetUserInfoByAccessTokenAsync(accessTokenResponse.AccessToken).ConfigureAwait(false);
-        if (userResponse is null)
+        if (userResponse is null || string.IsNullOrWhiteSpace(userResponse.Login) ||
+            string.IsNullOrWhiteSpace(userResponse.NodeId) || userResponse.NodeId.Length > 255)
         {
             return OAuthResult.Fail("获取 GitHub 用户信息失败 | Failed to get GitHub user information");
         }
 
-        OAuthBindIdentity? identity = await this.appDbContext.OAuthBindIdentities.SingleOrDefaultAsync(b => b.ProviderKind == OAuthProviderKind.Github && b.ProviderId == userResponse.NodeId);
+        IQueryable<OAuthBindIdentity> identities = appDbContext.OAuthBindIdentities
+            .Where(binding => binding.ProviderKind == OAuthProviderKind.Github && binding.ProviderId == userResponse.NodeId);
         if (state.UserId is -1)
         {
-            // Login mode
-            if (identity is null)
+            OAuthBindIdentity? identity = await identities.AsNoTracking().SingleOrDefaultAsync().ConfigureAwait(false);
+            if (state.Register && state.RegistrationEmail is { } registrationEmail && githubOptions.RegistrationEnabled)
             {
-                return OAuthResult.Fail("当前 GitHub 账号未绑定胡桃通行证 | The current GitHub account is not bound to Snap Hutao Passport");
+                if (identity is not null)
+                {
+                    return OAuthResult.Fail("该 GitHub 账号已绑定胡桃通行证，请使用登录功能 | The GitHub account is already linked. Use sign-in instead.");
+                }
+
+                return await RegisterAsync(userResponse, accessTokenResponse, state.DeviceInfo, identities, registrationEmail).ConfigureAwait(false);
             }
 
-            return OAuthResult.LoginSuccess(await this.passportService.CreateTokenResponseAsync(identity.UserId, state.DeviceInfo).ConfigureAwait(false));
-        }
-
-        if (identity is not null)
-        {
-            if (state.UserId != identity.UserId)
+            if (identity is not null)
             {
-                // Already authorized to another user
-                return OAuthResult.Fail("当前 GitHub 账号已绑定其他的胡桃通行证 | The current GitHub account is already bound to another Snap Hutao Passport");
+                return await CompleteGithubSignInAsync(identity, state.DeviceInfo).ConfigureAwait(false);
             }
 
-            // Already bound to this user, update access token
-            identity.RefreshToken = accessTokenResponse.RefreshToken;
-            identity.ExpiresAt = (DateTimeOffset.Now + TimeSpan.FromSeconds(accessTokenResponse.RefreshTokenExpiresIn)).ToUnixTimeSeconds();
-            await this.appDbContext.OAuthBindIdentities.UpdateAndSaveAsync(identity).ConfigureAwait(false);
-            return OAuthResult.BindSuccess();
+            return OAuthResult.Fail("当前 GitHub 账号未绑定胡桃通行证 | The current GitHub account is not bound to Snap Hutao Passport");
         }
 
-        // First time to bind
-        identity = new()
-        {
-            UserId = state.UserId,
-            ProviderKind = OAuthProviderKind.Github,
-            ProviderId = userResponse.NodeId,
-            DisplayName = userResponse.Login,
-            RefreshToken = accessTokenResponse.RefreshToken,
-            CreatedAt = DateTimeOffset.Now.ToUnixTimeSeconds(),
-            ExpiresAt = (DateTimeOffset.Now + TimeSpan.FromSeconds(accessTokenResponse.RefreshTokenExpiresIn)).ToUnixTimeSeconds(),
-        };
-
-        await this.appDbContext.OAuthBindIdentities.AddAndSaveAsync(identity).ConfigureAwait(false);
-        return OAuthResult.BindSuccess();
+        using var transaction = appDbContext.Database.IsMySql()
+            ? await appDbContext.Database.BeginTransactionAsync(IsolationLevel.ReadCommitted).ConfigureAwait(false)
+            : await appDbContext.Database.BeginTransactionAsync().ConfigureAwait(false);
+        await passportService.LockAccountAsync(state.UserId).ConfigureAwait(false);
+        OAuthResult result = await BindAsync(state, userResponse, accessTokenResponse, identities).ConfigureAwait(false);
+        await transaction.CommitAsync().ConfigureAwait(false);
+        return result;
     }
 
     public async ValueTask ProcessWorkflowRunEventAsync(WorkflowRun workflowRun)
@@ -133,7 +145,7 @@ public class GithubService : IOAuthProvider
             Event = GithubWebhookEvent.WorkflowRun,
         };
 
-        await discordService.ReportGithubWebhookAsync(githubMessage);
+        await serviceProvider.GetRequiredService<DiscordService>().ReportGithubWebhookAsync(githubMessage);
     }
 
     public async ValueTask ProcessReleaseEventAsync(Release release)
@@ -158,6 +170,149 @@ public class GithubService : IOAuthProvider
             Event = GithubWebhookEvent.Release,
         };
 
-        await discordService.ReportGithubWebhookAsync(githubMessage);
+        await serviceProvider.GetRequiredService<DiscordService>().ReportGithubWebhookAsync(githubMessage);
+    }
+
+    private static OAuthBindIdentity CreateBinding(GithubUserResponse user, GithubAccessTokenResponse token)
+    {
+        DateTimeOffset now = DateTimeOffset.UtcNow;
+        return new()
+        {
+            ProviderKind = OAuthProviderKind.Github,
+            ProviderId = user.NodeId,
+            DisplayName = user.Login,
+            RefreshToken = token.RefreshToken ?? string.Empty,
+            CreatedAt = now.ToUnixTimeSeconds(),
+            ExpiresAt = now.AddSeconds(token.RefreshTokenExpiresIn).ToUnixTimeSeconds(),
+        };
+    }
+
+    private async Task<OAuthResult> CompleteGithubSignInAsync(OAuthBindIdentity binding, DeviceInfo deviceInfo)
+    {
+        using var transaction = await appDbContext.Database.BeginTransactionAsync().ConfigureAwait(false);
+        await passportService.LockAccountAsync(binding.UserId).ConfigureAwait(false);
+        if (!await appDbContext.OAuthBindIdentities.AnyAsync(current => current.Id == binding.Id).ConfigureAwait(false))
+        {
+            return OAuthResult.Fail("GitHub 绑定已解除，请使用通行证登录 | The GitHub account is no longer linked. Sign in with your Passport.");
+        }
+
+        TokenResponse token = await passportService.CreateTokenResponseAsync(binding.UserId, deviceInfo).ConfigureAwait(false);
+        await transaction.CommitAsync().ConfigureAwait(false);
+        return OAuthResult.LoginSuccess(token);
+    }
+
+    private async Task<OAuthResult> BindAsync(
+        OAuthBindState state,
+        GithubUserResponse userResponse,
+        GithubAccessTokenResponse accessTokenResponse,
+        IQueryable<OAuthBindIdentity> identities)
+    {
+        if (state.CredentialVersion is null ||
+            !string.Equals(state.CredentialVersion, await passportService.GetCredentialVersionAsync(state.UserId).ConfigureAwait(false), StringComparison.Ordinal))
+        {
+            return OAuthResult.Fail("通行证凭证已变更，请重新登录再绑定 GitHub | Passport credentials changed. Sign in again before linking GitHub");
+        }
+
+        OAuthBindIdentity? identity = await identities.SingleOrDefaultAsync().ConfigureAwait(false);
+        if (identity is not null)
+        {
+            if (state.UserId != identity.UserId)
+            {
+                return OAuthResult.Fail(BindingOwnedByAnotherPassport);
+            }
+
+            identity.DisplayName = userResponse.Login;
+            identity.RefreshToken = accessTokenResponse.RefreshToken ?? string.Empty;
+            identity.ExpiresAt = DateTimeOffset.UtcNow.AddSeconds(accessTokenResponse.RefreshTokenExpiresIn).ToUnixTimeSeconds();
+            await appDbContext.OAuthBindIdentities.UpdateAndSaveAsync(identity).ConfigureAwait(false);
+            return OAuthResult.BindSuccess();
+        }
+
+        IQueryable<OAuthBindIdentity> passportBindings = appDbContext.OAuthBindIdentities
+            .Where(existing => existing.ProviderKind == OAuthProviderKind.Github && existing.UserId == state.UserId);
+        if (await passportBindings.AnyAsync().ConfigureAwait(false))
+        {
+            return OAuthResult.Fail(PassportAlreadyLinked);
+        }
+
+        OAuthBindIdentity binding = CreateBinding(userResponse, accessTokenResponse);
+        binding.UserId = state.UserId;
+        try
+        {
+            await appDbContext.OAuthBindIdentities.AddAndSaveAsync(binding).ConfigureAwait(false);
+        }
+        catch (DbUpdateException)
+        {
+            int? ownerId = await identities.Select(existing => (int?)existing.UserId).SingleOrDefaultAsync().ConfigureAwait(false);
+            if (ownerId == state.UserId)
+            {
+                return OAuthResult.BindSuccess();
+            }
+
+            if (ownerId is not null)
+            {
+                return OAuthResult.Fail(BindingOwnedByAnotherPassport);
+            }
+
+            if (await passportBindings.AnyAsync().ConfigureAwait(false))
+            {
+                return OAuthResult.Fail(PassportAlreadyLinked);
+            }
+
+            throw;
+        }
+
+        return OAuthResult.BindSuccess();
+    }
+
+    private async Task<OAuthResult> RegisterAsync(
+        GithubUserResponse user,
+        GithubAccessTokenResponse accessToken,
+        DeviceInfo deviceInfo,
+        IQueryable<OAuthBindIdentity> identities,
+        string registrationEmail)
+    {
+        const string AlreadyRegistered = "该邮箱已有胡桃通行证，请先登录胡桃通行证再绑定 GitHub | Sign in to the existing Snap Hutao Passport to link GitHub";
+        string? email = await githubApiService.GetVerifiedPrimaryEmailAsync(accessToken.AccessToken).ConfigureAwait(false);
+        if (string.IsNullOrWhiteSpace(email) || !new EmailAddressAttribute().IsValid(email) ||
+            email.EndsWith("@users.noreply.github.com", StringComparison.OrdinalIgnoreCase))
+        {
+            return OAuthResult.Fail("请在 GitHub 中设置并验证可接收邮件的主邮箱 | Set and verify a primary email address that can receive mail on GitHub");
+        }
+
+        if (!string.Equals(email, registrationEmail, StringComparison.OrdinalIgnoreCase))
+        {
+            return OAuthResult.Fail("GitHub 主邮箱与胡桃验证的邮箱不一致 | The GitHub primary email must match the email verified by Snap Hutao");
+        }
+
+        if (await userManager.FindByNameAsync(email).ConfigureAwait(false) is not null)
+        {
+            return OAuthResult.Fail(AlreadyRegistered);
+        }
+
+        OAuthBindIdentity binding = CreateBinding(user, accessToken);
+        try
+        {
+            if (!await passportService.RegisterGithubAsync(email, binding).ConfigureAwait(false))
+            {
+                return OAuthResult.Fail("通过 GitHub 注册失败，请重试 | GitHub registration failed. Try again.");
+            }
+        }
+        catch (DbUpdateException)
+        {
+            if (await identities.AnyAsync().ConfigureAwait(false))
+            {
+                return OAuthResult.Fail("GitHub 绑定已创建，请重新登录 | The GitHub account is already linked. Start a new sign-in.");
+            }
+
+            if (await userManager.FindByNameAsync(email).ConfigureAwait(false) is not null)
+            {
+                return OAuthResult.Fail(AlreadyRegistered);
+            }
+
+            throw;
+        }
+
+        return await CompleteGithubSignInAsync(binding, deviceInfo).ConfigureAwait(false);
     }
 }

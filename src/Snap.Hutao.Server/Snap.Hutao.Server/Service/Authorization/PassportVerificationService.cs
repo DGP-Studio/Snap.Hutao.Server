@@ -1,14 +1,14 @@
 ﻿// Copyright (c) DGP Studio. All rights reserved.
 // Licensed under the MIT license.
 
-using Snap.Hutao.Server.Core;
 using Snap.Hutao.Server.Option;
 using StackExchange.Redis;
+using System.Security.Cryptography;
 
 namespace Snap.Hutao.Server.Service.Authorization;
 
 // Scoped
-public sealed class PassportVerificationService
+public sealed class PassportVerificationService : IPassportRegistrationVerification, IDisposable
 {
     public const string ResetPassword = "ResetPassword";
     public const string CancelRegistration = "CancelRegistration";
@@ -25,6 +25,11 @@ public sealed class PassportVerificationService
     {
         string redisAddress = appOptions.RedisAddress;
         this.redis = ConnectionMultiplexer.Connect(redisAddress);
+    }
+
+    public void Dispose()
+    {
+        redis.Dispose();
     }
 
     // This method will remove verification code if new one can regenerate.
@@ -52,7 +57,7 @@ public sealed class PassportVerificationService
 
     public string GenerateVerifyCode(string normalizedUserName, string key)
     {
-        string code = RandomHelper.GetUpperAndNumberString(8);
+        string code = RandomNumberGenerator.GetString("ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789", 8);
         IDatabase db = this.redis.GetDatabase(15);
 
         db.StringSet($"{normalizedUserName}.{key}", code, TimeSpan.FromSeconds(ExpireThresholdSeconds));
@@ -70,21 +75,21 @@ public sealed class PassportVerificationService
 
     public bool TryValidateVerifyCode(string normalizedUserName, string key, string code)
     {
-        IDatabase db = this.redis.GetDatabase(15);
+        return ConsumeCode(normalizedUserName, key, code).Execute();
+    }
 
-        string? redisCode = db.StringGet($"{normalizedUserName}.{key}");
-        if (redisCode is null)
-        {
-            return false;
-        }
+    public Task<bool> TryConsumeRegistrationCodeAsync(string normalizedUserName, string code)
+    {
+        return ConsumeCode(normalizedUserName, Registration, code).ExecuteAsync();
+    }
 
-        if (!string.Equals(redisCode, code, StringComparison.OrdinalIgnoreCase))
-        {
-            return false;
-        }
-
-        db.KeyDelete($"{normalizedUserName}.{key}");
-        db.KeyDelete($"{normalizedUserName}.{key}.regenerate");
-        return true;
+    private ITransaction ConsumeCode(string normalizedUserName, string key, string code)
+    {
+        string redisKey = $"{normalizedUserName}.{key}";
+        ITransaction transaction = redis.GetDatabase(15).CreateTransaction();
+        _ = transaction.AddCondition(Condition.StringEqual(redisKey, code.ToUpperInvariant()));
+        _ = transaction.KeyDeleteAsync(redisKey);
+        _ = transaction.KeyDeleteAsync($"{redisKey}.regenerate");
+        return transaction;
     }
 }
