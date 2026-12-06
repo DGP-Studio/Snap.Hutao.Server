@@ -39,6 +39,8 @@ public partial class AddClientUserAgentPolicy : Migration
     /// <inheritdoc />
     protected override void Down(MigrationBuilder migrationBuilder)
     {
+        migrationBuilder.Sql("DROP TABLE IF EXISTS `client_user_agent_endpoint_rollback`;");
+
         migrationBuilder.DropTable(
             name: "client_user_agent_policy");
     }

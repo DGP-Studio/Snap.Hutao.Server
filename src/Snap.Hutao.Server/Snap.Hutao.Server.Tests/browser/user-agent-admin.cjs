@@ -17,6 +17,7 @@ async function run() {
     const reviewedRevision = '00000000-0000-0000-0000-000000000001';
     const currentRevision = '00000000-0000-0000-0000-000000000002';
     const conflict = '策略已更新，请核对当前规则后重新确认开关。';
+    const deleteConflict = '策略已更新，请核对当前规则后重新确认删除。';
     const backup = 'GET /GachaLog/Entries';
     const statistics = 'GET /GachaLog/Statistics/CurrentEventStatistics';
     let policy = {
@@ -26,12 +27,14 @@ async function run() {
         endpoints: [{ id: backup, enabled: true }, { id: statistics, enabled: false }],
     };
     const writes = [];
+    const deletes = [];
     const browser = await chromium.launch();
     try {
         const page = await browser.newPage();
         await page.route(`${origin}/**`, async route => {
             const request = route.request();
-            const url = new URL(request.url()).pathname;
+            const address = new URL(request.url());
+            const url = address.pathname;
             if (files.has(url)) {
                 return route.fulfill({ path: path.join(root, url.slice(1)), contentType: files.get(url) });
             }
@@ -44,6 +47,13 @@ async function run() {
                 if (url === `${api}/settings`) policy.enabled = write.Enabled;
                 else policy.endpoints.find(endpoint => endpoint.id === write.EndpointId).enabled = write.Enabled;
                 policy.revision = `00000000-0000-0000-0000-00000000000${writes.length + 1}`;
+                return route.fulfill({ status: 204 });
+            }
+            if (url === `${api}/rules/rule` && request.method() === 'DELETE') {
+                const revision = address.searchParams.get('revision');
+                deletes.push(revision);
+                if (revision !== policy.revision) return route.fulfill({ status: 409, json: { message: deleteConflict } });
+                policy.rules = [];
                 return route.fulfill({ status: 204 });
             }
             return route.fulfill({ status: 404 });
@@ -82,6 +92,30 @@ async function run() {
         assert.equal(await statisticsSwitch.getAttribute('aria-checked'), 'false');
         assert.equal(policy.enabled, true);
         console.log('PASS user-agent admin filters routes and updates one endpoint at a time');
+
+        const official = { Id: 'rule', ClientName: 'Snap Hutao', Mode: 'Any' };
+        policy = { enabled: true, revision: reviewedRevision, rules: [official, { Id: 'other', ClientName: 'OtherClient', Mode: 'Any' }], endpoints: [{ id: backup, enabled: true }] };
+        await page.reload();
+        await page.getByRole('cell', { name: 'OtherClient', exact: true }).waitFor();
+        policy = { ...policy, revision: currentRevision, rules: [official] };
+        const deleteRule = page.getByRole('button', { name: '删除 Snap Hutao', exact: true });
+        const acceptDelete = async () => {
+            const prompt = page.waitForEvent('dialog').then(async dialog => {
+                const message = dialog.message();
+                await dialog.accept();
+                return message;
+            });
+            await deleteRule.click();
+            return prompt;
+        };
+        assert.match(await acceptDelete(), /删除 Snap Hutao/);
+        await page.getByText(deleteConflict, { exact: true }).waitFor();
+        assert.deepEqual(deletes, [reviewedRevision]);
+        assert.equal(policy.rules.length, 1);
+        assert.match(await acceptDelete(), /删除最后一条规则/);
+        await page.getByText('已删除规则。', { exact: true }).waitFor();
+        assert.deepEqual(deletes, [reviewedRevision, currentRevision]);
+        console.log('PASS user-agent admin requires a new confirmation to delete the last rule');
     } finally {
         await browser.close();
     }

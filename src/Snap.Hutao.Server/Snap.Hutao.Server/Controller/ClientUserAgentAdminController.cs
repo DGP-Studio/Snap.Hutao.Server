@@ -157,12 +157,17 @@ public sealed class ClientUserAgentAdminController : ControllerBase
     }
 
     [HttpDelete("rules/{id:guid}")]
-    [SwaggerOperation(Summary = "删除允许的客户端", Description = "指定规则 id，使用后台会话和 X-Hutao-CSRF。删除最后一条规则时，校验开关保持原状态。")]
-    public async Task<IActionResult> DeleteRuleAsync(Guid id, CancellationToken cancellationToken)
+    [SwaggerOperation(Summary = "删除允许的客户端", Description = "指定规则 id，并通过查询参数 revision 传入查看规则时返回的修订号。使用后台会话与 X-Hutao-CSRF。收到 409 时请重新核对规则后确认删除。删除最后一条规则时，校验开关保持原状态。")]
+    public async Task<IActionResult> DeleteRuleAsync(Guid id, [FromQuery][Required] Guid? revision, CancellationToken cancellationToken)
     {
         if (await policyService.ReadPolicyAsync(cancellationToken).ConfigureAwait(false) is not { } policy)
         {
             return ClientUserAgentService.PolicyUnavailable(HttpContext);
+        }
+
+        if (revision != policy.Revision)
+        {
+            return Conflict(new { message = "策略已更新，请核对当前规则后重新确认删除。" });
         }
 
         List<ClientUserAgentRule> rules = ClientUserAgentService.ReadRules(policy);

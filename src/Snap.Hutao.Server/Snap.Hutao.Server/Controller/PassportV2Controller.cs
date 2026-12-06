@@ -296,10 +296,10 @@ public class PassportV2Controller : ControllerBase
         注意事项：
         - 需携带有效的 Bearer Token 才能访问。
         - 返回数据包含设备标识、名称、系统类型与登录时间，可据此实现设备管理。
+        - 即使客户端版本不符合 UA 规则，也可查询当前账号的设备以便撤销其刷新令牌。
         """)]
     [Authorize]
     [HttpGet("LoggedInDevices")]
-    [ValidateClientUserAgent]
     public async Task<IActionResult> GetLoggedInDevicesAsync()
     {
         DeviceInfo deviceInfo = this.GetDeviceInfo();

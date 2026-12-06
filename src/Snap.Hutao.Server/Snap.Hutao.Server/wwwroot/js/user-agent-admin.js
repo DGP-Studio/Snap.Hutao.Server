@@ -54,9 +54,9 @@ async function write(path, method, body) {
     return request(path, method, body, token);
 }
 
-async function updateSwitch(path, settings) {
+async function updatePolicy(path, method, settings) {
     try {
-        await write(path, "PUT", settings);
+        await write(path, method, settings);
     } catch (error) {
         if (error.status === 409) await refresh();
         throw error;
@@ -120,12 +120,12 @@ function renderRule(rule) {
     remove.textContent = "删除";
     remove.setAttribute("aria-label", `删除 ${rule.ClientName}`);
     remove.addEventListener("click", () => {
+        const { revision } = policy;
         const last = policy.enabled && policy.rules.length === 1 && policy.endpoints.some(endpoint => endpoint.enabled);
         const message = last ? "删除最后一条规则后，已开启校验的接口会拒绝桌面请求。继续删除？" : `删除 ${rule.ClientName} 的允许规则？`;
         if (window.confirm(message)) {
             run(remove, async () => {
-                await write(`/rules/${rule.Id}`, "DELETE");
-                await refresh();
+                await updatePolicy(`/rules/${rule.Id}?revision=${encodeURIComponent(revision)}`, "DELETE");
                 announce("已删除规则。");
                 byId("add-rule").focus();
             });
@@ -169,7 +169,7 @@ function renderEndpoint(endpoint) {
         const { revision } = policy;
         if (enabled && policy.enabled && !policy.rules.length && !window.confirm("允许名单为空。开启后，此接口会拒绝桌面请求。继续开启？")) return;
         run(toggle, async () => {
-            await updateSwitch("/endpoints", { EndpointId: endpoint.id, Enabled: enabled, Revision: revision });
+            await updatePolicy("/endpoints", "PUT", { EndpointId: endpoint.id, Enabled: enabled, Revision: revision });
             announce(`${endpoint.id} 的 UA 校验已${enabled ? "开启" : "关闭"}。`);
             byId("endpoint-search").focus();
         });
@@ -248,7 +248,7 @@ byId("toggle-policy").addEventListener("click", (event) => {
     if (enabled && !policy.rules.length && policy.endpoints.some(endpoint => endpoint.enabled)
         && !window.confirm("允许名单为空。开启后，已开启校验的接口会拒绝桌面请求。继续开启？")) return;
     run(event.currentTarget, async () => {
-        await updateSwitch("/settings", { Enabled: enabled, Revision: revision });
+        await updatePolicy("/settings", "PUT", { Enabled: enabled, Revision: revision });
         announce(enabled ? "已开启校验。" : "已关闭校验。");
     });
 });

@@ -104,7 +104,8 @@ public sealed class ClientUserAgentHttpTests
         using HttpResponseMessage record = await DesktopPostAsync(desktop, "/Record/Upload", "OtherClient/1.0.0");
         Assert.Equal(ReturnCode.ClientUserAgentNotAllowed, await ReadCodeAsync(record));
 
-        using HttpResponseMessage deleted = await session.WriteAsync(HttpMethod.Delete, $"/rules/{ruleId}");
+        revision = (await ReadPolicyAsync(session)).GetProperty("revision").GetGuid();
+        using HttpResponseMessage deleted = await session.WriteAsync(HttpMethod.Delete, $"/rules/{ruleId}?revision={revision}");
         Assert.Equal(HttpStatusCode.NoContent, deleted.StatusCode);
         using HttpResponseMessage empty = await DesktopPostAsync(desktop, "/Passport/v2/RefreshToken", "Snap Hutao/1.17.1.0");
         Assert.Equal(ReturnCode.ClientUserAgentNotAllowed, await ReadCodeAsync(empty));
@@ -139,7 +140,7 @@ public sealed class ClientUserAgentHttpTests
         JsonElement reviewed = await ReadPolicyAsync(reviewer);
         Guid id = reviewed.GetProperty("rules")[0].GetProperty("Id").GetGuid();
         Guid revision = reviewed.GetProperty("revision").GetGuid();
-        using HttpResponseMessage deleted = await editor.WriteAsync(HttpMethod.Delete, $"/rules/{id}");
+        using HttpResponseMessage deleted = await editor.WriteAsync(HttpMethod.Delete, $"/rules/{id}?revision={revision}");
         Assert.Equal(HttpStatusCode.NoContent, deleted.StatusCode);
 
         using HttpResponseMessage missingRevision = await reviewer.WriteAsync(HttpMethod.Put, "/settings", new { Enabled = true });
@@ -155,6 +156,36 @@ public sealed class ClientUserAgentHttpTests
     }
 
     [Fact]
+    public async Task DeletingTheLastRuleRequiresReviewingTheCurrentPolicy()
+    {
+        using ExportTestEnvironment environment = new();
+        await using WebApplication app = await CreateServerAsync(environment);
+        using AdminSession admin = await SignInMaintainerAsync(app);
+        using HttpResponseMessage add = await admin.WriteAsync(HttpMethod.Post, "/rules", new ClientUserAgentRule { ClientName = "OtherClient" });
+        Assert.Equal(HttpStatusCode.NoContent, add.StatusCode);
+        JsonElement reviewed = await ReadPolicyAsync(admin);
+        Guid revision = reviewed.GetProperty("revision").GetGuid();
+        Guid otherRule = reviewed.GetProperty("rules")[1].GetProperty("Id").GetGuid();
+        Guid officialRule = reviewed.GetProperty("rules")[0].GetProperty("Id").GetGuid();
+
+        using HttpResponseMessage firstDelete = await admin.WriteAsync(HttpMethod.Delete, $"/rules/{otherRule}?revision={revision}");
+        Assert.Equal(HttpStatusCode.NoContent, firstDelete.StatusCode);
+        using HttpResponseMessage missingRevision = await admin.WriteAsync(HttpMethod.Delete, $"/rules/{officialRule}");
+        Assert.Equal(HttpStatusCode.BadRequest, missingRevision.StatusCode);
+        using HttpResponseMessage stale = await admin.WriteAsync(HttpMethod.Delete, $"/rules/{officialRule}?revision={revision}");
+        Assert.Equal(HttpStatusCode.Conflict, stale.StatusCode);
+
+        JsonElement current = await ReadPolicyAsync(admin);
+        Assert.Equal(officialRule, Assert.Single(current.GetProperty("rules").EnumerateArray()).GetProperty("Id").GetGuid());
+        Guid currentRevision = current.GetProperty("revision").GetGuid();
+        using HttpResponseMessage confirmed = await admin.WriteAsync(HttpMethod.Delete, $"/rules/{officialRule}?revision={currentRevision}");
+        Assert.Equal(HttpStatusCode.NoContent, confirmed.StatusCode);
+        current = await ReadPolicyAsync(admin);
+        Assert.True(current.GetProperty("enabled").GetBoolean());
+        Assert.Empty(current.GetProperty("rules").EnumerateArray());
+    }
+
+    [Fact]
     public async Task OnlyBackupEndpointsAreEnabledByDefaultAndCanBeToggledIndependently()
     {
         using ExportTestEnvironment environment = new();
@@ -167,7 +198,8 @@ public sealed class ClientUserAgentHttpTests
         string[] enabled = endpoints.Where(endpoint => endpoint.GetProperty("enabled").GetBoolean()).Select(endpoint => endpoint.GetProperty("id").GetString()!).Order().ToArray();
         Assert.Equal(new[] { "GET /GachaLog/Delete", "GET /GachaLog/EndIds", "GET /GachaLog/Entries", "GET /GachaLog/LimitedRetrieve", "POST /GachaLog/Retrieve", "POST /GachaLog/Upload" }, enabled);
         Assert.True(Assert.Single(endpoints, endpoint => endpoint.GetProperty("id").GetString() == "POST /Redeem/Use").GetProperty("desktopBranchOnly").GetBoolean());
-        Assert.DoesNotContain(endpoints, endpoint => endpoint.GetProperty("id").GetString() is "GET /GachaLog/WebExport/Config" or "POST /Passport/v2/RevokeAllTokens");
+        Assert.DoesNotContain(endpoints, endpoint => endpoint.GetProperty("id").GetString() is "GET /GachaLog/WebExport/Config"
+            or "GET /Passport/v2/LoggedInDevices" or "POST /Passport/v2/RevokeAllTokens" or "GET /OAuth/Status" or "GET /OAuth/Unbind");
 
         using HttpClient desktop = app.GetTestClient();
         JwtSecurityToken credential = new(claims: [new Claim(PassportClaimTypes.UserId, "1")], expires: DateTime.UtcNow.AddMinutes(5), signingCredentials: new(SigningKey, SecurityAlgorithms.HmacSha256));
@@ -234,7 +266,7 @@ public sealed class ClientUserAgentHttpTests
         await using WebApplication app = await CreateServerAsync(environment);
         var actions = app.Services.GetRequiredService<IActionDescriptorCollectionProvider>().ActionDescriptors.Items
             .OfType<ControllerActionDescriptor>().Where(action => action.ControllerTypeInfo.AsType() == typeof(PassportV2Controller));
-        foreach (string actionName in new[] { nameof(PassportV2Controller.RevokeTokenAsync), nameof(PassportV2Controller.RevokeAllTokensAsync) })
+        foreach (string actionName in new[] { nameof(PassportV2Controller.GetLoggedInDevicesAsync), nameof(PassportV2Controller.RevokeTokenAsync), nameof(PassportV2Controller.RevokeAllTokensAsync) })
         {
             ControllerActionDescriptor action = Assert.Single(actions, item => item.MethodInfo.Name == actionName);
             Assert.Contains(action.EndpointMetadata, item => item is AuthorizeAttribute);
@@ -250,12 +282,41 @@ public sealed class ClientUserAgentHttpTests
         environment.Options.JwtRaw = "Synthetic token revocation fixture only";
         using IServiceScope scope = app.Services.CreateScope();
         PassportService service = new(scope.ServiceProvider.GetRequiredService<UserManager<HutaoUser>>(), environment.Context, environment.Options);
+        Assert.Equal(3, (await service.GetLoggedInDevicesAsync(1, new("another-device", "Fixture", "Test OS"))).Count);
         Assert.True(await service.RevokeRefreshTokenAsync(1, "shared-device"));
         Assert.Equal(new[] { "synthetic-account-one-another-device", "synthetic-account-two" },
             await environment.Context.RefreshTokens.OrderBy(token => token.UserId).Select(token => token.Token).ToArrayAsync());
         Assert.False(await service.RevokeRefreshTokenAsync(1, "shared-device"));
         await service.RevokeAllUserTokensAsync(1);
         Assert.Equal("synthetic-account-two", await environment.Context.RefreshTokens.Select(token => token.Token).SingleAsync());
+    }
+
+    [Fact]
+    public async Task AuthenticatedOwnersCanInspectAndUnbindOAuthDespiteClientRestrictions()
+    {
+        using ExportTestEnvironment environment = new();
+        ClientUserAgentPolicy policy = environment.Context.ClientUserAgentPolicies.Single();
+        policy.EnabledEndpointsJson = null;
+        policy.RulesJson = "[]";
+        environment.Context.OAuthBindIdentities.AddRange(
+            new OAuthBindIdentity { UserId = 1, DisplayName = "Owner", ProviderId = "github-owner", RefreshToken = "fixture-one" },
+            new OAuthBindIdentity { UserId = 2, DisplayName = "Other", ProviderId = "github-other", RefreshToken = "fixture-two" });
+        await environment.Context.SaveChangesAsync();
+        await using WebApplication app = await CreateServerAsync(environment);
+        using HttpClient client = app.GetTestClient();
+        using HttpResponseMessage anonymous = await client.GetAsync("/OAuth/Unbind?provider=Github");
+        Assert.Equal(ReturnCode.LoginFail, await ReadCodeAsync(anonymous));
+
+        JwtSecurityToken credential = new(claims: [new Claim(PassportClaimTypes.UserId, "1")], expires: DateTime.UtcNow.AddMinutes(5), signingCredentials: new(SigningKey, SecurityAlgorithms.HmacSha256));
+        client.DefaultRequestHeaders.Authorization = new("Bearer", new JwtSecurityTokenHandler().WriteToken(credential));
+        using HttpResponseMessage denied = await client.GetAsync(GachaStatistics);
+        Assert.Equal(ReturnCode.ClientUserAgentNotAllowed, await ReadCodeAsync(denied));
+        using HttpResponseMessage status = await client.GetAsync("/OAuth/Status?provider=Github");
+        using JsonDocument json = JsonDocument.Parse(await status.Content.ReadAsStringAsync());
+        Assert.Equal("Owner", json.RootElement.GetProperty("data").GetProperty("DisplayName").GetString());
+        using HttpResponseMessage unbound = await client.GetAsync("/OAuth/Unbind?provider=Github");
+        Assert.Equal(ReturnCode.Success, await ReadCodeAsync(unbound));
+        Assert.Equal(2, await environment.Context.OAuthBindIdentities.Select(identity => identity.UserId).SingleAsync());
     }
 
     [Theory]
@@ -298,11 +359,24 @@ public sealed class ClientUserAgentHttpTests
             Assert.Equal(6, ClientUserAgentService.ReadEnabledEndpoints(policy)!.Count);
             Assert.Equal("Snap Hutao", Assert.Single(ClientUserAgentService.ReadRules(policy)).ClientName);
 
-            await db.Database.MigrateAsync("20261205184242_AddClientUserAgentPolicy");
+            const string initialUaMigration = "20261205184242_AddClientUserAgentPolicy";
+            const string beforeUaMigration = "20250714120810_FlattenRefreshTokenDeviceInfo";
+            const string chosenEndpoints = """["GET /GachaLog/Entries","POST /Redeem/Use"]""";
+            await db.ClientUserAgentPolicies.ExecuteUpdateAsync(setters => setters.SetProperty(p => p.EnabledEndpointsJson, chosenEndpoints));
+            await db.Database.MigrateAsync(initialUaMigration);
             Assert.Equal(0, await db.Database.SqlQueryRaw<int>("SELECT Enabled AS Value FROM client_user_agent_policy WHERE Id = 1").SingleAsync());
             Assert.Equal(policy.RulesJson, await db.Database.SqlQueryRaw<string>("SELECT RulesJson AS Value FROM client_user_agent_policy WHERE Id = 1").SingleAsync());
             Guid configuredRevision = Guid.NewGuid();
             string configuredRules = """[{"Id":"298a7384-79dc-40ab-a707-90b825101df8","ClientName":"OtherClient","Mode":"Any"}]""";
+            await db.Database.ExecuteSqlAsync($"UPDATE client_user_agent_policy SET Revision = {configuredRevision}, RulesJson = {configuredRules} WHERE Id = 1");
+            await db.Database.MigrateAsync();
+            ClientUserAgentPolicy restored = await db.ClientUserAgentPolicies.AsNoTracking().SingleAsync();
+            Assert.False(restored.Enabled);
+            Assert.Equal(chosenEndpoints, restored.EnabledEndpointsJson);
+            Assert.Equal(configuredRules, restored.RulesJson);
+
+            await db.Database.MigrateAsync(beforeUaMigration);
+            await db.Database.MigrateAsync(initialUaMigration);
             await db.Database.ExecuteSqlAsync($"UPDATE client_user_agent_policy SET Enabled = 1, Revision = {configuredRevision}, RulesJson = {configuredRules} WHERE Id = 1");
             await db.Database.MigrateAsync();
             ClientUserAgentPolicy configured = await db.ClientUserAgentPolicies.AsNoTracking().SingleAsync();

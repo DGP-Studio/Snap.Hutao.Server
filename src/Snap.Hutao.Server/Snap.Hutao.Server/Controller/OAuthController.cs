@@ -1,13 +1,13 @@
 ﻿// Copyright (c) DGP Studio. All rights reserved.
 // Licensed under the MIT license.
 
-using Snap.Hutao.Server.Controller.Filter;
 using Snap.Hutao.Server.Model.Context;
 using Snap.Hutao.Server.Model.Entity.Passport;
 using Snap.Hutao.Server.Model.Response;
 using Snap.Hutao.Server.Option;
 using Snap.Hutao.Server.Service.Github;
 using Snap.Hutao.Server.Service.OAuth;
+using Swashbuckle.AspNetCore.Annotations;
 using System.Security.Cryptography;
 
 namespace Snap.Hutao.Server.Controller;
@@ -54,7 +54,7 @@ public class OAuthController : ControllerBase
 
     [Authorize]
     [HttpGet("Unbind")]
-    [ValidateClientUserAgent]
+    [SwaggerOperation(Summary = "解除当前账号的第三方登录绑定", Description = "传入查询参数 provider 指定登录提供方，并使用当前账号的有效 Bearer 凭证。即使客户端未通过 UA 校验，也可解除自己的登录绑定。")]
     public async Task<IActionResult> UnbindAsync([FromQuery(Name = "provider")] OAuthProviderKind kind)
     {
         int userId = this.GetUserId();
@@ -67,7 +67,7 @@ public class OAuthController : ControllerBase
 
     [Authorize]
     [HttpGet("Status")]
-    [ValidateClientUserAgent]
+    [SwaggerOperation(Summary = "查询当前账号的第三方登录绑定", Description = "传入查询参数 provider 指定登录提供方，并使用当前账号的有效 Bearer 凭证。即使客户端未通过 UA 校验，也可查询自己的绑定状态。")]
     public async Task<IActionResult> GetBindStatusAsync([FromQuery(Name = "provider")] OAuthProviderKind kind)
     {
         int userId = this.GetUserId();
