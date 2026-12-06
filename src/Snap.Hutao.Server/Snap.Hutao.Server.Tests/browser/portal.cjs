@@ -10,6 +10,7 @@ const docs = '/doc/index.html';
 const auth = '/api/web/auth';
 const account = '/api/web/account';
 const ua = '/admin/user-agent/api';
+const users = '/api/web/maintenance/users';
 const paths = {
   '/index.html': 'account/developer-license/', '/redeem.html': 'account/redeem/',
   '/gacha-export.html': 'account/gacha-export/', '/admin/user-agent.html': 'account/maintenance/user-agent/',
@@ -39,6 +40,13 @@ async function main() {
   let failPolicyRefresh = false;
   let failRuleSave = true;
   let ruleWrites = 0;
+  const userRows = [
+    { id: 1, userName: 'admin@example.com', isMaintainer: true, isLicensedDeveloper: false, gachaLogExpireAt: 0, cdnExpireAt: 0 },
+    { id: 2, userName: 'member@example.com', isMaintainer: false, isLicensedDeveloper: false, gachaLogExpireAt: 0, cdnExpireAt: 0 },
+  ];
+  let recovery = null;
+  const history = [];
+  const recoveryCode = 'A'.repeat(64);
   const server = http.createServer(async (request, response) => {
     try {
       const url = new URL(request.url, 'http://localhost');
@@ -99,6 +107,34 @@ async function main() {
       if (route === account + '/developer-license') {
         assert.deepEqual(await readBody(request), { ProjectUrl: 'https://example.com/open-source' });
         licenseSubmitted++;
+        return json(response, 204);
+      }
+      if (route.startsWith(users + '/')) {
+        if (!maintainer) return json(response, 403);
+        if (request.method !== 'GET') assert.equal(request.headers['x-hutao-csrf'], 'fixture-csrf');
+        if (route === users + '/search') {
+          const body = await readBody(request);
+          const items = userRows.filter((user) => body.maintainer === undefined || user.isMaintainer === body.maintainer);
+          return json(response, 200, { items, total: items.length, page: body.page, pageSize: 25 });
+        }
+        if (route === users + '/2/developer') {
+          assert.deepEqual(await readBody(request), { enabled: true, revision: 'fixture-revision', reason: 'Reviewed project' });
+          userRows[1].isLicensedDeveloper = true;
+          history.push({ id: 1, action: 'developerGranted', actorId: 1, reason: 'Reviewed project', createdAt: 1796550000 });
+          return json(response, 204);
+        }
+        if (route === users + '/2/email-recovery') {
+          assert.deepEqual(await readBody(request), { address: 'new@example.com', currentAddress: 'member@example.com', reason: 'Support case' });
+          recovery = { revision: 'fixture-recovery', status: 'pending', expiresAt: 1796551800 };
+          return json(response, 204);
+        }
+        const user = userRows.find((item) => route === users + '/' + item.id);
+        if (user) return json(response, 200, { account: { ...user, revision: 'fixture-revision', githubLinked: false }, recovery: user.id === 2 ? recovery : null, history: user.id === 2 ? history : [] });
+        return json(response, 404);
+      }
+      if (route === '/api/web/email-recovery/confirm') {
+        assert.equal(request.headers['x-hutao-csrf'], 'fixture-csrf');
+        assert.deepEqual(await readBody(request), { code: recoveryCode });
         return json(response, 204);
       }
       if (route === '/api/web/maintenance/turnstile') {
@@ -361,6 +397,40 @@ async function main() {
     await page.setViewportSize({ width: 1440, height: 930 });
     await page.waitForFunction(() => document.querySelector('header img')?.naturalWidth > 0);
     await page.screenshot({ path: path.join(artifacts, 'portal-maintenance-en-desktop.png'), fullPage: true });
+
+    await maintainerTools.getByRole('link', { name: 'User management' }).click();
+    await page.getByRole('row').filter({ hasText: 'member@example.com' }).waitFor();
+    await page.getByLabel('Maintainer', { exact: true }).selectOption('true');
+    await page.getByRole('button', { name: 'Search', exact: true }).click();
+    await page.getByRole('row').filter({ hasText: 'admin@example.com' }).waitFor();
+    assert.equal(await page.getByRole('row').filter({ hasText: 'member@example.com' }).count(), 0);
+    await page.getByRole('button', { name: 'View user 1' }).click();
+    await page.getByRole('heading', { name: 'admin@example.com' }).waitFor();
+    assert.equal(await page.getByRole('heading', { name: 'Recover sign-in email' }).count(), 0);
+    assert.equal(await page.getByRole('switch').count(), 0);
+    await page.getByRole('button', { name: 'Back to users' }).click();
+    await page.getByLabel('Maintainer', { exact: true }).selectOption('false');
+    await page.getByRole('button', { name: 'Search', exact: true }).click();
+    await page.getByRole('button', { name: 'View user 2' }).click();
+    await page.locator('#developer-reason').fill('Reviewed project');
+    await page.getByRole('button', { name: 'Grant developer license' }).click();
+    await page.getByText('Developer license granted', { exact: true }).waitFor();
+    await page.getByLabel('New sign-in email').fill('new@example.com');
+    await page.locator('#recovery-reason').fill('Support case');
+    await page.getByRole('button', { name: 'Send verification email' }).click();
+    await page.getByText(/Recovery status: Awaiting verification/).waitFor();
+    await page.setViewportSize({ width: 390, height: 844 });
+    assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), true);
+    await page.setViewportSize({ width: 1440, height: 930 });
+    await page.screenshot({ path: path.join(artifacts, 'portal-users-en-desktop.png'), fullPage: true });
+
+    const recipient = await browser.newPage({ locale: 'en-US' });
+    recipient.on('pageerror', (error) => errors.push(error.message));
+    await recipient.goto(local + '/email-recovery/#' + recoveryCode);
+    await recipient.waitForURL((url) => url.hash === '');
+    await recipient.getByRole('button', { name: 'Confirm email change' }).click();
+    await recipient.getByText('Your sign-in email has changed. You can sign in with the new address.').waitFor();
+    await recipient.close();
 
     await page.getByRole('link', { name: 'Turnstile verification' }).click();
     await page.getByRole('heading', { name: 'Turnstile verification' }).waitFor();

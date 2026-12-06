@@ -34,54 +34,88 @@ public sealed class AccessionService
             return ApplicationProcessResult.TurnstileVerificationFailed;
         }
 
-        HutaoUser? user = accountId.HasValue
-            ? await appDbContext.Users.SingleOrDefaultAsync(candidate => candidate.Id == accountId.Value, cancellationToken).ConfigureAwait(false)
-            : await userManager.FindByNameAsync(info.UserName).ConfigureAwait(false);
-        if (user?.UserName is null)
+        string? normalizedName = accountId.HasValue ? null : userManager.NormalizeName(info.UserName);
+        int? userId = accountId ?? await appDbContext.Users.Where(candidate => candidate.NormalizedUserName == normalizedName)
+            .Select(candidate => (int?)candidate.Id).SingleOrDefaultAsync(cancellationToken).ConfigureAwait(false);
+        if (userId is null)
         {
             return ApplicationProcessResult.UsetNotExists;
         }
 
-        if (await appDbContext.Licenses.AnyAsync(l => l.UserId == user.Id).ConfigureAwait(false))
+        string code = RandomHelper.GetUpperAndNumberString(32);
+        string address;
+        using (var transaction = await appDbContext.Database.BeginTransactionAsync(cancellationToken).ConfigureAwait(false))
         {
-            return ApplicationProcessResult.AlreadyApplied;
+            await appDbContext.LockAccountAsync(userId.Value).ConfigureAwait(false);
+            HutaoUser? user = await appDbContext.Users.SingleOrDefaultAsync(candidate => candidate.Id == userId.Value, cancellationToken).ConfigureAwait(false);
+            if (user?.UserName is null || (!accountId.HasValue && !string.Equals(user.NormalizedUserName, normalizedName, StringComparison.Ordinal)))
+            {
+                return ApplicationProcessResult.UsetNotExists;
+            }
+
+            if (await appDbContext.Licenses.AnyAsync(item => item.UserId == user.Id, cancellationToken).ConfigureAwait(false))
+            {
+                return ApplicationProcessResult.AlreadyApplied;
+            }
+
+            address = user.UserName;
+            appDbContext.Licenses.Add(new()
+            {
+                UserId = user.Id,
+                ProjectUrl = info.ProjectUrl,
+                ApprovalCode = code,
+            });
+            await appDbContext.SaveChangesAsync(cancellationToken).ConfigureAwait(false);
+            await transaction.CommitAsync(cancellationToken).ConfigureAwait(false);
         }
 
-        string code = RandomHelper.GetUpperAndNumberString(32);
-
-        LicenseApplicationRecord record = new()
-        {
-            UserId = user.Id,
-            ProjectUrl = info.ProjectUrl,
-            ApprovalCode = code,
-        };
-        await appDbContext.Licenses.AddAndSaveAsync(record).ConfigureAwait(false);
-
-        await mailService.SendApproveOpenSourceLicenseNotificationAsync(accountId.HasValue ? user.UserName : info.UserName, info.ProjectUrl, code).ConfigureAwait(false);
+        await mailService.SendApproveOpenSourceLicenseNotificationAsync(address, info.ProjectUrl, code).ConfigureAwait(false);
         return ApplicationProcessResult.Ok;
     }
 
     public async ValueTask<ApplicationApproveResult> ApproveApplicationAsync(string userName, string code)
     {
-        if (await userManager.FindByNameAsync(userName).ConfigureAwait(false) is not HutaoUser user)
+        string normalizedName = userManager.NormalizeName(userName);
+        int? userId = await appDbContext.Users.Where(candidate => candidate.NormalizedUserName == normalizedName)
+            .Select(candidate => (int?)candidate.Id).SingleOrDefaultAsync().ConfigureAwait(false);
+        if (userId is null)
         {
             return ApplicationApproveResult.UsetNotExists;
         }
 
-        LicenseApplicationRecord? record = await appDbContext.Licenses
-            .SingleOrDefaultAsync(l => l.UserId == user.Id && l.ApprovalCode == code)
-            .ConfigureAwait(false);
-
-        if (record is null)
+        if (string.IsNullOrEmpty(code))
         {
             return ApplicationApproveResult.NoSuchApplication;
         }
 
-        record.IsApproved = true;
-        await appDbContext.Licenses.UpdateAndSaveAsync(record).ConfigureAwait(false);
+        using (var transaction = await appDbContext.Database.BeginTransactionAsync().ConfigureAwait(false))
+        {
+            await appDbContext.LockAccountAsync(userId.Value).ConfigureAwait(false);
+            HutaoUser? user = await appDbContext.Users.SingleOrDefaultAsync(candidate => candidate.Id == userId.Value).ConfigureAwait(false);
+            if (user is null || !string.Equals(user.NormalizedUserName, normalizedName, StringComparison.Ordinal))
+            {
+                return ApplicationApproveResult.UsetNotExists;
+            }
 
-        user.IsLicensedDeveloper = true;
-        await userManager.UpdateAsync(user).ConfigureAwait(false);
+            LicenseApplicationRecord? record = await appDbContext.Licenses
+                .SingleOrDefaultAsync(item => item.UserId == user.Id && !item.IsRevoked && item.ApprovalCode == code)
+                .ConfigureAwait(false);
+            if (record is null || (record.IsApproved && !user.IsLicensedDeveloper))
+            {
+                return ApplicationApproveResult.NoSuchApplication;
+            }
+
+            if (record.IsApproved)
+            {
+                return ApplicationApproveResult.Ok;
+            }
+
+            record.IsApproved = true;
+            user.IsLicensedDeveloper = true;
+            user.ConcurrencyStamp = Guid.NewGuid().ToString();
+            await appDbContext.SaveChangesAsync().ConfigureAwait(false);
+            await transaction.CommitAsync().ConfigureAwait(false);
+        }
 
         await mailService.SendOpenSourceLicenseNotificationApprovalAsync(userName).ConfigureAwait(false);
         return ApplicationApproveResult.Ok;

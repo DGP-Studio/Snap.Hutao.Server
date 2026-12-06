@@ -153,3 +153,10 @@
 
 - 回滚到不具备解绑保护的版本前，关闭新注册并让入口拦截发往旧实例的 /OAuth/Unbind 请求，或继续将该路由交给保留解绑保护的版本。只有核对现存无密码 GitHub 通行证均具备另一种可用凭证后，才恢复旧版的解绑路由。回滚唯一索引不会恢复解绑保护。
 - GithubOAuthTests 用模拟 GitHub 响应验证授权和注册。设置 HUTAO_EXPORT_TEST_MYSQL 为隔离 MySQL 8 的连接字符串可运行 GithubOAuthMigrationTests，使用唯一的 hutao_oauth_ 数据库。真实 GitHub App 权限与客户端回调可在启用注册前验收。
+
+## 后台用户管理
+
+- `/account/maintenance/users/` 使用 `/api/web/maintenance/users`。权限来自当前数据库中的 `IsMaintainer`。维护者身份可查询和筛选，属于只读数据。身份修改仅支持 `IsLicensedDeveloper`。组合筛选通过带 CSRF 的 POST 发送，避免邮箱进入 URL。
+- 开发者身份撤销与邮件审批按用户行串行化。撤销使该账号现有审批链接失效，保留申请记录和独立云权益。升级所有实例后再使用身份管理。
+- 普通账号邮箱恢复使用数据库中的单次凭证摘要。确认页位于 `/email-recovery/`，凭证在邮件链接的片段中，提交时放入带 CSRF 的请求体。发起和确认时检查维护者目标限制；确认还要求原账号凭证与发起时一致。恢复不改账号 ID、密码或 GitHub 绑定，生效时更新登录邮箱及安全戳、撤销刷新令牌并清除相关旧验证码。
+- `account_management_audit` 记录操作人和目标 ID、时间、动作及原因。避免把邮箱全文、验证码或凭证放入日志。回滚 `AddWebAccountManagement` 会删除恢复和审计表，文档见 README。测试可用隔离 MySQL、Redis 与模拟邮件收件器。

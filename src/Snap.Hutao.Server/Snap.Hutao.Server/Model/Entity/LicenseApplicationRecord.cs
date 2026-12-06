@@ -22,4 +22,6 @@ public sealed class LicenseApplicationRecord
     public string ApprovalCode { get; set; } = default!;
 
     public bool IsApproved { get; set; }
+
+    public bool IsRevoked { get; set; }
 }

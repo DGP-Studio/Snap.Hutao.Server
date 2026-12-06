@@ -3,7 +3,7 @@
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import { useFormatter, useTranslations } from 'next-intl';
-import { ArrowUpRight, CloudDownload, FileCheck2, KeyRound, LayoutDashboard, LogOut, ShieldCheck, ShieldHalf, UserRound } from 'lucide-react';
+import { ArrowUpRight, CloudDownload, FileCheck2, KeyRound, LayoutDashboard, LogOut, ShieldCheck, ShieldHalf, UserRound, UsersRound } from 'lucide-react';
 import { createContext, useContext, useEffect, useState } from 'react';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
@@ -20,7 +20,7 @@ const accountLinks = [
 ] as const;
 
 const maintainerLinks = [
-  ['maintenance', ShieldCheck], ['turnstile', ShieldHalf],
+  ['maintenance', ShieldCheck], ['turnstile', ShieldHalf], ['users', UsersRound],
 ] as const;
 
 export function useAccount() {

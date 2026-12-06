@@ -341,6 +341,180 @@ public sealed class WebPortalHttpTests
         Assert.Equal(HttpStatusCode.Unauthorized, anonymous.StatusCode);
     }
 
+    [Fact]
+    public async Task AccountManagementFiltersMaintainersAndOnlyChangesDeveloperIdentity()
+    {
+        using ExportTestEnvironment environment = new();
+        await environment.Context.Users.Where(user => user.Id == 1).ExecuteUpdateAsync(setters => setters.SetProperty(user => user.IsMaintainer, true));
+        environment.Context.Licenses.Add(new() { UserId = 2, ProjectUrl = "https://example.com", ApprovalCode = "old-fixture-link" });
+        await environment.Context.SaveChangesAsync();
+        environment.Handler.Payload = LoginCaptcha;
+        await using WebApplication app = await CreateServerAsync(environment);
+        using Browser browser = new(app.GetTestServer());
+        const string route = "/api/web/maintenance/users";
+        using HttpResponseMessage anonymous = await browser.WriteAsync(HttpMethod.Post, route + "/search", new { });
+        Assert.Equal(HttpStatusCode.Unauthorized, anonymous.StatusCode);
+        using HttpResponseMessage login = await browser.WriteAsync(HttpMethod.Post, Auth + "/login", new { UserName = Owner, Password, TurnstileToken });
+        login.EnsureSuccessStatusCode();
+
+        using HttpResponseMessage search = await browser.WriteAsync(HttpMethod.Post, route + "/search", new { Maintainer = true, Email = "OWNER" });
+        search.EnsureSuccessStatusCode();
+        JsonElement results = await search.Content.ReadFromJsonAsync<JsonElement>();
+        Assert.Equal(1, results.GetProperty("total").GetInt32());
+        Assert.True(results.GetProperty("items")[0].GetProperty("isMaintainer").GetBoolean());
+        using HttpResponseMessage secondPage = await browser.WriteAsync(HttpMethod.Post, route + "/search", new { Page = 2 });
+        JsonElement page = await secondPage.Content.ReadFromJsonAsync<JsonElement>();
+        Assert.Equal(2, page.GetProperty("total").GetInt32());
+        Assert.Empty(page.GetProperty("items").EnumerateArray());
+
+        using HttpResponseMessage detail = await browser.SendAsync(HttpMethod.Get, route + "/2");
+        JsonElement before = await detail.Content.ReadFromJsonAsync<JsonElement>();
+        string? revision = before.GetProperty("account").GetProperty("revision").GetString();
+        var staleRevocation = new { Enabled = false, Revision = Guid.NewGuid().ToString(), Reason = "License withdrawn" };
+        using HttpResponseMessage pendingRevocation = await browser.WriteAsync(HttpMethod.Put, route + "/2/developer", staleRevocation);
+        Assert.Equal(HttpStatusCode.Conflict, pendingRevocation.StatusCode);
+        Assert.False(await environment.Context.Licenses.Where(item => item.UserId == 2).Select(item => item.IsRevoked).SingleAsync());
+
+        var change = new { Enabled = true, Revision = revision, Reason = "Review verified", IsMaintainer = true };
+        using HttpResponseMessage withoutCsrf = await browser.SendAsync(HttpMethod.Put, route + "/2/developer", change);
+        Assert.Equal(HttpStatusCode.BadRequest, withoutCsrf.StatusCode);
+        using HttpResponseMessage grant = await browser.WriteAsync(HttpMethod.Put, route + "/2/developer", change);
+        Assert.Equal(HttpStatusCode.NoContent, grant.StatusCode);
+        using HttpResponseMessage granted = await browser.SendAsync(HttpMethod.Get, route + "/2");
+        JsonElement after = await granted.Content.ReadFromJsonAsync<JsonElement>();
+        Assert.False(after.GetProperty("account").GetProperty("isMaintainer").GetBoolean());
+        Assert.True(after.GetProperty("account").GetProperty("isLicensedDeveloper").GetBoolean());
+        Assert.Equal("developerGranted", after.GetProperty("history")[0].GetProperty("action").GetString());
+
+        using HttpResponseMessage revoke = await browser.WriteAsync(HttpMethod.Put, route + "/2/developer", new
+        {
+            Enabled = false, Revision = after.GetProperty("account").GetProperty("revision").GetString(), Reason = "License withdrawn",
+        });
+        revoke.EnsureSuccessStatusCode();
+        using IServiceScope scope = app.Services.CreateScope();
+        AccessionService licensing = scope.ServiceProvider.GetRequiredService<AccessionService>();
+        Assert.Equal("NoSuchApplication", (await licensing.ApproveApplicationAsync("other@example.com", "old-fixture-link")).ToString());
+        Assert.False(await environment.Context.Users.Where(user => user.Id == 2).Select(user => user.IsLicensedDeveloper).SingleAsync());
+        Assert.True(await environment.Context.Licenses.Where(item => item.UserId == 2).Select(item => item.IsRevoked).SingleAsync());
+        using HttpResponseMessage repeatRevocation = await browser.WriteAsync(HttpMethod.Put, route + "/2/developer", staleRevocation);
+        Assert.Equal(HttpStatusCode.NoContent, repeatRevocation.StatusCode);
+        Assert.Equal(2, await environment.Context.AccountManagementAudits.CountAsync(item => item.UserId == 2));
+
+        await environment.Context.Users.Where(user => user.Id == 1).ExecuteUpdateAsync(setters => setters.SetProperty(user => user.IsMaintainer, false));
+        using HttpResponseMessage revoked = await browser.SendAsync(HttpMethod.Get, route + "/2");
+        Assert.Equal(HttpStatusCode.Forbidden, revoked.StatusCode);
+    }
+
+    [ExportIntegrationFact("HUTAO_EXPORT_TEST_REDIS")]
+    public Task AccountEmailRecoveryReplacesCredentialsOnlyAfterMailboxConfirmation()
+    {
+        return VerifyAccountEmailRecoveryAsync(mysql: false);
+    }
+
+    [ExportIntegrationFact("HUTAO_EXPORT_TEST_MYSQL", "HUTAO_EXPORT_TEST_REDIS")]
+    public Task AccountEmailRecoveryUsesMySqlAndRedis()
+    {
+        return VerifyAccountEmailRecoveryAsync(mysql: true);
+    }
+
+    private static async Task VerifyAccountEmailRecoveryAsync(bool mysql)
+    {
+        using ExportTestEnvironment environment = new(mysql);
+        environment.Options.RedisAddress = Environment.GetEnvironmentVariable("HUTAO_EXPORT_TEST_REDIS")!;
+        environment.Handler.Payload = LoginCaptcha;
+        await environment.Context.Users.Where(user => user.Id == 1).ExecuteUpdateAsync(setters => setters.SetProperty(user => user.IsMaintainer, true));
+        environment.Context.OAuthBindIdentities.Add(new()
+        {
+            UserId = 2, ProviderKind = OAuthProviderKind.Github, ProviderId = "recovery-test", DisplayName = "fixture", RefreshToken = string.Empty,
+        });
+        environment.Context.RefreshTokens.Add(new()
+        {
+            UserId = 2, Token = "fixture-refresh-token", DeviceId = "fixture-device", ExpiresAt = DateTimeOffset.UtcNow.AddDays(1),
+        });
+        await environment.Context.SaveChangesAsync();
+        RecoveryMailer mailer = new() { Fail = true };
+        await using WebApplication app = await CreateServerAsync(environment, recoveryMailer: mailer);
+        const string usersPath = "/api/web/maintenance/users/";
+        const string recoveryPath = usersPath + "2/email-recovery";
+        const string confirmation = "/api/web/email-recovery/confirm";
+        const string oldAddress = "other@example.com";
+        const string newAddress = "recovered@example.com";
+        using (IServiceScope scope = app.Services.CreateScope())
+        {
+            UserManager<HutaoUser> manager = scope.ServiceProvider.GetRequiredService<UserManager<HutaoUser>>();
+            Assert.True((await manager.AddPasswordAsync((await manager.FindByNameAsync(oldAddress))!, Password)).Succeeded);
+        }
+
+        using Browser admin = new(app.GetTestServer());
+        using Browser user = new(app.GetTestServer());
+        using HttpResponseMessage adminLogin = await admin.WriteAsync(HttpMethod.Post, Auth + "/login", new { UserName = Owner, Password, TurnstileToken });
+        using HttpResponseMessage oldSession = await user.WriteAsync(HttpMethod.Post, Auth + "/login", new { UserName = oldAddress, Password, TurnstileToken });
+        adminLogin.EnsureSuccessStatusCode();
+        oldSession.EnsureSuccessStatusCode();
+
+        using HttpResponseMessage protectedAccount = await admin.WriteAsync(HttpMethod.Post, usersPath + "1/email-recovery", new
+        {
+            Address = newAddress, CurrentAddress = Owner, Reason = "Verified support case",
+        });
+        Assert.Equal(HttpStatusCode.Forbidden, protectedAccount.StatusCode);
+        using HttpResponseMessage unsupportedAddress = await admin.WriteAsync(HttpMethod.Post, recoveryPath, new
+        {
+            Address = "o'connor@example.com", CurrentAddress = oldAddress, Reason = "Verified support case",
+        });
+        Assert.Equal(HttpStatusCode.BadRequest, unsupportedAddress.StatusCode);
+        Assert.Equal("invalidRequest", (await unsupportedAddress.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("error").GetString());
+        Assert.Null(mailer.Code);
+        Assert.Empty(await environment.Context.AccountEmailRecoveries.ToListAsync());
+
+        using HttpResponseMessage failedMail = await admin.WriteAsync(HttpMethod.Post, recoveryPath, new
+        {
+            Address = newAddress, CurrentAddress = oldAddress, Reason = "Verified support case",
+        });
+        Assert.Equal(HttpStatusCode.ServiceUnavailable, failedMail.StatusCode);
+        Assert.Equal(oldAddress, (await environment.Context.Users.AsNoTracking().SingleAsync(account => account.Id == 2)).UserName);
+        Guid revision = await environment.Context.AccountEmailRecoveries.Select(item => item.Revision).SingleAsync();
+
+        mailer.Fail = false;
+        using HttpResponseMessage retry = await admin.WriteAsync(HttpMethod.Post, recoveryPath + "/resend", new { Revision = revision });
+        retry.EnsureSuccessStatusCode();
+        string expiredCode = mailer.Code!;
+        Assert.Equal("https://localhost/email-recovery/", new Uri(mailer.Url!).GetLeftPart(UriPartial.Path));
+        long now = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+        await environment.Context.AccountEmailRecoveries.ExecuteUpdateAsync(setters => setters.SetProperty(item => item.ExpiresAt, now - 1));
+        revision = await environment.Context.AccountEmailRecoveries.Select(item => item.Revision).SingleAsync();
+        using HttpResponseMessage expired = await user.WriteAsync(HttpMethod.Post, confirmation, new { Code = expiredCode });
+        Assert.Equal(HttpStatusCode.BadRequest, expired.StatusCode);
+        using HttpResponseMessage resend = await admin.WriteAsync(HttpMethod.Post, recoveryPath + "/resend", new { Revision = revision });
+        resend.EnsureSuccessStatusCode();
+        Assert.NotEqual(expiredCode, mailer.Code);
+        using HttpResponseMessage noCsrf = await user.SendAsync(HttpMethod.Post, confirmation, new { Code = mailer.Code });
+        Assert.Equal(HttpStatusCode.BadRequest, noCsrf.StatusCode);
+        if (mysql)
+        {
+            using Browser second = new(app.GetTestServer());
+            Task<HttpResponseMessage> firstAttempt = user.WriteAsync(HttpMethod.Post, confirmation, new { Code = mailer.Code });
+            Task<HttpResponseMessage> secondAttempt = second.WriteAsync(HttpMethod.Post, confirmation, new { Code = mailer.Code });
+            using HttpResponseMessage first = await firstAttempt;
+            using HttpResponseMessage other = await secondAttempt;
+            Assert.Equal(new[] { HttpStatusCode.NoContent, HttpStatusCode.BadRequest }, new[] { first.StatusCode, other.StatusCode }.Order());
+        }
+        else
+        {
+            using HttpResponseMessage confirmed = await user.WriteAsync(HttpMethod.Post, confirmation, new { Code = mailer.Code });
+            Assert.Equal(HttpStatusCode.NoContent, confirmed.StatusCode);
+        }
+        using HttpResponseMessage reused = await user.WriteAsync(HttpMethod.Post, confirmation, new { Code = mailer.Code });
+        Assert.Equal(HttpStatusCode.BadRequest, reused.StatusCode);
+        using HttpResponseMessage revoked = await user.SendAsync(HttpMethod.Get, Auth + "/session");
+        Assert.Equal(HttpStatusCode.Unauthorized, revoked.StatusCode);
+        using HttpResponseMessage newLogin = await user.WriteAsync(HttpMethod.Post, Auth + "/login", new { UserName = newAddress, Password, TurnstileToken });
+        newLogin.EnsureSuccessStatusCode();
+        Assert.Empty(await environment.Context.RefreshTokens.Where(item => item.UserId == 2).ToListAsync());
+        Assert.True(await environment.Context.OAuthBindIdentities.AnyAsync(item => item.UserId == 2 && item.ProviderId == "recovery-test"));
+        Assert.Equal(oldAddress, mailer.NoticeAddress);
+        Assert.True(await environment.Context.AccountManagementAudits.AnyAsync(item => item.UserId == 2 && item.Action == "emailCompleted"));
+    }
+
     private static async Task<Dictionary<string, Microsoft.Extensions.Primitives.StringValues>> GetGithubQueryAsync(HttpResponseMessage response)
     {
         response.EnsureSuccessStatusCode();
@@ -348,7 +522,7 @@ public sealed class WebPortalHttpTests
         return QueryHelpers.ParseQuery(new Uri(url).Query);
     }
 
-    private static async Task<WebApplication> CreateServerAsync(ExportTestEnvironment environment, GithubHandler? github = null)
+    private static async Task<WebApplication> CreateServerAsync(ExportTestEnvironment environment, GithubHandler? github = null, IAccountRecoveryMailer? recoveryMailer = null)
     {
         WebApplicationBuilder builder = WebApplication.CreateBuilder();
         builder.WebHost.UseTestServer();
@@ -356,8 +530,16 @@ public sealed class WebPortalHttpTests
         environment.Options.Github = new() { ClientId = "fixture", ClientSecret = "fixture" };
         environment.Options.JwtRaw = new string('X', 64);
         services.AddSingleton(environment.Options);
-        services.AddSingleton(environment.Context.Database.GetDbConnection());
-        services.AddDbContext<AppDbContext>((provider, options) => options.UseSqlite(provider.GetRequiredService<DbConnection>()));
+        if (environment.Context.Database.IsMySql())
+        {
+            string connectionString = environment.Context.Database.GetConnectionString()!;
+            services.AddDbContext<AppDbContext>(options => options.UseMySql(connectionString, new MySqlServerVersion(new Version(8, 4, 0))));
+        }
+        else
+        {
+            services.AddSingleton(environment.Context.Database.GetDbConnection());
+            services.AddDbContext<AppDbContext>((provider, options) => options.UseSqlite(provider.GetRequiredService<DbConnection>()));
+        }
         services.AddIdentityCore<HutaoUser>().AddEntityFrameworkStores<AppDbContext>();
         services.AddAuthentication("Bearer").AddJwtBearer();
         services.AddWebPortal();
@@ -372,6 +554,10 @@ public sealed class WebPortalHttpTests
 
         services.AddSingleton(environment.Service);
         services.AddSingleton<MailService>();
+        services.AddSingleton<IAccountRecoveryMailer>(recoveryMailer ?? new RecoveryMailer());
+        services.AddScoped<AccountManagementService>();
+        services.AddScoped<AccountEmailRecoveryService>();
+        services.AddScoped<PassportVerificationService>();
         services.AddSingleton(environment.DataProtection);
         services.AddScoped<TurnstileSettingsService>();
         services.AddScoped<WebExportFilter>();
@@ -457,6 +643,30 @@ public sealed class WebPortalHttpTests
         public void Dispose()
         {
             client.Dispose();
+        }
+    }
+
+    private sealed class RecoveryMailer : IAccountRecoveryMailer
+    {
+        public bool Fail { get; set; }
+
+        public string? Code { get; private set; }
+
+        public string? Url { get; private set; }
+
+        public string? NoticeAddress { get; private set; }
+
+        public Task SendEmailRecoveryAsync(string address, string confirmationUrl, string code)
+        {
+            Code = code;
+            Url = confirmationUrl;
+            return Fail ? Task.FromException(new IOException("Fixture delivery failure")) : Task.CompletedTask;
+        }
+
+        public Task SendEmailChangedNoticeAsync(string address)
+        {
+            NoticeAddress = address;
+            return Task.CompletedTask;
         }
     }
 
