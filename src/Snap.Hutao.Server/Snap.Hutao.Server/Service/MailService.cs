@@ -6,10 +6,12 @@ using MailKit.Net.Smtp;
 using MimeKit;
 using Snap.Hutao.Server.Option;
 using Snap.Hutao.Server.Service.GachaLog.WebExport;
+using Snap.Hutao.Server.Service.WebPortal;
+using System.Text.Encodings.Web;
 
 namespace Snap.Hutao.Server.Service;
 
-public sealed class MailService : IGachaExportMailer
+public sealed class MailService : IGachaExportMailer, IAccountRecoveryMailer
 {
     private readonly IHttpClientFactory httpClientFactory;
     private readonly ILogger<MailService> logger;
@@ -350,6 +352,36 @@ public sealed class MailService : IGachaExportMailer
         };
 
         return SendMailAsync(options);
+    }
+
+    public Task SendEmailRecoveryAsync(string address, string confirmationUrl, string code)
+    {
+        string link = HtmlEncoder.Default.Encode(confirmationUrl);
+        return SendMailAsync(new()
+        {
+            Subject = "胡桃通行证邮箱验证 / Hutao Passport email verification",
+            Address = address,
+            Title = "确认新的登录邮箱 / Confirm your new sign-in email",
+            RawContent = $"""
+                <p><a href="{link}">确认换绑 · Confirm email change</a></p>
+                <p>也可在确认页面粘贴此验证码。You can also paste this code on the confirmation page.</p>
+                <p class="mail-code">{code}</p>
+                <p>有效期为 30 分钟。请勿转发或分享验证码。Expires in 30 minutes. Keep your code private.</p>
+                """,
+            Footer = "DGP Studio · Snap Hutao",
+        });
+    }
+
+    public Task SendEmailChangedNoticeAsync(string address)
+    {
+        return SendMailAsync(new()
+        {
+            Subject = "胡桃通行证邮箱已变更 / Hutao Passport email changed",
+            Address = address,
+            Title = "此账号的登录邮箱已变更 / The sign-in email for this account changed",
+            RawContent = "<p>如需协助，请联系胡桃通行证支持。Contact Hutao Passport support if you need help.</p>",
+            Footer = "DGP Studio · Snap Hutao",
+        });
     }
 
     private static string ComposeMailBody(MailOptions options)

@@ -33,6 +33,13 @@ public sealed class MySqlExportTests
             await context.GetService<IMigrator>().MigrateAsync("20250713031215_RemoveLegacyGithubOAuth");
             Assert.NotEmpty(await context.Database.GetPendingMigrationsAsync());
 
+            const string previous = "20261206080000_AddTurnstileSettings";
+            await context.GetService<IMigrator>().MigrateAsync(previous);
+            await context.Database.MigrateAsync();
+            Assert.Empty(await context.AccountManagementAudits.ToListAsync());
+            Assert.Empty(await context.AccountEmailRecoveries.ToListAsync());
+            await context.GetService<IMigrator>().MigrateAsync(previous);
+            Assert.Single(await context.Database.GetPendingMigrationsAsync());
             await context.Database.MigrateAsync();
             Assert.Empty(await context.Database.GetPendingMigrationsAsync());
             Assert.Equal(0, await context.Users.CountAsync());
