@@ -14,6 +14,7 @@ const account = '/api/web/account';
 const ua = '/admin/user-agent/api';
 const users = '/api/web/maintenance/users';
 const metadataHost = 'https://hutao-metadata-pages.snapgenshin.cn';
+const untrustedBanner = 'https://untrusted-wish-assets.example/banner.png';
 const wishRecord = (id, item, type, time) => ({
   Id: String(9007199254740993n + BigInt(id)), ItemId: item, GachaType: type, QueryType: type === 400 ? 301 : type, Time: time,
 });
@@ -22,6 +23,7 @@ const archive = [
   wishRecord(1, 10000003, 301, '2025-01-01T00:59:59Z'),
   wishRecord(2, 10000002, 400, '2025-01-01T01:00:00Z'),
   ...Array.from({ length: 26 }, (_, i) => wishRecord(i + 3, 11301, 301, '2025-01-01T01:00:00Z')),
+  wishRecord(29, 11301, 500, '2025-01-01T02:00:00Z'),
 ].reverse();
 const paths = {
   '/index.html': 'account/developer-license/', '/redeem.html': 'account/redeem/',
@@ -40,7 +42,7 @@ async function readBody(request) {
 }
 
 async function mockWishMetadata(page) {
-  const fixture = { reads: [], version: 'alpha', offline: false };
+  const fixture = { reads: [], version: 'alpha', eventVersion: 'initial', offline: false, untrustedRequests: 0 };
   await page.route(metadataHost + '/**', async (route) => {
     const [, , lang, ...parts] = new URL(route.request().url()).pathname.split('/');
     const file = parts.join('/');
@@ -54,9 +56,12 @@ async function mockWishMetadata(page) {
       { Name: 'Next banner', Type: 301, From: '2025-01-01T09:00:00+08:00', To: end, UpOrangeList: [10000003] },
       { Name: 'Parallel banner', Type: 400, From: '2024-12-31T18:00:00-07:00', To: end, UpOrangeList: [10000002] },
     ];
+    if (fixture.eventVersion === 'updated') {
+      events.push({ Name: 'Newly matched banner', Type: 500, From: '2025-01-01T10:00:00+08:00', To: end, UpOrangeList: [], Banner: untrustedBanner });
+    }
     const value = {
-      'Meta.json': { GachaEvent: 'initial', Weapon: 'initial', 'Avatar/10000002': fixture.version, 'Avatar/10000003': 'initial' },
-      'GachaEvent.json': events.map((event) => ({ ...event, Version: '5.3', Banner: 'https://sdk.hoyoverse.com/banner.png', UpPurpleList: [] })),
+      'Meta.json': { GachaEvent: fixture.eventVersion, Weapon: 'initial', 'Avatar/10000002': fixture.version, 'Avatar/10000003': 'initial' },
+      'GachaEvent.json': events.map((event) => ({ Version: '5.3', Banner: 'https://sdk.hoyoverse.com/banner.png', UpPurpleList: [], ...event })),
       'Weapon.json': [{ Id: 11301, Name: chinese ? '测试武器' : 'Bronze Sword', Icon: 'UI_EquipIcon_Test', RankLevel: 3 }],
       'Avatar/10000002.json': { Id: 10000002, Name: chinese ? '测试角色' : fixture.version === 'alpha' ? 'Featured Avatar' : 'Updated Avatar', Icon: 'UI_AvatarIcon_Test', Quality: 5 },
       'Avatar/10000003.json': { Id: 10000003, Name: 'Off-banner Avatar', Icon: 'UI_AvatarIcon_TestOther', Quality: 5 },
@@ -64,6 +69,7 @@ async function mockWishMetadata(page) {
     await route.fulfill({ status: value ? 200 : 404, json: value ?? {}, headers: { 'Access-Control-Allow-Origin': '*' } });
   });
   await page.route('https://sdk.hoyoverse.com/banner.png', (route) => route.fulfill({ status: 404 }));
+  await page.route(untrustedBanner, (route) => { fixture.untrustedRequests++; return route.abort(); });
   await page.route('https://static-tiny.snapgenshin.cn/**', (route) => route.fulfill({ status: 404 }));
   return fixture;
 }
@@ -75,7 +81,7 @@ async function checkWishHistory(page, local, fixture) {
   const avatar = (name) => page.getByRole('tabpanel').getByText(name, { exact: true });
   const openFive = () => pool.getByText('5-star history', { exact: true }).click();
   const selectTab = (name) => page.getByRole('tab', { name, exact: true }).click();
-  const expiry = () => page.evaluate(async () => {
+  const changeCachedMetadata = (key, banner) => page.evaluate(async ({ key, banner }) => {
     const database = await new Promise((resolve, reject) => {
       const request = indexedDB.open('hutao-wish-metadata', 1);
       request.onsuccess = () => resolve(request.result);
@@ -86,11 +92,18 @@ async function checkWishHistory(page, local, fixture) {
       transaction.oncomplete = resolve;
       transaction.onerror = reject;
       const store = transaction.objectStore('metadata');
-      const read = store.get('EN/Meta');
-      read.onsuccess = () => store.put({ ...read.result, checkedAt: 0 }, 'EN/Meta');
+      const read = store.get(key);
+      read.onsuccess = () => {
+        const entry = read.result;
+        const updated = banner
+          ? { ...entry, data: entry.data.map((event) => event.type === 500 ? { ...event, banner } : event) }
+          : { ...entry, checkedAt: 0 };
+        store.put(updated, key);
+      };
     });
     database.close();
-  });
+  }, { key, banner });
+  const expiry = () => changeCachedMetadata('EN/Meta');
 
   await page.keyboard.press('Escape');
   await page.getByRole('link', { name: 'Overview', exact: true }).click();
@@ -147,6 +160,27 @@ async function checkWishHistory(page, local, fixture) {
   assert.deepEqual(reads, ['EN/Meta.json']);
   fixture.offline = false;
 
+  await selectTab('Past banners');
+  const banners = page.getByLabel('Past banner', { exact: true });
+  await banners.selectOption({ label: '5.3 · Parallel banner' });
+  const selectedBanner = await banners.inputValue();
+  fixture.eventVersion = 'updated';
+  await page.clock.fastForward('06:01:00');
+  await banners.getByRole('option', { name: '5.3 · Newly matched banner' }).waitFor({ state: 'attached' });
+  assert.equal(await banners.inputValue(), selectedBanner);
+  await page.getByRole('heading', { name: 'Parallel banner' }).waitFor();
+  await banners.selectOption({ label: '5.3 · Newly matched banner' });
+  await page.getByRole('heading', { name: 'Newly matched banner' }).waitFor();
+  assert.equal(await page.locator('.wish-banner').count(), 0);
+  assert.equal(fixture.untrustedRequests, 0);
+
+  await changeCachedMetadata('EN/GachaEvent', untrustedBanner);
+  await page.reload();
+  await selectTab('Past banners');
+  await page.getByRole('heading', { name: 'Newly matched banner' }).waitFor();
+  assert.equal(await page.locator('.wish-banner').count(), 0);
+  assert.equal(fixture.untrustedRequests, 0);
+
   await page.setViewportSize({ width: 390, height: 844 });
   await page.getByRole('button', { name: 'Switch language to 简体中文' }).click();
   await page.getByRole('heading', { name: '祈愿记录', exact: true }).waitFor();
@@ -163,6 +197,7 @@ async function main() {
   await fs.access(path.join(output, 'index.html'));
   await fs.mkdir(artifacts, { recursive: true });
   let downloaded = 0;
+  let failDownload = true;
   let licenseSubmitted = 0;
   let turnstile = { enabled: false, siteKey: 'fixture-key', allowedHostnames: ['fixture.example.com'], hasSecret: true, revision: 'turnstile-initial' };
   let failedPasswordToken;
@@ -261,6 +296,10 @@ async function main() {
         if (!signedIn) return json(response, 401);
         if (request.method === 'GET') return json(response, 200, [{ Uid: '100000002', ItemCount: archive.length }, { Uid: '100000003', ItemCount: 1 }]);
         assert.deepEqual(await readBody(request), { Uids: ['100000002', '100000003'] });
+        if (failDownload) {
+          failDownload = false;
+          return json(response, 503, { error: 'unavailable' });
+        }
         downloaded++;
         return json(response, 200, { info: { version: 'v4.1' } }, { 'Content-Disposition': 'attachment; filename=SnapHutao-UIGF-20261206-121000.json' });
       }
@@ -491,6 +530,7 @@ async function main() {
     assert.equal(await recoveryPage.getByLabel('Email', { exact: true }).inputValue(), 'recovery@example.com');
     await recoveryPage.close();
     const page = await browser.newPage({ locale: 'en-US', viewport: { width: 1440, height: 930 }, acceptDownloads: true });
+    await page.clock.install();
     page.on('pageerror', (error) => errors.push(error.message));
     const wishFixture = await mockWishMetadata(page);
     await page.route(turnstileScript, serveTurnstile);
@@ -530,15 +570,20 @@ async function main() {
     await page.getByRole('button', { name: 'Download UIGF', exact: true }).click();
     assert.equal(await page.getByRole('checkbox', { name: /100000002/ }).isChecked(), true);
     await page.getByRole('checkbox', { name: /100000003/ }).check();
+    const exportDialog = page.getByRole('dialog', { name: 'Download UIGF file' });
+    await exportDialog.getByRole('button', { name: 'Download UIGF file' }).click();
+    await exportDialog.getByRole('alert').getByText('This service is temporarily unavailable. Try again later.').waitFor();
     const download = page.waitForEvent('download');
-    await page.getByRole('button', { name: 'Download UIGF file' }).click();
+    await exportDialog.getByRole('button', { name: 'Download UIGF file' }).click();
     assert.equal((await download).suggestedFilename(), 'SnapHutao-UIGF-20261206-121000.json');
     assert.equal(downloaded, 1);
-    await page.getByRole('button', { name: 'Download UIGF file' }).waitFor();
+    await exportDialog.getByRole('status').getByText('Download started.').waitFor();
+    assert.equal(await exportDialog.getByRole('alert').count(), 0);
     await page.screenshot({ path: path.join(artifacts, 'portal-export-en-desktop.png'), fullPage: true, animations: 'disabled' });
     await checkWishHistory(page, local, wishFixture);
     await page.unroute(metadataHost + '/**');
     await page.unroute('https://sdk.hoyoverse.com/banner.png');
+    await page.unroute(untrustedBanner);
     await page.unroute('https://static-tiny.snapgenshin.cn/**');
 
     await page.getByRole('link', { name: 'Profile', exact: true }).click();

@@ -11,6 +11,12 @@ type EventSource = {
 export const metadataRefreshInterval = 6 * 60 * 60 * 1000;
 const metadataOrigin = 'https://hutao-metadata-pages.snapgenshin.cn/Genshin';
 const imageOrigin = 'https://static-tiny.snapgenshin.cn';
+const bannerOrigins = new Set([
+  'https://sdk.hoyoverse.com',
+  'https://sdk-webstatic.mihoyo.com',
+  'https://upload-bbs.mihoyo.com',
+  'https://upload-bbs.miyoushe.com',
+]);
 const storeName = 'metadata';
 const memory = new Map<string, unknown>();
 const manifestRequests = new Map<string, Promise<Manifest | undefined>>();
@@ -112,11 +118,11 @@ async function getFile<T>(locale: string, path: string, manifest: Manifest | und
   return request as Promise<T | undefined>;
 }
 
-function secureImage(value: string | undefined) {
+export function wishBannerUrl(value: string | undefined) {
   if (!value) return undefined;
   try {
     const url = new URL(value);
-    if (url.protocol === 'https:' && !url.username && !url.password) return url.href;
+    if (url.protocol === 'https:' && bannerOrigins.has(url.origin) && !url.username && !url.password) return url.href;
   } catch {
     // Old event records can omit the banner URL.
   }
@@ -141,7 +147,7 @@ function projectEvents(data: unknown): WishEvent[] {
       return [];
     }
     return [{
-      name: event.Name, version: event.Version, banner: secureImage(event.Banner), from, to, type: event.Type,
+      name: event.Name, version: event.Version, banner: wishBannerUrl(event.Banner), from, to, type: event.Type,
       featured: event.UpOrangeList.filter((id) => Number.isSafeInteger(id) && id > 0),
       featuredFourStars: event.UpPurpleList.filter((id) => Number.isSafeInteger(id) && id > 0),
     }];

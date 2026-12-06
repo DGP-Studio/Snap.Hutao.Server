@@ -8,7 +8,7 @@ import { Checkbox } from '@/components/ui/checkbox';
 import { Dialog, DialogClose, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, DialogTrigger } from '@/components/ui/dialog';
 import { Label } from '@/components/ui/label';
 import { errorKey, portalResponse, web } from '@/lib/portal';
-import { ActionProgress, PortalErrorNotice, SuccessNotice } from './portal-feedback';
+import { ActionProgress, PortalErrorNotice } from './portal-feedback';
 
 export type ExportEntry = { Uid: string; ItemCount: number };
 export const exportEndpoint = web + '/account/gacha-export';
@@ -87,8 +87,10 @@ export function ExportPanel({ rows, activeUid }: { rows: ExportEntry[]; activeUi
           </li>
         ))}
       </ul>
-      <PortalErrorNotice code={downloadError} />
-      {downloaded && <SuccessNotice>{t('downloadStarted')}</SuccessNotice>}
+      <PortalErrorNotice code={downloadError} persistent toast={false} />
+      <p role="status" className={downloaded ? 'text-sm font-medium' : 'sr-only'}>
+        {downloaded ? t('downloadStarted') : null}
+      </p>
       <DialogFooter>
         <DialogClose asChild><Button type="button" variant="outline" disabled={busy}>{common('cancel')}</Button></DialogClose>
         <Button type="button" disabled={busy || !selection.length} onClick={() => void download()}>

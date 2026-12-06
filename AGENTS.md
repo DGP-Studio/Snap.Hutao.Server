@@ -76,7 +76,7 @@
 ## 云端祈愿记录网页查看与导出
 
 - 账号区「祈愿记录」沿用 `/account/gacha-export/` 和现有网页导出开关。前端按 UID 读取同源 `GET /api/web/account/gacha-records/{uid}`。接口使用会话账号校验归属，按记录 ID 降序每页最多 1,000 条，ID 和 `NextBeforeId` 使用十进制字符串。网页完成整份档案读取后再计算统计，切换档案时取消在途读取。到期账号可查看仍存档案。
-- 浏览器从 Snap.Metadata Pages 的 `CHS` 或 `EN` 目录读取卡池、武器和用到的角色条目。IndexedDB 仅缓存公开展示字段，按 `Meta.json` 的文件版本更新，清单检查间隔为 6 小时。账号祈愿 API 响应使用 `no-store`。使用 Snap.Static.Tiny 提供角色和武器图标，历史卡池横幅使用元数据中的 HTTPS 地址。
+- 浏览器从 Snap.Metadata Pages 的 `CHS` 或 `EN` 目录读取卡池、武器和用到的角色条目。IndexedDB 仅缓存公开展示字段，按 `Meta.json` 的文件版本更新，清单检查间隔为 6 小时。账号祈愿 API 响应使用 `no-store`。使用 Snap.Static.Tiny 提供角色和武器图标。历史卡池横幅只接受当前元数据使用的四个米哈游及 HoYoverse HTTPS 来源，读取旧缓存时也执行同一检查。资产提供方可看到浏览器请求的具体资源。
 - 按客户端口径比较带时区偏移的记录和档期，角色池 `301`、`400` 共享保底计数，历史归档保留实际池型。元数据有缺项时保留抽数及明细，并在页面标明统计可能不完整。
 
 - 新页面位于各语言的 `/account/gacha-export/`，通过 `/api/web/account/gacha-export` 使用登录会话列出和下载当前账号的已上传原神数据。旧 HTML 地址跳转到新页面。旧 `/GachaLog/WebExport` 邮箱验证 API 继续兼容。

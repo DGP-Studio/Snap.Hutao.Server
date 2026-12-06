@@ -9,13 +9,13 @@ const warningCodes = new Set([
   'captchaUnavailable', 'conflict', 'csrf', 'licensePending', 'policyConflict', 'rateLimited', 'sessionExpired', 'turnstileConflict',
 ]);
 
-export function PortalErrorNotice({ code, persistent = false }: { code?: string; persistent?: boolean }) {
+export function PortalErrorNotice({ code, persistent = false, toast = true }: { code?: string; persistent?: boolean; toast?: boolean }) {
   const t = useTranslations('errors');
   const { showToast } = useToast();
   const lastMessage = useRef<string | undefined>(undefined);
   const message = code ? t.has(code) ? t(code) : t('unexpected') : undefined;
   const level: ToastLevel = code === 'oauthCancelled' ? 'info' : code && warningCodes.has(code) ? 'warning' : 'error';
-  const key = code && message ? `${level}:${code}:${message}` : undefined;
+  const key = toast && code && message ? `${level}:${code}:${message}` : undefined;
 
   useEffect(() => {
     if (!message || !key) {

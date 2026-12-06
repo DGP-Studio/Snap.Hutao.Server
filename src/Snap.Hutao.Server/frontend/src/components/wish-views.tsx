@@ -7,8 +7,8 @@ import { Tabs } from 'radix-ui';
 import { useMemo, useState } from 'react';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent } from '@/components/ui/card';
-import { wishItemImage } from '@/lib/wish-metadata';
-import { sortedCounts, summarizeWishes, type WishItem, type WishMetadata, type WishRecord } from '@/lib/wish-statistics';
+import { wishBannerUrl, wishItemImage } from '@/lib/wish-metadata';
+import { sortedCounts, summarizeWishes, type WishEvent, type WishItem, type WishMetadata, type WishRecord } from '@/lib/wish-statistics';
 
 type Summary = ReturnType<typeof summarizeWishes>;
 const poolLabels = { 100: 'beginner', 200: 'standard', 301: 'character', 302: 'weapon', 400: 'characterSecond', 500: 'chronicled' } as const;
@@ -93,25 +93,32 @@ function PoolCard({ pool, metadata }: { pool: Summary['pools'][number]; metadata
   </Card>;
 }
 
+function bannerKey(event: WishEvent) {
+  return `${event.type}/${event.from}`;
+}
+
 function WishHistory({ events, metadata }: { events: Summary['history']; metadata: WishMetadata }) {
   const t = useTranslations('wish');
   const format = useFormatter();
-  const [index, setIndex] = useState(0);
-  const selected = events[index] ?? events[0];
+  const [selectedKey, setSelectedKey] = useState<string>();
+  const selected = events.find(({ event }) => bannerKey(event) === selectedKey) ?? events[0];
   if (!selected) return <p className="wish-empty">{t('emptyHistory')}</p>;
   const { event, total, items } = selected;
+  // Apply the origin policy to entries already persisted by older portal builds.
+  const banner = wishBannerUrl(event.banner);
 
   return <div className="stack">
     <div className="wish-field">
       <label htmlFor="wish-event">{t('event')}</label>
-      <select id="wish-event" className="wish-select" value={events[index] ? index : 0} onChange={(change) => setIndex(Number(change.target.value))}>
-        {events.map(({ event }, value) => <option value={value} key={`${event.type}/${event.from}/${event.name}`}>
-          {event.version} · {event.name}
-        </option>)}
+      <select id="wish-event" className="wish-select" value={bannerKey(event)} onChange={(change) => setSelectedKey(change.target.value)}>
+        {events.map(({ event }) => {
+          const key = bannerKey(event);
+          return <option value={key} key={key}>{event.version} · {event.name}</option>;
+        })}
       </select>
     </div>
     <Card><CardContent className="stack">
-      {event.banner && <WishImage key={event.banner} src={event.banner} banner />}
+      {banner && <WishImage key={banner} src={banner} banner />}
       <div className="wish-pool-heading"><h2>{event.name}</h2><span>{t('pulls', { count: total })}</span></div>
       <p className="wish-time-note">{format.dateTimeRange(new Date(event.from), new Date(event.to), dateFormat)}</p>
       <ul className="wish-featured" aria-label={t('featuredItems')}>
