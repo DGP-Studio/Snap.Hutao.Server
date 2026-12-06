@@ -64,7 +64,7 @@ public sealed class MailService : IGachaExportMailer
             Address = emailAddress,
             Title = "验证邮箱以导出云端祈愿记录",
             RawContent = $"""
-                <p>您正在申请导出此胡桃账号的云端原神祈愿记录，验证码为：</p>
+                <p>您正在申请导出此胡桃通行证的云端原神祈愿记录，验证码为：</p>
                 <span class="mail-code">{code}</span>
                 <p>验证码将在 10 分钟后过期，仅用于此次网页导出。请勿将验证码分享给他人。</p>
                 <p>如果不是您本人操作，请忽略此邮件。</p>

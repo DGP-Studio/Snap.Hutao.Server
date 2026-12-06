@@ -6,6 +6,7 @@ using Snap.Hutao.Server.Model.GachaLog.WebExport;
 using Snap.Hutao.Server.Model.Response;
 using Snap.Hutao.Server.Option;
 using Snap.Hutao.Server.Service.GachaLog.WebExport;
+using Snap.Hutao.Server.Service.Turnstile;
 using Swashbuckle.AspNetCore.Annotations;
 
 namespace Snap.Hutao.Server.Controller;
@@ -29,17 +30,22 @@ public sealed class GachaWebExportController : ControllerBase
     private GachaWebExportService Service => serviceProvider.GetRequiredService<GachaWebExportService>();
 
     [HttpGet("Config")]
-    [SwaggerOperation(Summary = "获取网页导出配置", Description = "返回服务可用状态和人机验证 Site Key。服务不可用时请勿发送验证码。")]
-    public IActionResult Config()
+    [SwaggerOperation(Summary = "获取网页导出配置", Description = "Enabled 表示导出服务可用。CaptchaRequired 为 true 时使用公开 SiteKey 完成人机验证。")]
+    public async Task<IActionResult> Config(CancellationToken cancellationToken)
     {
-        return Response<object>.Success("获取配置成功", new { Enabled = options.IsGachaWebExportAvailable, SiteKey = options.IsGachaWebExportAvailable ? options.GetTurnstileOptions().SiteKey : null });
+        TurnstilePolicy? policy = options.GachaWebExport.Enabled
+            ? await serviceProvider.GetRequiredService<TurnstileSettingsService>().ReadAsync(cancellationToken).ConfigureAwait(false)
+            : null;
+        bool enabled = policy?.CanProceed == true;
+        bool captchaRequired = policy?.Required ?? true;
+        return Response<object>.Success("获取配置成功", new { Enabled = enabled, CaptchaRequired = captchaRequired, SiteKey = enabled && captchaRequired ? policy!.Widget.SiteKey : null });
     }
 
     [HttpPost("SendCode")]
     [SwaggerOperation(Summary = "发送祈愿导出邮箱验证码", Description = """
-        Email：胡桃账号的邮箱地址。TurnstileToken：本次人机验证的令牌，action 为 gacha_export。
-        若邮箱已注册，将发送有效期 10 分钟的验证码。每次发送后需重新进行人机验证，60 秒后可重发。
-        保存返回的 RequestId，在验证邮箱接口中使用；发送成功不代表此邮箱已有胡桃账号。
+        Email：胡桃通行证的邮箱地址。人机验证开启时提交 TurnstileToken，action 为 gacha_export。
+        若邮箱已注册，将发送有效期 10 分钟的验证码，60 秒后可重发。
+        保存返回的 RequestId，在验证邮箱接口中使用；发送成功不代表此邮箱已有胡桃通行证。
         """)]
     public async Task<IActionResult> SendCodeAsync([FromBody] SendExportCodeRequest request, CancellationToken cancellationToken)
     {

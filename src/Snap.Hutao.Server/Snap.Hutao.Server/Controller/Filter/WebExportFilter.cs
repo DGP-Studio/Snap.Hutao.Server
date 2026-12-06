@@ -4,6 +4,7 @@
 using Snap.Hutao.Server.Model.Response;
 using Snap.Hutao.Server.Option;
 using Snap.Hutao.Server.Service.GachaLog.WebExport;
+using Snap.Hutao.Server.Service.Turnstile;
 using System.Globalization;
 
 namespace Snap.Hutao.Server.Controller.Filter;
@@ -26,7 +27,10 @@ public sealed class WebExportFilter : IAsyncActionFilter, IOrderedFilter
         HttpResponse response = context.HttpContext.Response;
         response.Headers.CacheControl = "no-store";
         response.Headers.Pragma = "no-cache";
-        if (!options.IsGachaWebExportAvailable && context.ActionDescriptor.RouteValues["action"] != "Config")
+        if (context.ActionDescriptor.RouteValues["action"] != "Config"
+            && (!options.GachaWebExport.Enabled
+                || await context.HttpContext.RequestServices.GetRequiredService<TurnstileSettingsService>()
+                    .ReadAsync(context.HttpContext.RequestAborted).ConfigureAwait(false) is not { CanProceed: true }))
         {
             context.Result = Error(503, ReturnCode.GachaLogServiceNotAllowed, "网页导出服务暂未开放。");
             return;

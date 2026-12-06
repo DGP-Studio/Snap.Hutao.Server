@@ -9,9 +9,9 @@ public sealed class AppOptions
 
     public ClientUserAgentAdminOptions ClientUserAgentAdmin { get; set; } = new();
 
-    public TurnstileOptions Turnstile { get; set; } = new();
+    public WebPortalOptions WebPortal { get; set; } = new();
 
-    public bool IsGachaWebExportAvailable => GachaWebExport.Enabled && GetTurnstileOptions().IsAvailable;
+    public TurnstileOptions Turnstile { get; set; } = new();
 
     public string JwtRaw { get; set; } = default!;
 

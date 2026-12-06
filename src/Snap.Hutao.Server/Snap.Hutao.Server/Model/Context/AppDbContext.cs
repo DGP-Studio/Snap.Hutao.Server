@@ -29,6 +29,8 @@ public sealed class AppDbContext : IdentityDbContext<HutaoUser, IdentityRole<int
 
     public DbSet<ClientUserAgentPolicy> ClientUserAgentPolicies { get; set; } = default!;
 
+    public DbSet<TurnstileSettings> TurnstileConfigurations { get; set; } = default!;
+
     public DbSet<LicenseApplicationRecord> Licenses { get; set; } = default!;
 
     public DbSet<EntityAnnouncement> Announcements { get; set; } = default!;
@@ -111,6 +113,12 @@ public sealed class AppDbContext : IdentityDbContext<HutaoUser, IdentityRole<int
             RulesJson = ClientUserAgentPolicy.InitialRules,
             EnabledEndpointsJson = ClientUserAgentPolicy.InitialBackupEndpoints,
             Revision = ClientUserAgentPolicy.InitialRevision,
+        });
+
+        modelBuilder.Entity<TurnstileSettings>().HasData(new TurnstileSettings
+        {
+            Id = TurnstileSettings.SettingsId,
+            Revision = Guid.Empty,
         });
     }
 }

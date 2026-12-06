@@ -1,0 +1,326 @@
+const assert = require('node:assert/strict');
+const fs = require('node:fs/promises');
+const http = require('node:http');
+const path = require('node:path');
+const { chromium } = require('playwright');
+
+const output = path.resolve(__dirname, '../../frontend/out');
+const artifacts = path.resolve(__dirname, '../../../../output/playwright');
+const docs = '/doc/index.html';
+const auth = '/api/web/auth';
+const account = '/api/web/account';
+const ua = '/admin/user-agent/api';
+const paths = {
+  '/': '', '/index.html': 'account/developer-license/', '/redeem.html': 'account/redeem/',
+  '/gacha-export.html': 'account/gacha-export/', '/admin/user-agent.html': 'account/maintenance/user-agent/',
+};
+
+function json(response, status, payload, headers = {}) {
+  response.writeHead(status, { 'Content-Type': 'application/json', ...headers });
+  response.end(payload === undefined ? undefined : JSON.stringify(payload));
+}
+
+async function readBody(request) {
+  const chunks = [];
+  for await (const chunk of request) chunks.push(chunk);
+  return JSON.parse(Buffer.concat(chunks).toString());
+}
+
+async function main() {
+  await fs.access(path.join(output, 'en/index.html'));
+  await fs.mkdir(artifacts, { recursive: true });
+  let downloaded = 0;
+  let licenseSubmitted = 0;
+  let turnstile = { enabled: false, siteKey: 'fixture-key', allowedHostnames: ['fixture.example.com'], hasSecret: true, revision: 'turnstile-initial' };
+  let failedPasswordToken;
+  let conflict = true;
+  let endpointEnabled = false;
+  let revision = 'initial';
+  let failPolicyRefresh = false;
+  let ruleWrites = 0;
+  const server = http.createServer(async (request, response) => {
+    try {
+      const url = new URL(request.url, 'http://localhost');
+      const route = url.pathname;
+      const cookies = request.headers.cookie ?? '';
+      const maintainer = cookies.includes('fixture=admin');
+      const signedIn = maintainer || cookies.includes('fixture=user');
+      if (Object.hasOwn(paths, route)) {
+        const locale = cookies.includes('NEXT_LOCALE=en') ? 'en' : 'zh-CN';
+        response.writeHead(302, { Location: '/' + locale + '/' + paths[route] }).end();
+        return;
+      }
+      if (route === auth + '/session') {
+        if (!signedIn) return json(response, 401);
+        return json(response, 200, {
+          userName: 'fixture@example.com', isMaintainer: maintainer, isLicensedDeveloper: false,
+          gachaLogExpireAt: '2025-01-01T00:00:00Z', cdnExpireAt: '1970-01-01T00:00:00Z',
+        });
+      }
+      if (route === auth + '/antiforgery') return json(response, 200, { token: 'fixture-csrf' });
+      if (route === auth + '/login') {
+        assert.equal(request.headers['x-hutao-csrf'], 'fixture-csrf');
+        const body = await readBody(request);
+        if (turnstile.enabled) assert.match(body.TurnstileToken, /^fixture-turnstile-\d+$/);
+        else assert.equal(body.TurnstileToken, undefined);
+        if (body.Password !== 'fixture-password') {
+          failedPasswordToken = body.TurnstileToken;
+          return json(response, 401, { error: 'invalidLogin' });
+        }
+        if (failedPasswordToken) {
+          assert.notEqual(body.TurnstileToken, failedPasswordToken);
+          failedPasswordToken = undefined;
+        }
+        const who = body.UserName === 'admin@example.com' ? 'admin' : 'user';
+        return json(response, 204, undefined, { 'Set-Cookie': 'fixture=' + who + '; Path=/; HttpOnly' });
+      }
+      if (route === auth + '/github') {
+        assert.equal(request.headers['x-hutao-csrf'], 'fixture-csrf');
+        const body = await readBody(request);
+        assert.equal(body.Locale, 'en');
+        assert.equal(body.ReturnTo, '/en/account/gacha-export/');
+        assert.match(body.TurnstileToken, /^fixture-turnstile-\d+$/);
+        return json(response, 200, { url: '/en/?oauth=cancelled&returnTo=%2Fen%2Faccount%2Fgacha-export%2F' });
+      }
+      if (route === auth + '/logout') return json(response, 204, undefined, { 'Set-Cookie': 'fixture=; Path=/; Max-Age=0' });
+      if (route === account + '/gacha-export') {
+        if (!signedIn) return json(response, 401);
+        if (request.method === 'GET') return json(response, 200, [{ Uid: '100000002', ItemCount: 12 }]);
+        assert.deepEqual(await readBody(request), { Uids: ['100000002'] });
+        downloaded++;
+        return json(response, 200, { info: { version: 'v4.1' } }, { 'Content-Disposition': 'attachment; filename=SnapHutao-UIGF-20261206-121000.json' });
+      }
+      if (route === account + '/redeem') {
+        assert.deepEqual(await readBody(request), { Code: 'FIXTURE-CODE' });
+        return json(response, 200, { type: 1, days: 7, expiresAt: '2027-01-05T00:00:00Z' });
+      }
+      if (route === '/Turnstile/Config') return json(response, 200, { data: {
+        Required: turnstile.enabled, Enabled: turnstile.enabled, SiteKey: turnstile.enabled ? turnstile.siteKey : null,
+      } });
+      if (route === account + '/developer-license') {
+        assert.deepEqual(await readBody(request), { ProjectUrl: 'https://example.com/open-source' });
+        licenseSubmitted++;
+        return json(response, 204);
+      }
+      if (route === '/api/web/maintenance/turnstile') {
+        if (!maintainer) return json(response, 403);
+        if (request.method === 'GET') return json(response, 200, turnstile);
+        assert.equal(request.headers['x-hutao-csrf'], 'fixture-csrf');
+        const body = await readBody(request);
+        assert.equal(body.Revision, turnstile.revision);
+        assert.equal(body.Enabled, false);
+        assert.equal(body.SiteKey, 'changed-public-key');
+        assert.equal(body.SecretKey, 'fixture-new-secret');
+        assert.deepEqual(body.AllowedHostnames, ['new.example.com']);
+        turnstile = { enabled: false, siteKey: body.SiteKey, allowedHostnames: body.AllowedHostnames, hasSecret: true, revision: 'turnstile-saved' };
+        return json(response, 204);
+      }
+      if (route === ua + '/rules/rule' && request.method === 'PUT' && maintainer) {
+        ruleWrites++;
+        failPolicyRefresh = true;
+        return json(response, 204);
+      }
+      if (route === ua) {
+        if (!maintainer) return json(response, 403);
+        if (failPolicyRefresh) {
+          failPolicyRefresh = false;
+          return json(response, 503);
+        }
+        return json(response, 200, {
+          enabled: true, revision, rules: [{ Id: 'rule', ClientName: 'Snap Hutao', Mode: 'Range', MinimumVersion: '1.0.0', MaximumVersion: '2.0.0', IncludeMinimum: true, IncludeMaximum: true }],
+          endpoints: [{ id: 'GET /GachaLog/Entries', enabled: endpointEnabled, desktopBranchOnly: false },
+            { id: 'POST /Redeem/Use', enabled: false, desktopBranchOnly: true }],
+        });
+      }
+      if (route === ua + '/endpoints') {
+        if (conflict) {
+          conflict = false;
+          revision = 'latest';
+          return json(response, 409, { error: 'policyConflict' });
+        }
+        const body = await readBody(request);
+        assert.equal(body.Revision, 'latest');
+        endpointEnabled = body.Enabled;
+        return json(response, 204);
+      }
+      if (route === docs) return response.writeHead(200).end('Hutao API Documentation');
+      if (route === '/favicon.ico') {
+        const icon = await fs.readFile(path.resolve(__dirname, '../../Snap.Hutao.Server/wwwroot/favicon.ico'));
+        return response.writeHead(200, { 'Content-Type': 'image/x-icon' }).end(icon);
+      }
+      const requested = decodeURIComponent(route);
+      const file = path.resolve(output, '.' + requested + (requested.endsWith('/') ? 'index.html' : ''));
+      if (!file.startsWith(output + path.sep)) return response.writeHead(404).end();
+      const extension = path.extname(file);
+      const types = { '.html': 'text/html; charset=utf-8', '.txt': 'text/plain', '.js': 'text/javascript', '.css': 'text/css' };
+      const content = await fs.readFile(file);
+      response.writeHead(200, { 'Content-Type': types[extension] ?? 'application/octet-stream' }).end(content);
+    } catch (error) {
+      if (error.code !== 'ENOENT') console.error(error);
+      response.writeHead(error.code === 'ENOENT' ? 404 : 500).end();
+    }
+  });
+
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const local = 'http://127.0.0.1:' + server.address().port;
+  let browser;
+  const errors = [];
+  try {
+    browser = await chromium.launch();
+    const page = await browser.newPage({ viewport: { width: 1440, height: 930 }, acceptDownloads: true });
+    page.on('pageerror', (error) => errors.push(error.message));
+    await page.goto(local + '/');
+    await page.getByRole('heading', { name: /你的胡桃通行证/ }).waitFor();
+    await page.getByLabel('邮箱').waitFor();
+    await page.screenshot({ path: path.join(artifacts, 'portal-home-zh-desktop.png'), fullPage: true });
+    await page.keyboard.press('Tab');
+    assert.equal(await page.evaluate(() => document.activeElement.textContent), '跳到主要内容');
+
+    turnstile.enabled = true;
+    const turnstileScript = 'https://challenges.cloudflare.com/turnstile/v0/api.js?**';
+    const serveTurnstile = async (route) => {
+      await route.fulfill({ contentType: 'text/javascript', body: `
+        let count = 0;
+        window.turnstile = {
+          render: (_, options) => {
+            if (options.action !== "web_login") { throw Error("Unexpected Turnstile action"); }
+            const token = "fixture-turnstile-" + ++count;
+            setTimeout(() => options.callback(token), 20);
+            return token;
+          },
+          reset() {}, remove() {}
+        };
+        window.hutaoTurnstileReady();
+      ` });
+    };
+    await page.route(turnstileScript, serveTurnstile);
+
+    await page.getByRole('combobox', { name: '选择语言' }).click();
+    await page.getByRole('option', { name: 'English' }).click();
+    await page.waitForURL('**/en/');
+    assert.equal(await page.locator('html').getAttribute('lang'), 'en');
+    await page.goto(local + '/gacha-export.html');
+    await page.waitForURL(/\/en\/\?returnTo=/);
+    await page.getByRole('button', { name: 'Continue with GitHub' }).click();
+    await page.getByRole('alert').getByText(/GitHub authorization was cancelled/).waitFor();
+    await page.getByLabel('Email').fill('fixture@example.com');
+    await page.getByLabel('Password').fill('wrong-password');
+    await page.getByRole('button', { name: 'Sign in', exact: true }).click();
+    await page.getByRole('alert').getByText('The email or password is incorrect.').waitFor();
+    await page.getByLabel('Password').fill('fixture-password');
+    await page.getByRole('button', { name: 'Sign in', exact: true }).click();
+    await page.waitForURL('**/en/account/gacha-export/');
+    await page.getByRole('heading', { name: 'Export wish history' }).waitFor();
+    assert.equal(await page.getByRole('link', { name: 'User-Agent rules' }).count(), 0);
+    assert.equal(await page.getByRole('link', { name: 'Turnstile verification' }).count(), 0);
+    assert.equal(await page.getByRole('navigation', { name: 'Maintainer tools' }).count(), 0);
+    await page.getByRole('checkbox', { name: /100000002/ }).check();
+    const download = page.waitForEvent('download');
+    await page.getByRole('button', { name: 'Download UIGF file' }).click();
+    assert.equal((await download).suggestedFilename(), 'SnapHutao-UIGF-20261206-121000.json');
+    assert.equal(downloaded, 1);
+    await page.getByRole('button', { name: 'Download UIGF file' }).waitFor();
+    await page.screenshot({ path: path.join(artifacts, 'portal-export-en-desktop.png'), fullPage: true, animations: 'disabled' });
+
+    await page.getByRole('link', { name: 'Redeem a code' }).click();
+    await page.getByLabel('Redemption code').fill('FIXTURE-CODE');
+    await page.getByRole('button', { name: 'Redeem code' }).click();
+    await page.getByText(/Redeemed 7 days/).waitFor();
+
+    await page.getByRole('link', { name: 'Developer license' }).click();
+    await page.getByLabel('Open-source project URL').fill('https://example.com/open-source');
+    await page.getByRole('button', { name: 'Submit application' }).click();
+    await page.getByText('Application submitted.').waitFor();
+    assert.equal(licenseSubmitted, 1);
+
+    await page.goto(local + '/en/account/maintenance/user-agent/');
+    await page.getByText('Your account does not have access.').waitFor();
+    await page.getByRole('button', { name: 'Sign out' }).click();
+    await page.waitForURL('**/en/');
+    await page.goto(local + '/admin/user-agent.html');
+    await page.waitForURL(/\/en\/\?returnTo=/);
+    await page.getByLabel('Email').fill('admin@example.com');
+    await page.getByLabel('Password').fill('fixture-password');
+    await page.getByRole('button', { name: 'Sign in', exact: true }).click();
+    await page.waitForURL('**/en/account/maintenance/user-agent/');
+    const maintainerTools = page.getByRole('navigation', { name: 'Maintainer tools' });
+    const regularTools = page.getByRole('navigation', { name: 'Account navigation' });
+    await maintainerTools.getByRole('link', { name: 'User-Agent rules' }).waitFor();
+    assert.equal(await regularTools.getByRole('link', { name: 'User-Agent rules' }).count(), 0);
+    assert.ok((await maintainerTools.boundingBox()).y > (await regularTools.boundingBox()).y);
+    await page.unroute(turnstileScript, serveTurnstile);
+    await page.reload();
+    await maintainerTools.waitFor();
+    await page.setViewportSize({ width: 390, height: 844 });
+    assert.ok((await maintainerTools.boundingBox()).y > (await regularTools.boundingBox()).y);
+    assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), true);
+    await page.setViewportSize({ width: 1440, height: 930 });
+    await page.getByLabel('Search methods or routes').fill('GachaLog');
+    assert.equal(await page.getByText('POST /Redeem/Use', { exact: true }).count(), 0);
+    const endpointToggle = page.getByRole('switch', { name: 'GET /GachaLog/Entries' });
+    await endpointToggle.click();
+    await page.getByText(/Another maintainer changed the policy/).waitFor();
+    assert.equal(await endpointToggle.getAttribute('aria-checked'), 'false');
+    await endpointToggle.click();
+    await page.getByText('Policy saved.').waitFor();
+    assert.equal(await endpointToggle.getAttribute('aria-checked'), 'true');
+    await page.setViewportSize({ width: 390, height: 320 });
+    await page.getByRole('button', { name: 'Edit Snap Hutao' }).click();
+    const ruleDialog = page.getByRole('dialog', { name: 'Edit rule' });
+    await ruleDialog.getByLabel('Maximum version').fill('3.0.0');
+    await ruleDialog.getByRole('button', { name: 'Save rule' }).click();
+    await ruleDialog.waitFor({ state: 'hidden' });
+    await page.getByRole('alert').getByText(/This service is temporarily unavailable/).waitFor();
+    await page.getByRole('button', { name: 'Try again' }).click();
+    await page.getByRole('button', { name: 'Edit Snap Hutao' }).waitFor();
+    assert.equal(ruleWrites, 1);
+    await page.setViewportSize({ width: 1440, height: 930 });
+    await page.waitForFunction(() => document.querySelector('header img')?.naturalWidth > 0);
+    await page.screenshot({ path: path.join(artifacts, 'portal-maintenance-en-desktop.png'), fullPage: true });
+
+    await page.getByRole('link', { name: 'Turnstile verification' }).click();
+    await page.getByRole('heading', { name: 'Turnstile verification' }).waitFor();
+    assert.equal(await page.getByLabel('Secret Key', { exact: true }).inputValue(), '');
+    await page.getByLabel('Public Site Key').fill('changed-public-key');
+    await page.getByLabel('Secret Key', { exact: true }).fill('fixture-new-secret');
+    await page.getByLabel('Allowed hostnames').fill('new.example.com');
+    await page.getByRole('switch', { name: 'Require Turnstile verification' }).click();
+    await page.getByRole('button', { name: 'Save settings' }).click();
+    await page.getByText('Turnstile settings saved.').waitFor();
+    assert.equal(await page.getByLabel('Secret Key', { exact: true }).inputValue(), '');
+    await page.screenshot({ path: path.join(artifacts, 'portal-turnstile-en-desktop.png'), fullPage: true });
+    await page.getByRole('link', { name: 'Developer license' }).click();
+    await page.getByLabel('Open-source project URL').fill('https://example.com/open-source');
+    await page.getByRole('button', { name: 'Submit application' }).click();
+    await page.getByText('Application submitted.').waitFor();
+    assert.equal(licenseSubmitted, 2);
+
+    await page.getByRole('button', { name: 'Sign out' }).click();
+    await page.waitForURL('**/en/');
+    await page.goto(local + '/index.html');
+    await page.waitForURL(/\/en\/\?returnTo=/);
+    await page.getByLabel('Email').fill('fixture@example.com');
+    await page.getByLabel('Password').fill('fixture-password');
+    await page.getByRole('button', { name: 'Sign in', exact: true }).click();
+    await page.waitForURL('**/en/account/developer-license/');
+
+    const mobile = await browser.newPage({ viewport: { width: 390, height: 844 }, isMobile: true, deviceScaleFactor: 1, reducedMotion: 'reduce' });
+    mobile.on('pageerror', (error) => errors.push(error.message));
+    await mobile.goto(local + '/en/');
+    await mobile.getByRole('button', { name: 'Toggle color theme' }).click();
+    assert.match(await mobile.locator('html').getAttribute('class'), /dark/);
+    assert.equal(await mobile.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), true);
+    await mobile.reload();
+    assert.match(await mobile.locator('html').getAttribute('class'), /dark/);
+    await mobile.screenshot({ path: path.join(artifacts, 'portal-home-en-mobile-dark.png'), fullPage: true });
+    assert.deepEqual(errors, []);
+    console.log('Portal Playwright checks passed.');
+  } finally {
+    try {
+      await browser?.close();
+    } finally {
+      await new Promise((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
+    }
+  }
+}
+main().catch((error) => { console.error(error); process.exitCode = 1; });

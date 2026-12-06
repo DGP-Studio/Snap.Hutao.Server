@@ -9,20 +9,32 @@ public sealed class TurnstileService
 {
     public const string GachaExportAction = "gacha_export";
     public const string LicenseApplicationAction = "license_application";
+    public const string LoginAction = "web_login";
     public const string RedeemAction = "redeem";
 
     private readonly HttpClient httpClient;
-    private readonly AppOptions appOptions;
+    private readonly TurnstileSettingsService settings;
 
-    public TurnstileService(HttpClient httpClient, AppOptions appOptions)
+    public TurnstileService(HttpClient httpClient, TurnstileSettingsService settings)
     {
         this.httpClient = httpClient;
-        this.appOptions = appOptions;
+        this.settings = settings;
     }
 
     public async Task<bool> VerifyAsync(string? token, string expectedAction, CancellationToken cancellationToken = default)
     {
-        TurnstileOptions options = appOptions.GetTurnstileOptions();
+        TurnstilePolicy? policy = await settings.ReadAsync(cancellationToken).ConfigureAwait(false);
+        if (policy is null)
+        {
+            return false;
+        }
+
+        if (!policy.Required)
+        {
+            return true;
+        }
+
+        TurnstileOptions options = policy.Widget;
         if (!options.IsAvailable || string.IsNullOrWhiteSpace(token) || token.Length > 2048)
         {
             return false;

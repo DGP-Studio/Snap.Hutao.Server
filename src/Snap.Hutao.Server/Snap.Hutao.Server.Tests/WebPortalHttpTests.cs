@@ -1,0 +1,490 @@
+// Copyright (c) DGP Studio. All rights reserved.
+// Licensed under the MIT license.
+
+using Microsoft.AspNetCore.Authorization;
+using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.Identity;
+using Microsoft.AspNetCore.TestHost;
+using Microsoft.AspNetCore.WebUtilities;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
+using Snap.Hutao.Server.Controller;
+using Snap.Hutao.Server.Controller.Filter;
+using Snap.Hutao.Server.Model.Context;
+using Snap.Hutao.Server.Model.Entity;
+using Snap.Hutao.Server.Model.Entity.Passport;
+using Snap.Hutao.Server.Model.Entity.Redeem;
+using Snap.Hutao.Server.Service;
+using Snap.Hutao.Server.Service.Authorization;
+using Snap.Hutao.Server.Service.ClientUserAgent;
+using Snap.Hutao.Server.Service.Expire;
+using Snap.Hutao.Server.Service.Github;
+using Snap.Hutao.Server.Service.Licensing;
+using Snap.Hutao.Server.Service.OAuth;
+using Snap.Hutao.Server.Service.Redeem;
+using Snap.Hutao.Server.Service.Turnstile;
+using Snap.Hutao.Server.Service.WebPortal;
+using System.Data.Common;
+using System.Net;
+using System.Net.Http.Json;
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.Json;
+using Xunit;
+
+namespace Snap.Hutao.Server.Tests;
+
+public sealed class WebPortalHttpTests
+{
+    private const string Auth = "/api/web/auth";
+    private const string Export = "/api/web/account/gacha-export";
+    private const string Password = "FixturePassword1!";
+    private const string Owner = "owner@example.com";
+    private const string Callback = "/OAuth/Callback/GitHub";
+    private const string TurnstileToken = "fixture-login-token";
+    private const string LoginCaptcha = """{"success":true,"hostname":"export.example.com","action":"web_login"}""";
+
+    [Fact]
+    public async Task PasswordSessionRequiresCsrfAndLogoutRevokesTheCookie()
+    {
+        using ExportTestEnvironment environment = new();
+        await using WebApplication app = await CreateServerAsync(environment);
+        using Browser browser = new(app.GetTestServer());
+        const string sessionPath = Auth + "/session";
+        var credentials = new { UserName = Owner, Password, TurnstileToken };
+
+        using HttpResponseMessage anonymous = await browser.SendAsync(HttpMethod.Get, sessionPath);
+        Assert.Equal(HttpStatusCode.Unauthorized, anonymous.StatusCode);
+        Assert.True(anonymous.Headers.CacheControl?.NoStore);
+        using HttpResponseMessage withoutCsrf = await browser.SendAsync(HttpMethod.Post, Auth + "/login", credentials);
+        Assert.Equal(HttpStatusCode.BadRequest, withoutCsrf.StatusCode);
+        using HttpResponseMessage withoutCaptcha = await browser.WriteAsync(HttpMethod.Post, Auth + "/login", new { UserName = Owner, Password });
+        Assert.Equal("captchaFailed", (await withoutCaptcha.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("error").GetString());
+        using HttpResponseMessage wrongAction = await browser.WriteAsync(HttpMethod.Post, Auth + "/login", credentials);
+        Assert.Equal(HttpStatusCode.BadRequest, wrongAction.StatusCode);
+
+        environment.Handler.Payload = LoginCaptcha;
+        using HttpResponseMessage wrong = await browser.WriteAsync(HttpMethod.Post, Auth + "/login", new { UserName = Owner, Password = "incorrect", TurnstileToken });
+        using HttpResponseMessage missing = await browser.WriteAsync(HttpMethod.Post, Auth + "/login", new { UserName = "missing@example.com", Password = "incorrect", TurnstileToken });
+        Assert.Equal(HttpStatusCode.Unauthorized, wrong.StatusCode);
+        Assert.Equal(await wrong.Content.ReadAsStringAsync(), await missing.Content.ReadAsStringAsync());
+
+        using HttpResponseMessage login = await browser.WriteAsync(HttpMethod.Post, Auth + "/login", credentials);
+        Assert.Equal(HttpStatusCode.NoContent, login.StatusCode);
+        string setCookie = Assert.Single(login.Headers.GetValues("Set-Cookie"));
+        Assert.StartsWith(WebPortalAuthentication.SessionCookie + "=", setCookie, StringComparison.Ordinal);
+        Assert.Contains("secure", setCookie, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("httponly", setCookie, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("samesite=lax", setCookie, StringComparison.OrdinalIgnoreCase);
+
+        using HttpResponseMessage session = await browser.SendAsync(HttpMethod.Get, sessionPath);
+        JsonElement profile = await session.Content.ReadFromJsonAsync<JsonElement>();
+        Assert.Equal(Owner, profile.GetProperty("userName").GetString());
+        Assert.False(profile.GetProperty("isMaintainer").GetBoolean());
+        using HttpResponseMessage forbidden = await browser.SendAsync(HttpMethod.Get, ClientUserAgentAdminAuthentication.ApiPath);
+        Assert.Equal(HttpStatusCode.Forbidden, forbidden.StatusCode);
+
+        string savedCookie = browser.CookieHeader;
+        using HttpResponseMessage logout = await browser.WriteAsync(HttpMethod.Post, Auth + "/logout");
+        Assert.Equal(HttpStatusCode.NoContent, logout.StatusCode);
+        using HttpResponseMessage replay = await browser.SendAsync(HttpMethod.Get, sessionPath, cookieOverride: savedCookie);
+        Assert.Equal(HttpStatusCode.Unauthorized, replay.StatusCode);
+
+        using HttpResponseMessage secondLogin = await browser.WriteAsync(HttpMethod.Post, Auth + "/login", credentials);
+        Assert.Equal(HttpStatusCode.NoContent, secondLogin.StatusCode);
+        HutaoUser owner = await environment.Context.Users.SingleAsync(user => user.Id == 1);
+        owner.SecurityStamp = Guid.NewGuid().ToString();
+        await environment.Context.SaveChangesAsync();
+        using HttpResponseMessage revoked = await browser.SendAsync(HttpMethod.Get, sessionPath);
+        Assert.Equal(HttpStatusCode.Unauthorized, revoked.StatusCode);
+    }
+
+    [Theory]
+    [InlineData(Auth + "/login")]
+    [InlineData("/admin/user-agent/api/login")]
+    public async Task PasswordLoginChecksIpBeforeTurnstileAndAccountQuotaAfterward(string route)
+    {
+        using ExportTestEnvironment environment = new();
+        await using WebApplication app = await CreateServerAsync(environment);
+        using Browser browser = new(app.GetTestServer());
+        MemoryWebPortalStore store = Assert.IsType<MemoryWebPortalStore>(app.Services.GetRequiredService<IWebPortalStore>());
+        var credentials = new { UserName = Owner, Password = "incorrect", TurnstileToken };
+
+        store.IpRateLimited = true;
+        using HttpResponseMessage throttled = await browser.WriteAsync(HttpMethod.Post, route, credentials);
+        Assert.Equal(HttpStatusCode.TooManyRequests, throttled.StatusCode);
+        Assert.Equal(0, environment.Handler.Calls);
+        Assert.Equal(0, store.AccountAttempts);
+
+        store.IpRateLimited = false;
+        using HttpResponseMessage rejected = await browser.WriteAsync(HttpMethod.Post, route, credentials);
+        Assert.Equal(HttpStatusCode.BadRequest, rejected.StatusCode);
+        Assert.Equal(1, environment.Handler.Calls);
+        Assert.Equal(0, store.AccountAttempts);
+
+        environment.Handler.Payload = LoginCaptcha;
+        using HttpResponseMessage verified = await browser.WriteAsync(HttpMethod.Post, route, credentials);
+        Assert.Equal(HttpStatusCode.Unauthorized, verified.StatusCode);
+        Assert.Equal(1, store.AccountAttempts);
+    }
+
+    [Theory]
+    [InlineData("/", "/en/")]
+    [InlineData("/index.html", "/en/account/developer-license/")]
+    public async Task LegacyBookmarkPreservesItsDestination(string path, string destination)
+    {
+        using ExportTestEnvironment environment = new();
+        await using WebApplication app = await CreateServerAsync(environment);
+        using Browser browser = new(app.GetTestServer());
+        using HttpResponseMessage response = await browser.SendAsync(HttpMethod.Get, path, cookieOverride: "NEXT_LOCALE=en");
+        Assert.Equal(HttpStatusCode.Redirect, response.StatusCode);
+        Assert.Equal(destination, response.Headers.Location?.OriginalString);
+    }
+
+    [Fact]
+    public async Task RedemptionExtendsTheLatestPersistedExpiry()
+    {
+        using ExportTestEnvironment environment = new();
+        const string code = "11111111-2222-3333";
+        environment.Context.RedeemCodes.Add(new()
+        {
+            Code = code, Creator = "fixture", Description = "fixture", ServiceType = RedeemCodeTargetServiceType.GachaLog,
+            Value = 7, CreateTime = DateTimeOffset.UtcNow,
+        });
+        await environment.Context.SaveChangesAsync();
+        await using WebApplication app = await CreateServerAsync(environment);
+        using IServiceScope scope = app.Services.CreateScope();
+        AppDbContext context = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+        HutaoUser tracked = await context.Users.SingleAsync(user => user.Id == 1);
+        long updatedExpiry = DateTimeOffset.UtcNow.AddDays(30).ToUnixTimeSeconds();
+        await environment.Context.Users.Where(user => user.Id == tracked.Id)
+            .ExecuteUpdateAsync(users => users.SetProperty(user => user.GachaLogExpireAt, updatedExpiry));
+
+        await scope.ServiceProvider.GetRequiredService<RedeemService>().UseRedeemCodeAsync(tracked.Id, code);
+
+        Assert.Equal(updatedExpiry + (7 * 24 * 60 * 60),
+            await environment.Context.Users.Where(user => user.Id == tracked.Id).Select(user => user.GachaLogExpireAt).SingleAsync());
+        Assert.Equal(tracked.Id, await environment.Context.RedeemCodeUseItems.Select(item => item.UsedBy).SingleAsync());
+    }
+
+    [Fact]
+    public async Task AccountActionsOnlyUseTheSignedInPassport()
+    {
+        using ExportTestEnvironment environment = new();
+        string code = "11111111-2222-3333";
+        environment.Context.RedeemCodes.Add(new()
+        {
+            Code = code, Creator = "fixture", Description = "fixture", ServiceType = RedeemCodeTargetServiceType.GachaLog,
+            Value = 7, CreateTime = DateTimeOffset.UtcNow,
+        });
+        environment.Context.Licenses.Add(new LicenseApplicationRecord
+        {
+            UserId = 1, ProjectUrl = "https://example.com/fixture", ApprovalCode = "fixture-approval-code",
+        });
+        await environment.Context.SaveChangesAsync();
+        await using WebApplication app = await CreateServerAsync(environment);
+        using Browser browser = new(app.GetTestServer());
+
+        environment.Handler.Payload = LoginCaptcha;
+        using HttpResponseMessage login = await browser.WriteAsync(HttpMethod.Post, Auth + "/login", new { UserName = Owner, Password, TurnstileToken });
+        Assert.Equal(HttpStatusCode.NoContent, login.StatusCode);
+        environment.Options.GachaWebExport.SecretKey = string.Empty;
+        int loginChecks = environment.Handler.Calls;
+        using HttpResponseMessage listing = await browser.SendAsync(HttpMethod.Get, Export);
+        JsonElement entries = await listing.Content.ReadFromJsonAsync<JsonElement>();
+        Assert.Equal(new[] { "100000001", "100000002" }, entries.EnumerateArray().Select(entry => entry.GetProperty("Uid").GetString()));
+
+        using HttpResponseMessage mixed = await browser.WriteAsync(HttpMethod.Post, Export, new { Uids = new[] { "100000002", "100000003" } });
+        Assert.Equal(HttpStatusCode.Forbidden, mixed.StatusCode);
+        using HttpResponseMessage export = await browser.WriteAsync(HttpMethod.Post, Export, new { Uids = new[] { "100000002" } });
+        Assert.Equal(HttpStatusCode.OK, export.StatusCode);
+        Assert.Equal("attachment", export.Content.Headers.ContentDisposition?.DispositionType);
+        Assert.Contains("v4.1", await export.Content.ReadAsStringAsync(), StringComparison.Ordinal);
+        Assert.Equal(loginChecks, environment.Handler.Calls);
+
+        using HttpResponseMessage redeem = await browser.WriteAsync(HttpMethod.Post, "/api/web/account/redeem", new { Code = code, UserName = "other@example.com" });
+        Assert.Equal(HttpStatusCode.OK, redeem.StatusCode);
+        Assert.Equal(1, await environment.Context.RedeemCodeUseItems.Select(item => item.UsedBy).SingleAsync());
+
+        using HttpResponseMessage license = await browser.WriteAsync(HttpMethod.Post, "/api/web/account/developer-license", new { ProjectUrl = "https://example.com/project" });
+        Assert.Equal(HttpStatusCode.Conflict, license.StatusCode);
+        Assert.Equal("licensePending", (await license.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("error").GetString());
+        Assert.Equal(loginChecks, environment.Handler.Calls);
+
+        environment.Options.GachaWebExport.Enabled = false;
+        using HttpResponseMessage disabled = await browser.SendAsync(HttpMethod.Get, Export);
+        Assert.Equal(HttpStatusCode.ServiceUnavailable, disabled.StatusCode);
+    }
+
+    [Fact]
+    public async Task MaintainerCanConfigureAndDisableTurnstileWithoutExposingTheSecret()
+    {
+        const string route = "/api/web/maintenance/turnstile";
+        const string replacement = "fixture-replacement-secret";
+        using ExportTestEnvironment environment = new();
+        await using WebApplication app = await CreateServerAsync(environment);
+        using Browser browser = new(app.GetTestServer());
+
+        using HttpResponseMessage unauthorized = await browser.SendAsync(HttpMethod.Get, route);
+        Assert.Equal(HttpStatusCode.Unauthorized, unauthorized.StatusCode);
+        environment.Handler.Payload = LoginCaptcha;
+        using HttpResponseMessage login = await browser.WriteAsync(HttpMethod.Post, Auth + "/login", new { UserName = Owner, Password, TurnstileToken });
+        Assert.Equal(HttpStatusCode.NoContent, login.StatusCode);
+        int loginChecks = environment.Handler.Calls;
+        using HttpResponseMessage forbidden = await browser.SendAsync(HttpMethod.Get, route);
+        Assert.Equal(HttpStatusCode.Forbidden, forbidden.StatusCode);
+
+        HutaoUser owner = await environment.Context.Users.SingleAsync(user => user.Id == 1);
+        owner.IsMaintainer = true;
+        await environment.Context.SaveChangesAsync();
+        using HttpResponseMessage initial = await browser.SendAsync(HttpMethod.Get, route);
+        JsonElement initialConfig = await initial.Content.ReadFromJsonAsync<JsonElement>();
+        Assert.True(initialConfig.GetProperty("enabled").GetBoolean());
+        Assert.True(initialConfig.GetProperty("hasSecret").GetBoolean());
+        Assert.DoesNotContain("test-secret", initialConfig.GetRawText(), StringComparison.Ordinal);
+        Guid revision = initialConfig.GetProperty("revision").GetGuid();
+        var disabled = new { Revision = revision, Enabled = false, SiteKey = "replacement-site", SecretKey = replacement, AllowedHostnames = new[] { "NEW.EXAMPLE.COM" } };
+
+        using HttpResponseMessage noCsrf = await browser.SendAsync(HttpMethod.Put, route, disabled);
+        Assert.Equal(HttpStatusCode.BadRequest, noCsrf.StatusCode);
+        using HttpResponseMessage disable = await browser.WriteAsync(HttpMethod.Put, route, disabled);
+        Assert.Equal(HttpStatusCode.NoContent, disable.StatusCode);
+        string ciphertext = (await environment.Context.TurnstileConfigurations.AsNoTracking().SingleAsync()).ProtectedSecretKey!;
+        Assert.DoesNotContain(replacement, ciphertext, StringComparison.Ordinal);
+        using HttpResponseMessage stale = await browser.WriteAsync(HttpMethod.Put, route, disabled);
+        Assert.Equal(HttpStatusCode.Conflict, stale.StatusCode);
+
+        using HttpResponseMessage publicConfig = await browser.SendAsync(HttpMethod.Get, "/Turnstile/Config");
+        JsonElement visible = (await publicConfig.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("data");
+        Assert.False(visible.GetProperty("Required").GetBoolean());
+        Assert.False(visible.GetProperty("Enabled").GetBoolean());
+        Assert.False(visible.TryGetProperty("SecretKey", out _));
+        using Browser captchaOff = new(app.GetTestServer());
+        using HttpResponseMessage loginWithoutCaptcha = await captchaOff.WriteAsync(HttpMethod.Post, Auth + "/login", new { UserName = Owner, Password });
+        Assert.Equal(HttpStatusCode.NoContent, loginWithoutCaptcha.StatusCode);
+        string legacy = "/GachaLog/WebExport";
+        using HttpResponseMessage exportConfig = await browser.SendAsync(HttpMethod.Get, legacy + "/Config");
+        JsonElement exportOptions = (await exportConfig.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("data");
+        Assert.True(exportOptions.GetProperty("Enabled").GetBoolean());
+        Assert.False(exportOptions.GetProperty("CaptchaRequired").GetBoolean());
+        using HttpResponseMessage send = await browser.SendAsync(HttpMethod.Post, legacy + "/SendCode", new { Email = Owner });
+        string requestId = (await send.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("data").GetProperty("RequestId").GetString()!;
+        Assert.Equal(loginChecks, environment.Handler.Calls);
+
+        using HttpResponseMessage current = await browser.SendAsync(HttpMethod.Get, route);
+        JsonElement active = await current.Content.ReadFromJsonAsync<JsonElement>();
+        Assert.DoesNotContain(replacement, active.GetRawText(), StringComparison.Ordinal);
+        Assert.Equal("new.example.com", active.GetProperty("allowedHostnames")[0].GetString());
+        var enabled = new { Revision = active.GetProperty("revision").GetGuid(), Enabled = true, SiteKey = "replacement-site", AllowedHostnames = new[] { "new.example.com" } };
+        using HttpResponseMessage restore = await browser.WriteAsync(HttpMethod.Put, route, enabled);
+        Assert.Equal(HttpStatusCode.NoContent, restore.StatusCode);
+        Assert.Equal(ciphertext, (await environment.Context.TurnstileConfigurations.AsNoTracking().SingleAsync()).ProtectedSecretKey);
+        using HttpResponseMessage verify = await browser.SendAsync(HttpMethod.Post, legacy + "/VerifyCode", new { RequestId = requestId, Code = environment.Mailer.Code });
+        Assert.Equal(HttpStatusCode.OK, verify.StatusCode);
+        using HttpResponseMessage missingToken = await browser.SendAsync(HttpMethod.Post, legacy + "/SendCode", new { Email = Owner });
+        Assert.Equal(HttpStatusCode.BadRequest, missingToken.StatusCode);
+        Assert.Equal(loginChecks, environment.Handler.Calls);
+    }
+
+    [Fact]
+    public async Task GithubChallengeIsBrowserBoundSingleUseAndOnlySignsInLinkedPassports()
+    {
+        using ExportTestEnvironment environment = new();
+        environment.Context.OAuthBindIdentities.Add(new()
+        {
+            UserId = 1, ProviderKind = OAuthProviderKind.Github, ProviderId = "node-fixture", DisplayName = "github-fixture", RefreshToken = string.Empty,
+        });
+        await environment.Context.SaveChangesAsync();
+        using GithubHandler github = new();
+        await using WebApplication app = await CreateServerAsync(environment, github);
+        using Browser browser = new(app.GetTestServer());
+        using Browser other = new(app.GetTestServer());
+        using HttpResponseMessage rejected = await browser.WriteAsync(HttpMethod.Post, Auth + "/github", new { Locale = "en" });
+        Assert.Equal(HttpStatusCode.BadRequest, rejected.StatusCode);
+        Assert.Equal("captchaFailed", (await rejected.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("error").GetString());
+        Assert.False(rejected.Headers.Contains("Set-Cookie"));
+        environment.Handler.Payload = LoginCaptcha;
+        var destination = new { Locale = "en", ReturnTo = "/en/account/gacha-export/", TurnstileToken };
+        string oldCookie;
+
+        using (HttpResponseMessage start = await browser.WriteAsync(HttpMethod.Post, Auth + "/github", destination))
+        {
+            var query = await GetGithubQueryAsync(start);
+            string state = query["state"].ToString();
+            oldCookie = browser.CookieHeader;
+            using HttpResponseMessage mismatch = await other.SendAsync(HttpMethod.Get, Callback + "?code=test&state=" + state);
+            Assert.Contains("oauth=expired", mismatch.Headers.Location?.OriginalString, StringComparison.Ordinal);
+            Assert.Equal(0, github.ExchangeCount);
+
+            using HttpResponseMessage completed = await browser.SendAsync(HttpMethod.Get, Callback + "?code=test&state=" + state);
+            Assert.Equal(destination.ReturnTo, completed.Headers.Location?.OriginalString);
+            Assert.Equal(query["code_challenge"].ToString(), github.Challenge);
+            using HttpResponseMessage replay = await browser.SendAsync(HttpMethod.Get, Callback + "?code=test&state=" + state, cookieOverride: oldCookie);
+            Assert.Contains("oauth=expired", replay.Headers.Location?.OriginalString, StringComparison.Ordinal);
+            Assert.Equal(1, github.ExchangeCount);
+        }
+
+        using HttpResponseMessage session = await browser.SendAsync(HttpMethod.Get, Auth + "/session");
+        Assert.Equal(Owner, (await session.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("userName").GetString());
+        Assert.Empty(environment.Context.RefreshTokens);
+
+        using HttpResponseMessage cancelledStart = await other.WriteAsync(HttpMethod.Post, Auth + "/github", destination);
+        var cancelledAuth = await GetGithubQueryAsync(cancelledStart);
+        using HttpResponseMessage cancelled = await other.SendAsync(HttpMethod.Get, Callback + "?error=access_denied&state=" + cancelledAuth["state"]);
+        Assert.Contains("oauth=cancelled", cancelled.Headers.Location?.OriginalString, StringComparison.Ordinal);
+        Assert.Equal(1, github.ExchangeCount);
+
+        github.NodeId = "unlinked-node";
+        using HttpResponseMessage unlinkedStart = await other.WriteAsync(HttpMethod.Post, Auth + "/github", new { Locale = "en", ReturnTo = "//example.net/", TurnstileToken });
+        var unlinkedAuth = await GetGithubQueryAsync(unlinkedStart);
+        using HttpResponseMessage unlinked = await other.SendAsync(HttpMethod.Get, Callback + "?code=test&state=" + unlinkedAuth["state"]);
+        Assert.Contains("oauth=failed", unlinked.Headers.Location?.OriginalString, StringComparison.Ordinal);
+        Assert.DoesNotContain("example.net", unlinked.Headers.Location?.OriginalString, StringComparison.Ordinal);
+        using HttpResponseMessage anonymous = await other.SendAsync(HttpMethod.Get, Auth + "/session");
+        Assert.Equal(HttpStatusCode.Unauthorized, anonymous.StatusCode);
+    }
+
+    private static async Task<Dictionary<string, Microsoft.Extensions.Primitives.StringValues>> GetGithubQueryAsync(HttpResponseMessage response)
+    {
+        response.EnsureSuccessStatusCode();
+        string url = (await response.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("url").GetString()!;
+        return QueryHelpers.ParseQuery(new Uri(url).Query);
+    }
+
+    private static async Task<WebApplication> CreateServerAsync(ExportTestEnvironment environment, GithubHandler? github = null)
+    {
+        WebApplicationBuilder builder = WebApplication.CreateBuilder();
+        builder.WebHost.UseTestServer();
+        IServiceCollection services = builder.Services;
+        environment.Options.Github = new() { ClientId = "fixture", ClientSecret = "fixture" };
+        environment.Options.JwtRaw = new string('X', 64);
+        services.AddSingleton(environment.Options);
+        services.AddSingleton(environment.Context.Database.GetDbConnection());
+        services.AddDbContext<AppDbContext>((provider, options) => options.UseSqlite(provider.GetRequiredService<DbConnection>()));
+        services.AddIdentityCore<HutaoUser>().AddEntityFrameworkStores<AppDbContext>();
+        services.AddAuthentication("Bearer").AddJwtBearer();
+        services.AddWebPortal();
+        services.AddSingleton<IWebPortalStore, MemoryWebPortalStore>();
+        services.AddClientUserAgentManagement(environment.Options.ClientUserAgentAdmin);
+        services.AddCors();
+        services.AddHttpClient();
+        if (github is not null)
+        {
+            services.AddSingleton(new HttpClient(github, disposeHandler: false));
+        }
+
+        services.AddSingleton(environment.Service);
+        services.AddSingleton<MailService>();
+        services.AddSingleton(environment.DataProtection);
+        services.AddScoped<TurnstileSettingsService>();
+        services.AddScoped<WebExportFilter>();
+        services.AddScoped(provider => new TurnstileService(new HttpClient(environment.Handler, disposeHandler: false),
+            provider.GetRequiredService<TurnstileSettingsService>()));
+        services.AddScoped<RedeemService>();
+        services.AddScoped<GachaLogExpireService>();
+        services.AddScoped<CdnExpireService>();
+        services.AddScoped<AccessionService>();
+        services.AddScoped<PassportService>();
+        services.AddScoped<GithubService>();
+        services.AddScoped<GithubApiService>();
+        services.AddSingleton<IAuthorizationMiddlewareResultHandler, ResponseAuthorizationMiddlewareResultHandler>();
+        services.AddControllers().AddApplicationPart(typeof(WebPortalAuthController).Assembly)
+            .AddJsonOptions(options => options.JsonSerializerOptions.PropertyNamingPolicy = null);
+
+        WebApplication app = builder.Build();
+        app.UseWebPortalProtection();
+        app.UseWebPortalRedirects();
+        app.UseCors();
+        app.UseRateLimiter();
+        app.UseAuthentication();
+        app.UseAuthorization();
+        app.MapControllers();
+        await app.StartAsync();
+        app.GetTestServer().BaseAddress = new("https://localhost");
+        using IServiceScope scope = app.Services.CreateScope();
+        UserManager<HutaoUser> users = scope.ServiceProvider.GetRequiredService<UserManager<HutaoUser>>();
+        Assert.True((await users.AddPasswordAsync((await users.FindByNameAsync(Owner))!, Password)).Succeeded);
+        return app;
+    }
+
+    private sealed class Browser : IDisposable
+    {
+        private readonly HttpClient client;
+        private readonly CookieContainer cookies = new();
+
+        public Browser(TestServer server)
+        {
+            client = server.CreateClient();
+        }
+
+        public string CookieHeader => cookies.GetCookieHeader(client.BaseAddress!);
+
+        public async Task<HttpResponseMessage> WriteAsync(HttpMethod method, string path, object? body = null)
+        {
+            using HttpResponseMessage csrf = await SendAsync(HttpMethod.Get, Auth + "/antiforgery");
+            var result = await csrf.Content.ReadFromJsonAsync<JsonElement>();
+            return await SendAsync(method, path, body, result.GetProperty("token").GetString());
+        }
+
+        public async Task<HttpResponseMessage> SendAsync(HttpMethod method, string path, object? body = null, string? csrf = null, string? cookieOverride = null)
+        {
+            using HttpRequestMessage request = new(method, path);
+            string cookie = cookieOverride ?? CookieHeader;
+            if (cookie.Length != 0)
+            {
+                request.Headers.TryAddWithoutValidation("Cookie", cookie);
+            }
+
+            if (csrf is not null)
+            {
+                request.Headers.Add(WebPortalAuthentication.AntiforgeryHeader, csrf);
+            }
+
+            if (body is not null)
+            {
+                request.Content = JsonContent.Create(body);
+            }
+
+            HttpResponseMessage response = await client.SendAsync(request);
+            if (response.Headers.TryGetValues("Set-Cookie", out IEnumerable<string>? values))
+            {
+                foreach (string value in values)
+                {
+                    cookies.SetCookies(client.BaseAddress!, value);
+                }
+            }
+
+            return response;
+        }
+
+        public void Dispose()
+        {
+            client.Dispose();
+        }
+    }
+
+    private sealed class GithubHandler : HttpMessageHandler
+    {
+        public string NodeId { get; set; } = "node-fixture";
+
+        public string? Challenge { get; private set; }
+
+        public int ExchangeCount { get; private set; }
+
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            if (request.RequestUri!.AbsolutePath == "/login/oauth/access_token")
+            {
+                string form = await request.Content!.ReadAsStringAsync(cancellationToken);
+                string verifier = QueryHelpers.ParseQuery("?" + form)["code_verifier"].ToString();
+                Challenge = WebEncoders.Base64UrlEncode(SHA256.HashData(Encoding.ASCII.GetBytes(verifier)));
+                ExchangeCount++;
+                return new(HttpStatusCode.OK) { Content = new StringContent("""{"access_token":"fixture"}""") };
+            }
+
+            Assert.Equal("/user", request.RequestUri.AbsolutePath);
+            return new(HttpStatusCode.OK) { Content = JsonContent.Create(new { node_id = NodeId, login = "fixture-user" }) };
+        }
+    }
+}

@@ -5,3 +5,19 @@
 
 - 应用需要 .NET 11；Dockerfile 使用 .NET 11 SDK 和 ASP.NET 运行时。
 - MySQL 使用 Microting.EntityFrameworkCore.MySql 11。该提供程序的迁移锁名称包含数据库名；MySQL 数据库名超过 45 个字符时，自动迁移可能因锁名称超过 64 个字符而失败。升级前请检查数据库名并备份数据库。
+
+## 胡桃云网站部署
+
+- 在 `src/Snap.Hutao.Server` 执行 `docker compose up -d --build`。Docker 编译 Next.js 静态产物，现有 ASP.NET 容器同源提供网站、API 和 Swagger。
+- Compose 通过 `.env` 注入运行时配置，Data Protection 密钥保存在 `hutao-web-keys` 卷。Docker 构建会排除本地 `appsettings*.json` 和 `.env*`。自管部署可通过 `App__WebPortal__DataProtectionKeyPath` 指定持久化密钥目录。多个实例共享密钥与 Redis。
+- 网站要求 HTTPS。由反向代理终止 TLS 时，以 `App__WebPortal__TrustedProxies__0` 等配置入口 IP 或 CIDR，入口覆盖 `X-Forwarded-Proto` 和 `X-Real-IP`。GitHub 网页登录复用同一站点的 `/OAuth/Callback/GitHub` 回调。
+- 网页会话和 GitHub 授权挑战复用 `App__RedisAddress` 的 Redis DB 15，要求 Redis 6.2 或以上版本。设置 `App__GachaWebExport__Enabled=true` 开启登录后的网页导出。旧邮箱验证码导出及开发者许可审批继续使用 SMTP。
+- 维护者可在侧栏的「维护者工具」中打开「Turnstile 验证」，配置 Site Key、Secret Key、允许域名和总开关。验证覆盖网页密码登录、GitHub 登录发起以及旧匿名提交，登录后的账号功能使用会话与 CSRF。部署时应用 `AddTurnstileSettings` 迁移，并保留 Data Protection 密钥卷。
+- 尚未保存后台策略的部署默认开启 Turnstile。首次安装可先注入 Widget 配置，或显式设置 `App__Turnstile__Enabled=false` 后登录后台配置。后台保存的开关优先于部署默认值。
+- 默认使用 Node 24 构建。部署环境可设置 `HUTAO_FRONTEND_NODE_IMAGE`，从可访问的镜像源选择兼容的 Node 镜像。
+
+## 网页开发与测试
+
+- 在 `src/Snap.Hutao.Server/frontend` 执行 `npm ci`、`npm run translations`、`npm run lint`、`npm run typecheck` 和 `npm run build`。中英文文案保存在 `messages`，仓库根目录提供 `crowdin.yml`。
+- 前端构建后，在测试项目的 `browser` 目录执行 `npm ci`、`npx playwright install chromium` 和 `npm test`。测试在 Chromium 中运行并模拟网站 API 与 Turnstile，截图保存到 `output/playwright`。
+- 发布前在隔离 HTTPS 站点，用测试 GitHub App、Turnstile 和邮件配置完成登录、许可申请、兑换、导出以及胡桃客户端重新导入。网页支持现有胡桃通行证，注册、找回密码和 GitHub 绑定管理通过胡桃客户端处理。

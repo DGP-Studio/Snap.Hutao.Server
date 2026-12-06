@@ -1,4 +1,4 @@
-﻿// Copyright (c) DGP Studio. All rights reserved.
+// Copyright (c) DGP Studio. All rights reserved.
 // Licensed under the MIT license.
 
 using Snap.Hutao.Server.Controller.Filter;
@@ -58,7 +58,7 @@ public class ServiceController : ControllerBase
 
     [HttpGet("GachaLog/Designation")]
     [ValidateClientUserAgent]
-    [SwaggerOperation(Summary = "为指定账号增加祈愿云服务时长", Description = "查询参数 userName 为胡桃账号，days 为增加的天数。需携带有维护权限的 Bearer 凭证。启用 UA 校验时，请发送已获准的客户端 User-Agent。")]
+    [SwaggerOperation(Summary = "为指定账号增加祈愿云服务时长", Description = "查询参数 userName 为胡桃通行证，days 为增加的天数。需携带有维护权限的 Bearer 凭证。启用 UA 校验时，请发送已获准的客户端 User-Agent。")]
     public async Task<IActionResult> GachaLogDesignationAsync([FromQuery] string userName, [FromQuery] int days)
     {
         TermExtendResult result = await gachaLogExpireService.ExtendTermForUserNameAsync(userName, days).ConfigureAwait(false);
@@ -81,7 +81,7 @@ public class ServiceController : ControllerBase
 
     [HttpGet("Distribution/Designation")]
     [ValidateClientUserAgent]
-    [SwaggerOperation(Summary = "为指定账号增加 CDN 服务时长", Description = "查询参数 userName 为胡桃账号，days 为增加的天数。需携带有维护权限的 Bearer 凭证。启用 UA 校验时，请发送已获准的客户端 User-Agent。")]
+    [SwaggerOperation(Summary = "为指定账号增加 CDN 服务时长", Description = "查询参数 userName 为胡桃通行证，days 为增加的天数。需携带有维护权限的 Bearer 凭证。启用 UA 校验时，请发送已获准的客户端 User-Agent。")]
     public async Task<IActionResult> DistributionDesignationAsync([FromQuery] string userName, [FromQuery] int days)
     {
         TermExtendResult result = await cdnExpireService.ExtendTermForUserNameAsync(userName, days).ConfigureAwait(false);

@@ -9,7 +9,6 @@ public sealed class SendExportCodeRequest
     [StringLength(254)]
     public string Email { get; set; } = string.Empty;
 
-    [Required]
     [StringLength(2048)]
-    public string TurnstileToken { get; set; } = string.Empty;
+    public string? TurnstileToken { get; set; }
 }

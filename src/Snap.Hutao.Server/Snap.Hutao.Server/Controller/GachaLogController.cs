@@ -1,4 +1,4 @@
-﻿// Copyright (c) DGP Studio. All rights reserved.
+// Copyright (c) DGP Studio. All rights reserved.
 // Licensed under the MIT license.
 
 using Snap.Hutao.Server.Controller.Filter;
@@ -69,7 +69,7 @@ public class GachaLogController : ControllerBase
     {
         if (!this.TryGetUserId(out int userId))
         {
-            return Model.Response.Response.Fail(ReturnCode.LoginFail, "请先登录或注册胡桃账号", ServerKeys.ServerPassportLoginRequired);
+            return Model.Response.Response.Fail(ReturnCode.LoginFail, "请先登录或注册胡桃通行证", ServerKeys.ServerPassportLoginRequired);
         }
 
         List<GachaEntry> entries = await gachaLogService.GetGachaEntriesForUserAsync(userId).ConfigureAwait(false);
@@ -95,7 +95,7 @@ public class GachaLogController : ControllerBase
     {
         if (!this.TryGetUserId(out int userId))
         {
-            return Model.Response.Response.Fail(ReturnCode.LoginFail, "请先登录或注册胡桃账号", ServerKeys.ServerPassportLoginRequired);
+            return Model.Response.Response.Fail(ReturnCode.LoginFail, "请先登录或注册胡桃通行证", ServerKeys.ServerPassportLoginRequired);
         }
 
         List<SimpleGachaItem> gachaItems = await gachaLogService.GetGachaItemsEarlyThanEndIdsAsync(userId, uidAndEndIds).ConfigureAwait(false);
@@ -123,7 +123,7 @@ public class GachaLogController : ControllerBase
         return result.Kind switch
         {
             GachaLogSaveResultKind.Ok => Response<GachaLogSaveResult>.Success($"上传了 {uidAndItems.Uid} 的 {uidAndItems.Items.Count} 条数据，存储了 {result.SaveCount} 条数据", ServerKeys.ServerGachaLogServiceUploadEntrySucceed, result),
-            GachaLogSaveResultKind.UidPerUserLimitExceeded => Model.Response.Response.Fail(ReturnCode.TooManyGachaLogUids, "单个胡桃账号最多保存 5 个 Uid 的祈愿记录", ServerKeys.ServerGachaLogServiceInsufficientRecordSlot),
+            GachaLogSaveResultKind.UidPerUserLimitExceeded => Model.Response.Response.Fail(ReturnCode.TooManyGachaLogUids, "单个胡桃通行证最多保存 5 个 Uid 的祈愿记录", ServerKeys.ServerGachaLogServiceInsufficientRecordSlot),
             GachaLogSaveResultKind.InvalidGachaItemDetected => Model.Response.Response.Fail(ReturnCode.InvalidGachaLogItems, "无效的数据，无法保存至云端", ServerKeys.ServerGachaLogServiceInvalidGachaLogData),
             GachaLogSaveResultKind.DatebaseOperationFailed => Model.Response.Response.Fail(ReturnCode.GachaLogDbException, "数据异常，无法保存至云端", ServerKeys.ServerGachaLogServiceServerDatabaseError),
             _ => throw new InvalidOperationException(),

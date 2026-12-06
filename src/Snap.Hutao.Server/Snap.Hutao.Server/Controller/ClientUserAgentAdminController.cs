@@ -2,36 +2,32 @@
 // Licensed under the MIT license.
 
 using Microsoft.AspNetCore.Antiforgery;
-using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Cors;
 using Microsoft.AspNetCore.RateLimiting;
 using Microsoft.AspNetCore.Routing;
 using Snap.Hutao.Server.Controller.Filter;
 using Snap.Hutao.Server.Model.ClientUserAgent;
 using Snap.Hutao.Server.Model.Entity;
-using Snap.Hutao.Server.Model.Entity.Passport;
 using Snap.Hutao.Server.Service.ClientUserAgent;
+using Snap.Hutao.Server.Service.WebPortal;
 using Swashbuckle.AspNetCore.Annotations;
-using System.Security.Claims;
 
 namespace Snap.Hutao.Server.Controller;
 
 [ApiController]
 [ApiExplorerSettings(GroupName = "ClientUserAgentAdmin")]
-[Authorize(AuthenticationSchemes = ClientUserAgentAdminAuthentication.Scheme)]
+[Authorize(Policy = WebPortalAuthentication.MaintainerPolicy)]
 [TypeFilter(typeof(ClientUserAgentAntiforgeryFilter))]
 [DisableCors]
 [Route("admin/user-agent/api")]
 public sealed class ClientUserAgentAdminController : ControllerBase
 {
     private readonly ClientUserAgentService policyService;
-    private readonly UserManager<HutaoUser> users;
     private readonly EndpointDataSource endpoints;
 
-    public ClientUserAgentAdminController(ClientUserAgentService policyService, UserManager<HutaoUser> users, EndpointDataSource endpoints)
+    public ClientUserAgentAdminController(ClientUserAgentService policyService, EndpointDataSource endpoints)
     {
         this.policyService = policyService;
-        this.users = users;
         this.endpoints = endpoints;
     }
 
@@ -47,22 +43,20 @@ public sealed class ClientUserAgentAdminController : ControllerBase
     [EnableRateLimiting(ClientUserAgentAdminAuthentication.LoginRateLimit)]
     [HttpPost("login")]
     [RequestSizeLimit(8192)]
-    [SwaggerOperation(Summary = "登录 UA 管理后台", Description = "提交维护者的 UserName（胡桃账号邮箱）与 Password。使用 HTTPS，附上 X-Hutao-CSRF，登录成功后保留后台会话 Cookie。")]
-    public async Task<IActionResult> LoginAsync([FromBody] ClientUserAgentAdminLogin login)
+    [SwaggerOperation(Summary = "登录 UA 管理后台", Description = "提交维护者的 UserName 与 Password，附上 X-Hutao-CSRF。开启人机验证时提交 TurnstileToken，action 为 web_login。")]
+    public async Task<IActionResult> LoginAsync([FromBody] ClientUserAgentAdminLogin login, [FromServices] WebPortalSignIn signIn)
     {
-        HutaoUser? user = await users.FindByNameAsync(login.UserName.Trim()).ConfigureAwait(false);
-        if (user is null || !await users.CheckPasswordAsync(user, login.Password).ConfigureAwait(false) || !user.IsMaintainer)
+        int status = await signIn.SignInWithPasswordAsync(HttpContext, login.UserName, login.Password, login.TurnstileToken, maintainerOnly: true).ConfigureAwait(false);
+        if (status == StatusCodes.Status400BadRequest)
         {
-            return Unauthorized(new { message = "无法登录，请检查账号、密码及维护者权限。" });
+            return BadRequest(new { error = "captchaFailed", message = "人机验证失败，请重新完成验证。" });
         }
 
-        ClaimsIdentity identity = new(
-            [
-                new(ClaimTypes.NameIdentifier, await users.GetUserIdAsync(user).ConfigureAwait(false)),
-                new(ClientUserAgentAdminAuthentication.SecurityStampClaim, await users.GetSecurityStampAsync(user).ConfigureAwait(false)),
-            ],
-            ClientUserAgentAdminAuthentication.Scheme);
-        await HttpContext.SignInAsync(ClientUserAgentAdminAuthentication.Scheme, new ClaimsPrincipal(identity)).ConfigureAwait(false);
+        if (status != StatusCodes.Status204NoContent)
+        {
+            return StatusCode(status, new { message = "无法登录，请检查账号、密码及维护者权限。" });
+        }
+
         return NoContent();
     }
 
@@ -70,7 +64,7 @@ public sealed class ClientUserAgentAdminController : ControllerBase
     [SwaggerOperation(Summary = "退出 UA 管理后台", Description = "使用后台会话 Cookie 和 X-Hutao-CSRF 退出当前浏览器会话。")]
     public async Task<IActionResult> LogoutAsync()
     {
-        await HttpContext.SignOutAsync(ClientUserAgentAdminAuthentication.Scheme).ConfigureAwait(false);
+        await WebPortalAuthentication.SignOutAsync(HttpContext).ConfigureAwait(false);
         return NoContent();
     }
 
@@ -100,7 +94,7 @@ public sealed class ClientUserAgentAdminController : ControllerBase
 
         if (settings.Revision != policy.Revision)
         {
-            return Conflict(new { message = "策略已更新，请核对当前规则后重新确认开关。" });
+            return Conflict(new { error = "policyConflict", message = "策略已更新，请核对当前规则后重新确认开关。" });
         }
 
         policy.Enabled = settings.Enabled.GetValueOrDefault();
@@ -118,7 +112,7 @@ public sealed class ClientUserAgentAdminController : ControllerBase
 
         if (settings.Revision != policy.Revision)
         {
-            return Conflict(new { message = "策略已更新，请核对当前规则后重新确认开关。" });
+            return Conflict(new { error = "policyConflict", message = "策略已更新，请核对当前规则后重新确认开关。" });
         }
 
         string[] ids = ClientUserAgentEndpoints.List(endpoints).Select(endpoint => endpoint.Id).ToArray();
@@ -143,17 +137,17 @@ public sealed class ClientUserAgentAdminController : ControllerBase
     }
 
     [HttpPost("rules")]
-    [SwaggerOperation(Summary = "新增允许的客户端", Description = "提交 ClientName、Mode（Any、GreaterThan 或 Range）和所需的 SemVer 端点。使用后台会话及 X-Hutao-CSRF。")]
-    public Task<IActionResult> AddRuleAsync([FromBody] ClientUserAgentRule rule, CancellationToken cancellationToken)
+    [SwaggerOperation(Summary = "新增允许的客户端", Description = "提交 ClientName、Mode（Any、GreaterThan 或 Range）和所需的 SemVer 端点。可传入查询参数 revision 保护当前策略。使用后台会话及 X-Hutao-CSRF。")]
+    public Task<IActionResult> AddRuleAsync([FromBody] ClientUserAgentRule rule, [FromQuery] Guid? revision, CancellationToken cancellationToken)
     {
-        return WriteRuleAsync(null, rule, cancellationToken);
+        return WriteRuleAsync(null, rule, revision, cancellationToken);
     }
 
     [HttpPut("rules/{id:guid}")]
-    [SwaggerOperation(Summary = "修改允许的客户端", Description = "指定规则 id，并提交新的客户端名称及完整版本条件。使用后台会话及 X-Hutao-CSRF。")]
-    public Task<IActionResult> UpdateRuleAsync(Guid id, [FromBody] ClientUserAgentRule rule, CancellationToken cancellationToken)
+    [SwaggerOperation(Summary = "修改允许的客户端", Description = "指定规则 id，并提交新的客户端名称及完整版本条件。可传入查询参数 revision 保护当前策略。使用后台会话及 X-Hutao-CSRF。")]
+    public Task<IActionResult> UpdateRuleAsync(Guid id, [FromBody] ClientUserAgentRule rule, [FromQuery] Guid? revision, CancellationToken cancellationToken)
     {
-        return WriteRuleAsync(id, rule, cancellationToken);
+        return WriteRuleAsync(id, rule, revision, cancellationToken);
     }
 
     [HttpDelete("rules/{id:guid}")]
@@ -179,11 +173,11 @@ public sealed class ClientUserAgentAdminController : ControllerBase
         return await SaveAsync(policy, rules, cancellationToken).ConfigureAwait(false);
     }
 
-    private async Task<IActionResult> WriteRuleAsync(Guid? id, ClientUserAgentRule rule, CancellationToken cancellationToken)
+    private async Task<IActionResult> WriteRuleAsync(Guid? id, ClientUserAgentRule rule, Guid? revision, CancellationToken cancellationToken)
     {
         if (ClientUserAgentService.ValidateRule(rule) is { } error)
         {
-            return BadRequest(new { message = error });
+            return BadRequest(new { error = "invalidRule", message = error });
         }
 
         if (await policyService.ReadPolicyAsync(cancellationToken).ConfigureAwait(false) is not { } policy)
@@ -192,6 +186,11 @@ public sealed class ClientUserAgentAdminController : ControllerBase
         }
 
         List<ClientUserAgentRule> rules = ClientUserAgentService.ReadRules(policy);
+        if (revision.HasValue && revision.Value != policy.Revision)
+        {
+            return Conflict(new { error = "policyConflict", message = "策略已更新，请核对当前规则后重新编辑。" });
+        }
+
         int existing = id.HasValue ? rules.FindIndex(candidate => candidate.Id == id.Value) : -1;
         if (id.HasValue && existing < 0)
         {
@@ -200,7 +199,7 @@ public sealed class ClientUserAgentAdminController : ControllerBase
 
         if (rules.Any(candidate => candidate.Id != id && string.Equals(candidate.ClientName, rule.ClientName, StringComparison.OrdinalIgnoreCase)))
         {
-            return Conflict(new { message = "此客户端已有规则。" });
+            return Conflict(new { error = "ruleExists", message = "此客户端已有规则。" });
         }
 
         ClientUserAgentRule updated = rule with

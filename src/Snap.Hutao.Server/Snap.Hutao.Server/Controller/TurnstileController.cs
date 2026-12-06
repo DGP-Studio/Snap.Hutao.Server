@@ -2,7 +2,7 @@
 // Licensed under the MIT license.
 
 using Snap.Hutao.Server.Model.Response;
-using Snap.Hutao.Server.Option;
+using Snap.Hutao.Server.Service.Turnstile;
 using Swashbuckle.AspNetCore.Annotations;
 
 namespace Snap.Hutao.Server.Controller;
@@ -12,19 +12,21 @@ namespace Snap.Hutao.Server.Controller;
 [ApiExplorerSettings(GroupName = "Passport")]
 public sealed class TurnstileController : ControllerBase
 {
-    private readonly AppOptions options;
+    private readonly TurnstileSettingsService settings;
 
-    public TurnstileController(AppOptions options)
+    public TurnstileController(TurnstileSettingsService settings)
     {
-        this.options = options;
+        this.settings = settings;
     }
 
     [HttpGet("Config")]
-    [SwaggerOperation(Summary = "获取网页人机验证配置", Description = "返回 Turnstile 可用状态 Enabled 和公开的 SiteKey。无需登录；不可用时请勿提交许可证申请或匿名兑换。")]
-    public IActionResult Config()
+    [SwaggerOperation(Summary = "获取网页人机验证配置", Description = "Required 表示操作须完成人机验证。Enabled 表示可加载组件。Required 为 true 且 Enabled 为 false 时请稍后重试。")]
+    public async Task<IActionResult> Config(CancellationToken cancellationToken)
     {
         Response.Headers.CacheControl = "no-store";
-        TurnstileOptions turnstile = options.GetTurnstileOptions();
-        return Response<object>.Success("获取配置成功", new { Enabled = turnstile.IsAvailable, SiteKey = turnstile.IsAvailable ? turnstile.SiteKey : null });
+        TurnstilePolicy? policy = await settings.ReadAsync(cancellationToken).ConfigureAwait(false);
+        bool required = policy?.Required ?? true;
+        bool enabled = required && policy?.Widget.IsAvailable == true;
+        return Response<object>.Success("获取配置成功", new { Required = required, Enabled = enabled, SiteKey = enabled ? policy!.Widget.SiteKey : null });
     }
 }

@@ -1,4 +1,4 @@
-﻿// Copyright (c) DGP Studio. All rights reserved.
+// Copyright (c) DGP Studio. All rights reserved.
 // Licensed under the MIT license.
 
 using Snap.Hutao.Server.Controller.Filter;
@@ -23,8 +23,8 @@ public sealed class AccessionController : ControllerBase
 
     [HttpPost("ApplyOpenSourceLicense")]
     [SwaggerOperation(Summary = "申请开源开发者许可证", Description = """
-        UserName：胡桃账号邮箱。ProjectUrl：维护的开源项目地址。Token：本次 Turnstile 验证令牌，action 为 license_application。
-        每次提交后须重新完成人机验证。成功提交后请等待邮件答复。
+        UserName：胡桃通行证邮箱。ProjectUrl：维护的开源项目地址。
+        人机验证开启时提交 Token，action 为 license_application。成功后请等待邮件答复。
         """)]
     public async Task<IActionResult> ApplyOpenSourceLicenseAsync([FromBody] LicenseApplication info, CancellationToken cancellationToken)
     {

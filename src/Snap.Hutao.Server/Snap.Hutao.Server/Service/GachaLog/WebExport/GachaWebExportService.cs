@@ -33,9 +33,9 @@ public sealed class GachaWebExportService
         this.options = options;
     }
 
-    public async Task<string> SendCodeAsync(string email, string turnstileToken, string ip, CancellationToken cancellationToken)
+    public async Task<string> SendCodeAsync(string email, string? turnstileToken, string ip, CancellationToken cancellationToken)
     {
-        if (!options.IsGachaWebExportAvailable)
+        if (!options.GachaWebExport.Enabled)
         {
             throw new WebExportException(503, ReturnCode.GachaLogServiceNotAllowed, "网页导出服务暂未开放。");
         }
@@ -56,7 +56,7 @@ public sealed class GachaWebExportService
         ExportIdentity? identity = user is null ? null : new(user.Id, normalizedEmail);
         string requestId = ExportSecurity.CreateToken();
         string code = RandomNumberGenerator.GetInt32(1000000).ToString("D6", CultureInfo.InvariantCulture);
-        int retryAfter = await store.ReserveSendAsync(normalizedEmail, ip, requestId, ExportSecurity.HashCode(options.GetTurnstileOptions().SecretKey, requestId, code), identity).ConfigureAwait(false);
+        int retryAfter = await store.ReserveSendAsync(normalizedEmail, ip, requestId, GetCodeHash(requestId, code), identity).ConfigureAwait(false);
         if (retryAfter > 0)
         {
             throw new WebExportException(429, ReturnCode.VerifyCodeTooFrequently, "发送请求过于频繁，请稍后重试。", retryAfter);
@@ -82,7 +82,7 @@ public sealed class GachaWebExportService
 
     public async Task<string> VerifyCodeAsync(string requestId, string code, string ip, CancellationToken cancellationToken)
     {
-        ExportIdentity? identity = await store.ConsumeCodeAsync(requestId, ExportSecurity.HashCode(options.GetTurnstileOptions().SecretKey, requestId, code), ip).ConfigureAwait(false);
+        ExportIdentity? identity = await store.ConsumeCodeAsync(requestId, GetCodeHash(requestId, code), ip).ConfigureAwait(false);
         if (identity is null || !await UserExistsAsync(identity, cancellationToken).ConfigureAwait(false))
         {
             throw new WebExportException(400, ReturnCode.VerifyCodeNotAllowed, "验证码无效或已过期，请检查验证码或重新发送。");
@@ -183,6 +183,23 @@ public sealed class GachaWebExportService
     private static WebExportException Unauthorized()
     {
         return new(401, ReturnCode.LoginFail, "导出验证已失效，请重新验证邮箱。");
+    }
+
+    private string GetCodeHash(string requestId, string code)
+    {
+        // Keep existing email challenges verifiable when a maintainer changes the widget.
+        string deploymentSecret = options.GetTurnstileOptions().SecretKey;
+        if (string.IsNullOrWhiteSpace(deploymentSecret))
+        {
+            if (string.IsNullOrWhiteSpace(options.JwtRaw))
+            {
+                throw new WebExportException(503, ReturnCode.InternalStateException, "网页导出服务暂时不可用。");
+            }
+
+            deploymentSecret = ExportSecurity.HashCode(options.JwtRaw, "hutao-export", "email-code-v1");
+        }
+
+        return ExportSecurity.HashCode(deploymentSecret, requestId, code);
     }
 
     private Task<bool> UserExistsAsync(ExportIdentity identity, CancellationToken cancellationToken)

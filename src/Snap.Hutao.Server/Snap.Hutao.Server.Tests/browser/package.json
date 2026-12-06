@@ -1,6 +1,6 @@
 {
   "name": "hutao-web-export-browser-tests",
   "private": true,
-  "scripts": { "test": "node web-export.cjs && node turnstile-forms.cjs && node user-agent-admin.cjs" },
+  "scripts": { "test": "node portal.cjs" },
   "devDependencies": { "playwright": "1.65.1" }
 }
