@@ -13,7 +13,7 @@
 - 从 [`.env.example`](src/Snap.Hutao.Server/.env.example) 创建部署目录中的 `.env`，仅授权部署账户读取。ASP.NET Core 通过默认配置提供程序读取容器环境变量。JSON 配置层级用双下划线连接，例如 `ConnectionStrings__PrimaryMysql8`，数组从 `0` 开始编号，例如 `App__Discord__OwnerIds__0`。升级使用本地 `appsettings.json` 的旧部署前，请迁移所需配置并保留现有环境变量的覆盖值。
 - 修改 `.env` 后，执行 `docker compose config --quiet` 验证语法，再执行 `docker compose up -d --no-deps --no-build --force-recreate homa-server` 使配置生效。含有美元符号、反斜杠或换行的值请按 Compose 的 `env_file` 语法引用，并检查实际解析结果，避免把配置值写入日志。
 - 网站要求 HTTPS。由反向代理终止 TLS 时，以 `App__WebPortal__TrustedProxies__0` 等配置入口 IP 或 CIDR，入口覆盖 `X-Forwarded-Proto` 和 `X-Real-IP`。GitHub 网页登录复用同一站点的 `/OAuth/Callback/GitHub` 回调。
-- 网页会话和 GitHub 授权挑战复用 `App__RedisAddress` 的 Redis DB 15，要求 Redis 6.2 或以上版本。设置 `App__GachaWebExport__Enabled=true` 开启登录后的网页导出。旧邮箱验证码导出及开发者许可审批继续使用 SMTP。
+- 网页会话和 GitHub 授权挑战复用 `App__RedisAddress` 的 Redis DB 15，要求 Redis 6.2 或以上版本。设置 `App__GachaWebExport__Enabled=true` 开启登录后的祈愿记录查看及 UIGF 下载。旧邮箱验证码导出及开发者许可审批继续使用 SMTP。
 - 维护者可在侧栏的「维护者工具」中打开「Turnstile 验证」，配置 Site Key、Secret Key、允许域名和总开关。验证覆盖网页密码登录、网页找回密码发码以及旧匿名提交。登录后的账号功能使用会话与 CSRF。部署时应用 `AddTurnstileSettings` 迁移，并保留 Data Protection 密钥卷。
 - 尚未保存后台策略的部署默认开启 Turnstile。首次安装可先注入 Widget 配置，或显式设置 `App__Turnstile__Enabled=false` 后登录后台配置。后台保存的开关优先于部署默认值。
 - 默认使用 Node 24 构建。部署环境可设置 `HUTAO_FRONTEND_NODE_IMAGE`，从可访问的镜像源选择兼容的 Node 镜像。

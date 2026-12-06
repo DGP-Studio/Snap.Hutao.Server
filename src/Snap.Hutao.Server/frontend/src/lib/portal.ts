@@ -23,7 +23,7 @@ export function errorKey(error: unknown) {
   } as Record<number, string>)[error.status] ?? 'unexpected';
 }
 
-export async function portalResponse(path: string, method = 'GET', body?: object) {
+export async function portalResponse(path: string, method = 'GET', body?: object, signal?: AbortSignal) {
   const headers = new Headers();
   if (method !== 'GET') {
     const csrf = await portalJson<{ token: string }>(web + '/auth/antiforgery');
@@ -33,12 +33,12 @@ export async function portalResponse(path: string, method = 'GET', body?: object
 
   const response = await fetch(path, {
     method, headers, body: body ? JSON.stringify(body) : undefined,
-    credentials: 'same-origin', cache: 'no-store',
+    credentials: 'same-origin', cache: 'no-store', signal,
   });
 
   if (!response.ok) {
     const payload = await response.json().catch(() => null);
-    if (response.status === 401 && (path.startsWith(web + '/account/') || path.startsWith(web + '/maintenance/')
+    if (!signal?.aborted && response.status === 401 && (path.startsWith(web + '/account/') || path.startsWith(web + '/maintenance/')
       || path.startsWith(ua) || path === web + '/auth/logout')) {
       window.dispatchEvent(new Event('hutao-session-expired'));
     }
@@ -48,8 +48,8 @@ export async function portalResponse(path: string, method = 'GET', body?: object
   return response;
 }
 
-export async function portalJson<T>(path: string, method = 'GET', body?: object): Promise<T> {
-  const response = await portalResponse(path, method, body);
+export async function portalJson<T>(path: string, method = 'GET', body?: object, signal?: AbortSignal): Promise<T> {
+  const response = await portalResponse(path, method, body, signal);
   if (response.status === 204) return undefined as T;
   return response.json() as Promise<T>;
 }

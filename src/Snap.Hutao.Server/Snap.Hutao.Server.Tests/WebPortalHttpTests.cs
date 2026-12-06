@@ -13,8 +13,10 @@ using Snap.Hutao.Server.Controller;
 using Snap.Hutao.Server.Controller.Filter;
 using Snap.Hutao.Server.Model.Context;
 using Snap.Hutao.Server.Model.Entity;
+using Snap.Hutao.Server.Model.Entity.GachaLog;
 using Snap.Hutao.Server.Model.Entity.Passport;
 using Snap.Hutao.Server.Model.Entity.Redeem;
+using Snap.Hutao.Server.Model.Metadata;
 using Snap.Hutao.Server.Model.Redeem;
 using Snap.Hutao.Server.Model.WebPortal;
 using Snap.Hutao.Server.Service;
@@ -33,6 +35,7 @@ using System.Net.Http.Json;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
+using System.Text.Json.Serialization;
 using System.Threading.Channels;
 using Xunit;
 
@@ -216,6 +219,62 @@ public sealed class WebPortalHttpTests
 
         environment.Options.GachaWebExport.Enabled = false;
         using HttpResponseMessage disabled = await browser.SendAsync(HttpMethod.Get, Export);
+        Assert.Equal(HttpStatusCode.ServiceUnavailable, disabled.StatusCode);
+    }
+
+    [Fact]
+    public async Task WishRecordsArePrivateAndPageByExactIdForExpiredOwners()
+    {
+        const string route = "/api/web/account/gacha-records/";
+        const string uid = "100000005";
+        const long firstId = 9007199254740993L;
+        DateTimeOffset time = new(2025, 1, 1, 8, 30, 0, TimeSpan.FromHours(8));
+        using ExportTestEnvironment environment = new();
+        environment.Context.GachaItems.AddRange(Enumerable.Range(0, 1001).Select(index => new EntityGachaItem
+        {
+            UserId = 1, Uid = uid, Id = firstId + index, ItemId = 10000002, Time = time,
+            GachaType = GachaConfigType.SpeicalActivityAvatar, QueryType = GachaConfigType.ActivityAvatar,
+        }));
+        await environment.Context.SaveChangesAsync();
+        await using WebApplication app = await CreateServerAsync(environment);
+        using Browser browser = new(app.GetTestServer());
+
+        using HttpResponseMessage anonymous = await browser.SendAsync(HttpMethod.Get, route + uid);
+        Assert.Equal(HttpStatusCode.Unauthorized, anonymous.StatusCode);
+        Assert.True(anonymous.Headers.CacheControl?.NoStore);
+        environment.Handler.Payload = LoginCaptcha;
+        using HttpResponseMessage login = await browser.WriteAsync(HttpMethod.Post, Auth + "/login", new { UserName = Owner, Password, TurnstileToken });
+        Assert.Equal(HttpStatusCode.NoContent, login.StatusCode);
+        using HttpResponseMessage other = await browser.SendAsync(HttpMethod.Get, route + "100000003");
+        using HttpResponseMessage missing = await browser.SendAsync(HttpMethod.Get, route + "100000099");
+        Assert.Equal(HttpStatusCode.NotFound, other.StatusCode);
+        Assert.Equal(HttpStatusCode.NotFound, missing.StatusCode);
+        using HttpResponseMessage excluded = await browser.SendAsync(HttpMethod.Get, route + "100000002");
+        Assert.Equal(HttpStatusCode.OK, excluded.StatusCode);
+        using HttpResponseMessage malformed = await browser.SendAsync(HttpMethod.Get, route + uid + "?beforeId=9e15");
+        Assert.Equal(HttpStatusCode.BadRequest, malformed.StatusCode);
+
+        using HttpResponseMessage first = await browser.SendAsync(HttpMethod.Get, route + uid);
+        Assert.Equal(HttpStatusCode.OK, first.StatusCode);
+        Assert.True(first.Headers.CacheControl?.NoStore);
+        JsonElement page = await first.Content.ReadFromJsonAsync<JsonElement>();
+        JsonElement items = page.GetProperty("Items");
+        Assert.Equal(1000, items.GetArrayLength());
+        Assert.Equal("9007199254741993", items[0].GetProperty("Id").GetString());
+        Assert.Equal(400, items[0].GetProperty("GachaType").GetInt32());
+        Assert.Equal(301, items[0].GetProperty("QueryType").GetInt32());
+        Assert.Equal(10000002, items[0].GetProperty("ItemId").GetInt32());
+        Assert.Equal(time.ToUniversalTime(), items[0].GetProperty("Time").GetDateTimeOffset());
+        Assert.Equal(TimeSpan.Zero, items[0].GetProperty("Time").GetDateTimeOffset().Offset);
+        string? cursor = page.GetProperty("NextBeforeId").GetString();
+        Assert.Equal("9007199254740994", cursor);
+        using HttpResponseMessage next = await browser.SendAsync(HttpMethod.Get, route + uid + "?beforeId=" + cursor);
+        JsonElement last = await next.Content.ReadFromJsonAsync<JsonElement>();
+        Assert.Equal(JsonValueKind.Null, last.GetProperty("NextBeforeId").ValueKind);
+        Assert.Equal("9007199254740993", Assert.Single(last.GetProperty("Items").EnumerateArray()).GetProperty("Id").GetString());
+
+        environment.Options.GachaWebExport.Enabled = false;
+        using HttpResponseMessage disabled = await browser.SendAsync(HttpMethod.Get, route + uid);
         Assert.Equal(HttpStatusCode.ServiceUnavailable, disabled.StatusCode);
     }
 
@@ -858,7 +917,11 @@ public sealed class WebPortalHttpTests
         services.AddScoped<GithubApiService>();
         services.AddSingleton<IAuthorizationMiddlewareResultHandler, ResponseAuthorizationMiddlewareResultHandler>();
         services.AddControllers().AddApplicationPart(typeof(WebPortalAuthController).Assembly)
-            .AddJsonOptions(options => options.JsonSerializerOptions.PropertyNamingPolicy = null);
+            .AddJsonOptions(options =>
+            {
+                options.JsonSerializerOptions.PropertyNamingPolicy = null;
+                options.JsonSerializerOptions.DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull;
+            });
 
         WebApplication app = builder.Build();
         app.UseWebPortalProtection();

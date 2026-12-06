@@ -7,6 +7,7 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Infrastructure;
 using Microsoft.EntityFrameworkCore.Migrations;
 using Snap.Hutao.Server.Model.Context;
+using Snap.Hutao.Server.Model.WebPortal;
 using Snap.Hutao.Server.Option;
 using Snap.Hutao.Server.Service.GachaLog.WebExport;
 using Snap.Hutao.Server.Service.Turnstile;
@@ -81,6 +82,13 @@ public sealed class MySqlExportTests
         using ExportTestEnvironment environment = new(mysql: true);
         await GachaWebExportTests.AssertExportAsync(environment);
         Assert.Equal(403, (await Assert.ThrowsAsync<WebExportException>(() => environment.Service.ExportAsync(environment.Identity, ["100000001", "100000003"], default))).StatusCode);
+        WebGachaRecordPage page = Assert.IsType<WebGachaRecordPage>(await environment.Service.GetRecordsAsync(environment.Identity, "100000001", 9007199254740995L, default));
+        var record = Assert.Single(page.Items);
+        Assert.Equal("9007199254740993", record.Id);
+        Assert.Equal(400, record.GachaType);
+        Assert.Equal(new DateTimeOffset(2025, 1, 1, 0, 30, 0, TimeSpan.Zero), record.Time);
+        Assert.Null(page.NextBeforeId);
+        Assert.Null(await environment.Service.GetRecordsAsync(environment.Identity, "100000003", 9007199254740995L, default));
     }
 
     [ExportIntegrationFact("HUTAO_EXPORT_TEST_MYSQL", "HUTAO_EXPORT_TEST_REDIS")]

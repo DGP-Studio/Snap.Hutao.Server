@@ -4,7 +4,9 @@ const http = require('node:http');
 const path = require('node:path');
 const { chromium } = require('playwright');
 
-const output = path.resolve(__dirname, '../../frontend/out');
+const output = process.env.HUTAO_PORTAL_TEST_OUT
+  ? path.resolve(process.env.HUTAO_PORTAL_TEST_OUT)
+  : path.resolve(__dirname, '../../frontend/out');
 const artifacts = path.resolve(__dirname, '../../../../output/playwright');
 const docs = '/doc/index.html';
 const auth = '/api/web/auth';
@@ -12,6 +14,18 @@ const account = '/api/web/account';
 const ua = '/admin/user-agent/api';
 const users = '/api/web/maintenance/users';
 const bulkGrant = '/api/web/maintenance/user-activity/benefit-grants';
+const metadataHost = 'https://hutao-metadata-pages.snapgenshin.cn';
+const untrustedBanner = 'https://untrusted-wish-assets.example/banner.png';
+const wishRecord = (id, item, type, time) => ({
+  Id: String(9007199254740993n + BigInt(id)), ItemId: item, GachaType: type, QueryType: type === 400 ? 301 : type, Time: time,
+});
+const archive = [
+  wishRecord(0, 11301, 301, '2025-01-01T00:59:58Z'),
+  wishRecord(1, 10000003, 301, '2025-01-01T00:59:59Z'),
+  wishRecord(2, 10000002, 400, '2025-01-01T01:00:00Z'),
+  ...Array.from({ length: 26 }, (_, i) => wishRecord(i + 3, 11301, 301, '2025-01-01T01:00:00Z')),
+  wishRecord(29, 11301, 500, '2025-01-01T02:00:00Z'),
+].reverse();
 const paths = {
   '/index.html': 'account/developer-license/', '/redeem.html': 'account/redeem/',
   '/gacha-export.html': 'account/gacha-export/', '/admin/user-agent.html': 'account/maintenance/user-agent/',
@@ -28,10 +42,163 @@ async function readBody(request) {
   return JSON.parse(Buffer.concat(chunks).toString());
 }
 
+async function mockWishMetadata(page) {
+  const fixture = { reads: [], version: 'alpha', eventVersion: 'initial', offline: false, untrustedRequests: 0 };
+  await page.route(metadataHost + '/**', async (route) => {
+    const [, , lang, ...parts] = new URL(route.request().url()).pathname.split('/');
+    const file = parts.join('/');
+    fixture.reads.push(lang + '/' + file);
+    assert.equal((await route.request().allHeaders()).cookie, undefined);
+    if (fixture.offline) return route.abort();
+    const chinese = lang === 'CHS';
+    const end = '2025-01-02T00:00:00+08:00';
+    const events = [
+      { Name: 'Previous banner', Type: 301, From: '2025-01-01T00:00:00+08:00', To: '2025-01-01T08:59:59+08:00', UpOrangeList: [10000002] },
+      { Name: 'Next banner', Type: 301, From: '2025-01-01T09:00:00+08:00', To: end, UpOrangeList: [10000003] },
+      { Name: 'Parallel banner', Type: 400, From: '2024-12-31T18:00:00-07:00', To: end, UpOrangeList: [10000002] },
+    ];
+    if (fixture.eventVersion === 'updated') {
+      events.push({ Name: 'Newly matched banner', Type: 500, From: '2025-01-01T10:00:00+08:00', To: end, UpOrangeList: [], Banner: untrustedBanner });
+    }
+    const value = {
+      'Meta.json': { GachaEvent: fixture.eventVersion, Weapon: 'initial', 'Avatar/10000002': fixture.version, 'Avatar/10000003': 'initial' },
+      'GachaEvent.json': events.map((event) => ({ Version: '5.3', Banner: 'https://sdk.hoyoverse.com/banner.png', UpPurpleList: [], ...event })),
+      'Weapon.json': [{ Id: 11301, Name: chinese ? '测试武器' : 'Bronze Sword', Icon: 'UI_EquipIcon_Test', RankLevel: 3 }],
+      'Avatar/10000002.json': { Id: 10000002, Name: chinese ? '测试角色' : fixture.version === 'alpha' ? 'Featured Avatar' : 'Updated Avatar', Icon: 'UI_AvatarIcon_Test', Quality: 5 },
+      'Avatar/10000003.json': { Id: 10000003, Name: 'Off-banner Avatar', Icon: 'UI_AvatarIcon_TestOther', Quality: 5 },
+    }[file];
+    await route.fulfill({ status: value ? 200 : 404, json: value ?? {}, headers: { 'Access-Control-Allow-Origin': '*' } });
+  });
+  await page.route('https://sdk.hoyoverse.com/banner.png', (route) => route.fulfill({ status: 404 }));
+  await page.route(untrustedBanner, (route) => { fixture.untrustedRequests++; return route.abort(); });
+  await page.route('https://static-tiny.snapgenshin.cn/**', (route) => route.fulfill({ status: 404 }));
+  return fixture;
+}
+
+async function checkWishHistory(page, local, fixture) {
+  const { reads } = fixture;
+  const wishUrl = local + '/account/gacha-export/';
+  const pool = page.locator('.wish-pool').filter({ has: page.getByRole('heading', { name: 'Character event', exact: true }) });
+  const avatar = (name) => page.getByRole('tabpanel').getByText(name, { exact: true });
+  const openFive = () => pool.getByText('5-star history', { exact: true }).click();
+  const selectTab = (name) => page.getByRole('tab', { name, exact: true }).click();
+  const changeCachedMetadata = (key, banner) => page.evaluate(async ({ key, banner }) => {
+    const database = await new Promise((resolve, reject) => {
+      const request = indexedDB.open('hutao-wish-metadata', 1);
+      request.onsuccess = () => resolve(request.result);
+      request.onerror = () => reject(request.error);
+    });
+    await new Promise((resolve, reject) => {
+      const transaction = database.transaction('metadata', 'readwrite');
+      transaction.oncomplete = resolve;
+      transaction.onerror = reject;
+      const store = transaction.objectStore('metadata');
+      const read = store.get(key);
+      read.onsuccess = () => {
+        const entry = read.result;
+        const updated = banner
+          ? { ...entry, data: entry.data.map((event) => event.type === 500 ? { ...event, banner } : event) }
+          : { ...entry, checkedAt: 0 };
+        store.put(updated, key);
+      };
+    });
+    database.close();
+  }, { key, banner });
+  const expiry = () => changeCachedMetadata('EN/Meta');
+
+  await page.keyboard.press('Escape');
+  await page.getByRole('link', { name: 'Overview', exact: true }).click();
+  await page.waitForURL('**/account/');
+  await page.getByRole('navigation', { name: 'Account navigation' }).getByRole('link', { name: 'Wish history', exact: true }).click();
+  await page.waitForURL(wishUrl);
+  await pool.getByText('26 / 90', { exact: true }).waitFor();
+  assert.match(await pool.innerText(), /Average wishes per 5-star\s+1\.5/);
+  await openFive();
+  await avatar('Featured Avatar').waitFor();
+  await pool.getByText('Guaranteed', { exact: true }).waitFor();
+  assert.deepEqual(await pool.locator('.wish-five strong').allTextContents(), ['Featured Avatar', 'Off-banner Avatar']);
+  await selectTab('Past banners');
+  await page.getByLabel('Past banner', { exact: true }).selectOption({ label: '5.3 · Parallel banner' });
+  await page.getByRole('heading', { name: 'Parallel banner' }).waitFor();
+  await selectTab('Characters');
+  await avatar('Featured Avatar').waitFor();
+  await selectTab('Weapons');
+  await avatar('Bronze Sword').waitFor();
+  await selectTab('Wish details');
+  await page.getByRole('button', { name: 'Next page' }).click();
+  await page.getByText('Page 2 of 2').waitFor();
+  await page.getByLabel('Banner type').selectOption('400');
+  await page.getByLabel('Rarity', { exact: true }).selectOption('5');
+  assert.deepEqual(await page.locator('.wish-records strong').allTextContents(), ['Featured Avatar']);
+  await page.getByLabel('Genshin UID').selectOption('100000003');
+  await page.getByText(/Some item or banner data is missing/).waitFor();
+  await selectTab('Wish details');
+  await avatar('Item #99999999').waitFor();
+  await page.getByLabel('Genshin UID').selectOption('100000002');
+  await pool.getByText('26 / 90', { exact: true }).waitFor();
+  await page.screenshot({ path: path.join(artifacts, 'portal-wish-history-en-desktop.png'), fullPage: true });
+
+  assert.deepEqual(reads.slice().sort(), ['EN/Avatar/10000002.json', 'EN/Avatar/10000003.json', 'EN/GachaEvent.json', 'EN/Meta.json', 'EN/Weapon.json']);
+  reads.length = 0;
+  await page.reload();
+  await openFive();
+  await avatar('Featured Avatar').waitFor();
+  assert.deepEqual(reads, []);
+
+  fixture.version = 'beta';
+  await expiry();
+  await page.reload();
+  await openFive();
+  await avatar('Updated Avatar').waitFor();
+  assert.deepEqual(reads, ['EN/Meta.json', 'EN/Avatar/10000002.json']);
+
+  reads.length = 0;
+  fixture.offline = true;
+  await expiry();
+  await page.reload();
+  await openFive();
+  await avatar('Updated Avatar').waitFor();
+  assert.deepEqual(reads, ['EN/Meta.json']);
+  fixture.offline = false;
+
+  await selectTab('Past banners');
+  const banners = page.getByLabel('Past banner', { exact: true });
+  await banners.selectOption({ label: '5.3 · Parallel banner' });
+  const selectedBanner = await banners.inputValue();
+  fixture.eventVersion = 'updated';
+  await page.clock.fastForward('06:01:00');
+  await banners.getByRole('option', { name: '5.3 · Newly matched banner' }).waitFor({ state: 'attached' });
+  assert.equal(await banners.inputValue(), selectedBanner);
+  await page.getByRole('heading', { name: 'Parallel banner' }).waitFor();
+  await banners.selectOption({ label: '5.3 · Newly matched banner' });
+  await page.getByRole('heading', { name: 'Newly matched banner' }).waitFor();
+  assert.equal(await page.locator('.wish-banner').count(), 0);
+  assert.equal(fixture.untrustedRequests, 0);
+
+  await changeCachedMetadata('EN/GachaEvent', untrustedBanner);
+  await page.reload();
+  await selectTab('Past banners');
+  await page.getByRole('heading', { name: 'Newly matched banner' }).waitFor();
+  assert.equal(await page.locator('.wish-banner').count(), 0);
+  assert.equal(fixture.untrustedRequests, 0);
+
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.getByRole('button', { name: 'Switch language to 简体中文' }).click();
+  await page.getByRole('heading', { name: '祈愿记录', exact: true }).waitFor();
+  await selectTab('角色');
+  await avatar('测试角色').waitFor();
+  assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), true);
+  await page.screenshot({ path: path.join(artifacts, 'portal-wish-history-zh-mobile.png'), fullPage: true });
+  await page.getByRole('button', { name: '切换到英语' }).click();
+  await page.getByRole('heading', { name: 'Wish history', exact: true }).waitFor();
+  await page.setViewportSize({ width: 1440, height: 930 });
+}
+
 async function main() {
   await fs.access(path.join(output, 'index.html'));
   await fs.mkdir(artifacts, { recursive: true });
   let downloaded = 0;
+  let failDownload = true;
   let licenseSubmitted = 0;
   let turnstile = { enabled: false, siteKey: 'fixture-key', allowedHostnames: ['fixture.example.com'], hasSecret: true, revision: 'turnstile-initial' };
   let failedPasswordToken;
@@ -130,10 +297,22 @@ async function main() {
       }
       if (route === account + '/gacha-export') {
         if (!signedIn) return json(response, 401);
-        if (request.method === 'GET') return json(response, 200, [{ Uid: '100000002', ItemCount: 12 }]);
-        assert.deepEqual(await readBody(request), { Uids: ['100000002'] });
+        if (request.method === 'GET') return json(response, 200, [{ Uid: '100000002', ItemCount: archive.length }, { Uid: '100000003', ItemCount: 1 }]);
+        assert.deepEqual(await readBody(request), { Uids: ['100000002', '100000003'] });
+        if (failDownload) {
+          failDownload = false;
+          return json(response, 503, { error: 'unavailable' });
+        }
         downloaded++;
         return json(response, 200, { info: { version: 'v4.1' } }, { 'Content-Disposition': 'attachment; filename=SnapHutao-UIGF-20261206-121000.json' });
+      }
+      if (route.startsWith(account + '/gacha-records/')) {
+        if (!signedIn) return json(response, 401);
+        if (route.endsWith('/100000003')) return json(response, 200, { Items: [wishRecord(31, 99999999, 200, '2025-01-01T00:00:00Z')], NextBeforeId: null });
+        assert.ok(route.endsWith('/100000002'));
+        if (!url.searchParams.has('beforeId')) return json(response, 200, { Items: archive.slice(0, 25), NextBeforeId: archive[24].Id });
+        assert.equal(url.searchParams.get('beforeId'), archive[24].Id);
+        return json(response, 200, { Items: archive.slice(25), NextBeforeId: null });
       }
       if (route === account + '/redeem') {
         assert.deepEqual(await readBody(request), { Code: 'FIXTURE-CODE' });
@@ -352,6 +531,7 @@ async function main() {
     recoveryPage.on('pageerror', (error) => errors.push(error.message));
     await recoveryPage.route(turnstileScript, serveTurnstile);
     await recoveryPage.goto(local + '/');
+    await recoveryPage.waitForFunction(() => typeof window.hutaoCompleteTurnstile === 'function');
     await recoveryPage.getByLabel('Email', { exact: true }).fill('recovery@example.com');
     await recoveryPage.getByRole('button', { name: 'Forgot password?' }).press('Enter');
     await recoveryPage.getByRole('heading', { name: 'Reset password', exact: true }).waitFor();
@@ -371,7 +551,9 @@ async function main() {
     assert.equal(await recoveryPage.getByLabel('Email', { exact: true }).inputValue(), 'recovery@example.com');
     await recoveryPage.close();
     const page = await browser.newPage({ locale: 'en-US', viewport: { width: 1440, height: 930 }, acceptDownloads: true });
+    await page.clock.install();
     page.on('pageerror', (error) => errors.push(error.message));
+    const wishFixture = await mockWishMetadata(page);
     await page.route(turnstileScript, serveTurnstile);
     await page.goto(local + '/');
     await page.getByRole('heading', { name: /Your Passport/ }).waitFor();
@@ -402,17 +584,28 @@ async function main() {
     await page.getByLabel('Password', { exact: true }).fill('fixture-password');
     await page.getByRole('button', { name: 'Sign in', exact: true }).click();
     await page.waitForURL('**/account/gacha-export/');
-    await page.getByRole('heading', { name: 'Export wish history' }).waitFor();
+    await page.getByRole('heading', { name: 'Wish history', exact: true }).waitFor();
     assert.equal(await page.getByRole('link', { name: 'User-Agent rules' }).count(), 0);
     assert.equal(await page.getByRole('link', { name: 'Turnstile verification' }).count(), 0);
     assert.equal(await page.getByRole('navigation', { name: 'Maintainer tools' }).count(), 0);
-    await page.getByRole('checkbox', { name: /100000002/ }).check();
+    await page.getByRole('button', { name: 'Download UIGF', exact: true }).click();
+    assert.equal(await page.getByRole('checkbox', { name: /100000002/ }).isChecked(), true);
+    await page.getByRole('checkbox', { name: /100000003/ }).check();
+    const exportDialog = page.getByRole('dialog', { name: 'Download UIGF file' });
+    await exportDialog.getByRole('button', { name: 'Download UIGF file' }).click();
+    await exportDialog.getByRole('alert').getByText('This service is temporarily unavailable. Try again later.').waitFor();
     const download = page.waitForEvent('download');
-    await page.getByRole('button', { name: 'Download UIGF file' }).click();
+    await exportDialog.getByRole('button', { name: 'Download UIGF file' }).click();
     assert.equal((await download).suggestedFilename(), 'SnapHutao-UIGF-20261206-121000.json');
     assert.equal(downloaded, 1);
-    await page.getByRole('button', { name: 'Download UIGF file' }).waitFor();
+    await exportDialog.getByRole('status').getByText('Download started.').waitFor();
+    assert.equal(await exportDialog.getByRole('alert').count(), 0);
     await page.screenshot({ path: path.join(artifacts, 'portal-export-en-desktop.png'), fullPage: true, animations: 'disabled' });
+    await checkWishHistory(page, local, wishFixture);
+    await page.unroute(metadataHost + '/**');
+    await page.unroute('https://sdk.hoyoverse.com/banner.png');
+    await page.unroute(untrustedBanner);
+    await page.unroute('https://static-tiny.snapgenshin.cn/**');
 
     await page.getByRole('link', { name: 'Profile', exact: true }).click();
     await page.getByRole('heading', { name: 'Profile', exact: true }).waitFor();

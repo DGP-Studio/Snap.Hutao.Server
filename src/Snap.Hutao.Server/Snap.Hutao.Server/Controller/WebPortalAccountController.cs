@@ -14,6 +14,7 @@ using Snap.Hutao.Server.Service.Licensing;
 using Snap.Hutao.Server.Service.Redeem;
 using Snap.Hutao.Server.Service.WebPortal;
 using Swashbuckle.AspNetCore.Annotations;
+using System.Globalization;
 
 namespace Snap.Hutao.Server.Controller;
 
@@ -61,6 +62,39 @@ public sealed class WebPortalAccountController : ControllerBase
         }
 
         return Ok(await export.GetEntriesAsync(GetExportIdentity(), cancellationToken).ConfigureAwait(false));
+    }
+
+    [HttpGet("gacha-records/{uid}")]
+    [SwaggerOperation(Summary = "分页查看当前账号的祈愿记录", Description = """
+        使用网页会话 Cookie，指定要查看的原神 UID。每页最多 1,000 条，按记录 ID 降序返回。
+        从第二页起将上次返回的 NextBeforeId 作为 beforeId；该值为空时已到最后一页。
+        """)]
+    public async Task<IActionResult> GetGachaRecordsAsync([FromRoute] string uid, [FromQuery] string? beforeId, CancellationToken cancellationToken)
+    {
+        if (!options.GachaWebExport.Enabled)
+        {
+            return StatusCode(StatusCodes.Status503ServiceUnavailable, new { error = "exportDisabled" });
+        }
+
+        if (!GachaWebExportService.IsValidUid(uid))
+        {
+            return NotFound();
+        }
+
+        long? cursor = null;
+        if (beforeId is not null)
+        {
+            if (!long.TryParse(beforeId, NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out long id)
+                || id.ToString(CultureInfo.InvariantCulture) != beforeId)
+            {
+                return BadRequest(new { error = "invalidRequest" });
+            }
+
+            cursor = id;
+        }
+
+        WebGachaRecordPage? page = await export.GetRecordsAsync(GetExportIdentity(), uid, cursor, cancellationToken).ConfigureAwait(false);
+        return page is null ? NotFound() : Ok(page);
     }
 
     [HttpPost("gacha-export")]
