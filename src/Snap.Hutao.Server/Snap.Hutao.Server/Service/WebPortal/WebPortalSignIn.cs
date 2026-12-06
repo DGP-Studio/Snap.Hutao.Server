@@ -124,11 +124,6 @@ public sealed class WebPortalSignIn
             return QueryHelpers.AddQueryString(failurePage, "oauth", "failed");
         }
 
-        if (await store.IsGithubExchangeRateLimitedAsync().ConfigureAwait(false))
-        {
-            return QueryHelpers.AddQueryString(failurePage, "oauth", "rateLimited");
-        }
-
         GithubService github = services.GetRequiredService<GithubService>();
         HutaoUser? user;
         try

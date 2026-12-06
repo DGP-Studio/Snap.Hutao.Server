@@ -14,8 +14,6 @@ internal sealed class MemoryWebPortalStore : IWebPortalStore
 
     public bool IpRateLimited { get; set; }
 
-    public bool GithubExchangeRateLimited { get; set; }
-
     public int AccountAttempts { get; private set; }
 
     public Task<string> StoreAsync(AuthenticationTicket ticket)
@@ -39,11 +37,6 @@ internal sealed class MemoryWebPortalStore : IWebPortalStore
     public Task<bool> IsIpRateLimitedAsync(string ip, bool github)
     {
         return Task.FromResult(IpRateLimited);
-    }
-
-    public Task<bool> IsGithubExchangeRateLimitedAsync()
-    {
-        return Task.FromResult(GithubExchangeRateLimited);
     }
 
     public Task<bool> IsAccountRateLimitedAsync(string normalizedUserName)

@@ -38,8 +38,7 @@ export function LoginPanel() {
   const oauth = query.get('oauth');
   const oauthError = oauth === 'cancelled' ? 'oauthCancelled'
     : oauth === 'expired' ? 'oauthExpired'
-    : oauth === 'failed' ? 'oauthFailed'
-    : oauth === 'rateLimited' ? 'rateLimited' : undefined;
+    : oauth === 'failed' ? 'oauthFailed' : undefined;
 
   useEffect(() => {
     let current = true;
