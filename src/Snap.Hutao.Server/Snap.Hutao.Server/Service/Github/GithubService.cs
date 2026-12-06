@@ -88,8 +88,7 @@ public class GithubService : IOAuthProvider
             return OAuthResult.Fail("获取 GitHub 用户信息失败 | Failed to get GitHub user information");
         }
 
-        IQueryable<OAuthBindIdentity> identities = appDbContext.OAuthBindIdentities
-            .Where(binding => binding.ProviderKind == OAuthProviderKind.Github && binding.ProviderId == userResponse.NodeId);
+        IQueryable<OAuthBindIdentity> identities = GetGithubBindings(userResponse.NodeId);
         if (state.UserId is -1)
         {
             OAuthBindIdentity? identity = await identities.AsNoTracking().SingleOrDefaultAsync().ConfigureAwait(false);
@@ -118,6 +117,35 @@ public class GithubService : IOAuthProvider
         OAuthResult result = await BindAsync(state, userResponse, accessTokenResponse, identities).ConfigureAwait(false);
         await transaction.CommitAsync().ConfigureAwait(false);
         return result;
+    }
+
+    public async Task<HutaoUser?> AuthenticateWebAsync(string code, string verifier)
+    {
+        GithubAccessTokenResponse? token = await githubApiService.GetAccessTokenByCodeAsync(code, verifier).ConfigureAwait(false);
+        if (string.IsNullOrEmpty(token?.AccessToken))
+        {
+            return null;
+        }
+
+        GithubUserResponse? githubUser = await githubApiService.GetUserInfoByAccessTokenAsync(token.AccessToken).ConfigureAwait(false);
+        if (githubUser is null || string.IsNullOrWhiteSpace(githubUser.NodeId) || githubUser.NodeId.Length > 255)
+        {
+            return null;
+        }
+
+        IQueryable<OAuthBindIdentity> bindings = GetGithubBindings(githubUser.NodeId);
+        int? userId = await bindings.Select(binding => (int?)binding.UserId).SingleOrDefaultAsync().ConfigureAwait(false);
+        if (userId is null)
+        {
+            return null;
+        }
+
+        using var transaction = await appDbContext.Database.BeginTransactionAsync().ConfigureAwait(false);
+        await passportService.LockAccountAsync(userId.Value).ConfigureAwait(false);
+        HutaoUser? user = await bindings.Where(binding => binding.UserId == userId.Value)
+            .Select(binding => binding.User).SingleOrDefaultAsync().ConfigureAwait(false);
+        await transaction.CommitAsync().ConfigureAwait(false);
+        return user;
     }
 
     public async ValueTask ProcessWorkflowRunEventAsync(WorkflowRun workflowRun)
@@ -185,6 +213,12 @@ public class GithubService : IOAuthProvider
             CreatedAt = now.ToUnixTimeSeconds(),
             ExpiresAt = now.AddSeconds(token.RefreshTokenExpiresIn).ToUnixTimeSeconds(),
         };
+    }
+
+    private IQueryable<OAuthBindIdentity> GetGithubBindings(string nodeId)
+    {
+        return appDbContext.OAuthBindIdentities
+            .Where(binding => binding.ProviderKind == OAuthProviderKind.Github && binding.ProviderId == nodeId);
     }
 
     private async Task<OAuthResult> CompleteGithubSignInAsync(OAuthBindIdentity binding, DeviceInfo deviceInfo)

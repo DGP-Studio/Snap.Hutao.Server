@@ -1,7 +1,6 @@
 // Copyright (c) DGP Studio. All rights reserved.
 // Licensed under the MIT license.
 
-using Snap.Hutao.Server.Option;
 using Snap.Hutao.Server.Service.Turnstile;
 using System.Net;
 using System.Text.Json;
@@ -14,13 +13,14 @@ public sealed class TurnstileServiceTests
     [Theory]
     [InlineData(TurnstileService.GachaExportAction)]
     [InlineData(TurnstileService.LicenseApplicationAction)]
+    [InlineData(TurnstileService.LoginAction)]
     [InlineData(TurnstileService.RedeemAction)]
     public async Task EachActionRequiresItsOwnSuccessfulHostnameBoundToken(string action)
     {
         using ExportTestEnvironment environment = new();
         environment.Options.GachaWebExport.Enabled = false;
         environment.Handler.Payload = JsonSerializer.Serialize(new { success = true, hostname = "export.example.com", action });
-        TurnstileService service = new(new HttpClient(environment.Handler), environment.Options);
+        TurnstileService service = new(new HttpClient(environment.Handler), environment.Settings);
         Assert.True(await service.VerifyAsync("synthetic-turnstile-token", action));
         Assert.False(await service.VerifyAsync("synthetic-turnstile-token", action == TurnstileService.GachaExportAction ? TurnstileService.RedeemAction : TurnstileService.GachaExportAction));
         Assert.False(await service.VerifyAsync(null, action));
@@ -30,11 +30,11 @@ public sealed class TurnstileServiceTests
     public async Task UnifiedConfigurationOverridesLegacyKeysWithoutCombiningPartialConfigurations()
     {
         using ExportTestEnvironment environment = new();
-        Assert.True(environment.Options.IsGachaWebExportAvailable);
+        Assert.True((await environment.Settings.ReadAsync(default))?.CanProceed);
         environment.Options.Turnstile.SiteKey = "new-site";
         Assert.False(environment.Options.GetTurnstileOptions().IsAvailable);
-        Assert.False(environment.Options.IsGachaWebExportAvailable);
-        TurnstileService service = new(new HttpClient(environment.Handler), environment.Options);
+        Assert.False((await environment.Settings.ReadAsync(default))?.CanProceed);
+        TurnstileService service = new(new HttpClient(environment.Handler), environment.Settings);
         Assert.False(await service.VerifyAsync("synthetic-turnstile-token", TurnstileService.GachaExportAction));
         environment.Options.Turnstile.SecretKey = "new-secret";
         environment.Options.Turnstile.AllowedHostnames = ["new.example.com"];
@@ -49,10 +49,30 @@ public sealed class TurnstileServiceTests
     [InlineData("http")]
     public async Task DependencyFailuresRejectInsteadOfThrowingOrAllowingTheRequest(string failure)
     {
-        AppOptions options = new() { Turnstile = new() { SiteKey = "test-site", SecretKey = "test-secret", AllowedHostnames = ["export.example.com"] } };
+        using ExportTestEnvironment environment = new();
         using HttpClient client = new(new FailingHandler(failure));
-        TurnstileService service = new(client, options);
+        TurnstileService service = new(client, environment.Settings);
         Assert.False(await service.VerifyAsync("synthetic-turnstile-token", TurnstileService.RedeemAction));
+    }
+
+    [Fact]
+    public async Task DeploymentSwitchAllowsBootstrapUntilAMaintainerSavesThePolicy()
+    {
+        using ExportTestEnvironment environment = new();
+        environment.Options.Turnstile.Enabled = false;
+        TurnstileService service = new(new HttpClient(environment.Handler), environment.Settings);
+        TurnstilePolicy inherited = Assert.IsType<TurnstilePolicy>(await environment.Settings.ReadAsync(default));
+        Assert.False(inherited.Required);
+        Assert.True(await service.VerifyAsync(null, TurnstileService.LoginAction));
+        Assert.Equal(TurnstileUpdateResult.Saved, await environment.Settings.UpdateAsync(new()
+        {
+            Enabled = true,
+            Revision = inherited.Revision,
+            SiteKey = "test-site",
+            AllowedHostnames = ["export.example.com"],
+        }, default));
+        Assert.False(await service.VerifyAsync(null, TurnstileService.LoginAction));
+        Assert.Equal(0, environment.Handler.Calls);
     }
 
     private sealed class FailingHandler(string failure) : HttpMessageHandler

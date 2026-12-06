@@ -1,10 +1,10 @@
-﻿// Copyright (c) DGP Studio. All rights reserved.
+// Copyright (c) DGP Studio. All rights reserved.
 // Licensed under the MIT license.
 
 using Microsoft.AspNetCore.Authorization.Policy;
 using Snap.Hutao.Server.Controller;
 using Snap.Hutao.Server.Model.Response;
-using Snap.Hutao.Server.Service.ClientUserAgent;
+using Snap.Hutao.Server.Service.WebPortal;
 
 namespace Snap.Hutao.Server.Service.Authorization;
 
@@ -16,7 +16,7 @@ public class ResponseAuthorizationMiddlewareResultHandler : IAuthorizationMiddle
     /// <inheritdoc/>
     public Task HandleAsync(RequestDelegate next, HttpContext context, AuthorizationPolicy policy, PolicyAuthorizationResult authorizeResult)
     {
-        if (authorizeResult.Succeeded || policy.AuthenticationSchemes.Contains(ClientUserAgentAdminAuthentication.Scheme))
+        if (authorizeResult.Succeeded || policy.AuthenticationSchemes.Contains(WebPortalAuthentication.Scheme))
         {
             return defaultHandler.HandleAsync(next, context, policy, authorizeResult);
         }
@@ -31,7 +31,7 @@ public class ResponseAuthorizationMiddlewareResultHandler : IAuthorizationMiddle
             context.Response.StatusCode = StatusCodes.Status200OK;
         }
 
-        Response response = Response.FailResponse(ReturnCode.LoginFail, "请先登录或注册胡桃账号", ServerKeys.ServerPassportLoginRequired);
+        Response response = Response.FailResponse(ReturnCode.LoginFail, "请先登录或注册胡桃通行证", ServerKeys.ServerPassportLoginRequired);
         await context.Response.WriteAsJsonAsync(response).ConfigureAwait(false);
     }
 }

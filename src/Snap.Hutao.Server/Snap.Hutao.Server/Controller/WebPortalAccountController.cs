@@ -1,0 +1,131 @@
+// Copyright (c) DGP Studio. All rights reserved.
+// Licensed under the MIT license.
+
+using Microsoft.AspNetCore.Cors;
+using Snap.Hutao.Server.Controller.Filter;
+using Snap.Hutao.Server.Model.Entity.Passport;
+using Snap.Hutao.Server.Model.GachaLog.WebExport;
+using Snap.Hutao.Server.Model.Redeem;
+using Snap.Hutao.Server.Model.Response;
+using Snap.Hutao.Server.Model.WebPortal;
+using Snap.Hutao.Server.Option;
+using Snap.Hutao.Server.Service.GachaLog.WebExport;
+using Snap.Hutao.Server.Service.Licensing;
+using Snap.Hutao.Server.Service.Redeem;
+using Snap.Hutao.Server.Service.WebPortal;
+using Swashbuckle.AspNetCore.Annotations;
+
+namespace Snap.Hutao.Server.Controller;
+
+[ApiController]
+[ApiExplorerSettings(IgnoreApi = true)]
+[DisableCors]
+[Authorize(AuthenticationSchemes = WebPortalAuthentication.Scheme)]
+[TypeFilter(typeof(ClientUserAgentAntiforgeryFilter))]
+[Route("api/web/account")]
+public sealed class WebPortalAccountController : ControllerBase
+{
+    private readonly AppOptions options;
+    private readonly RedeemService redeem;
+    private readonly GachaWebExportService export;
+    private readonly AccessionService accession;
+
+    public WebPortalAccountController(AppOptions options, RedeemService redeem, GachaWebExportService export, AccessionService accession)
+    {
+        this.options = options;
+        this.redeem = redeem;
+        this.export = export;
+        this.accession = accession;
+    }
+
+    [HttpPost("redeem")]
+    [RequestSizeLimit(4096)]
+    [SwaggerOperation(Summary = "为当前网页账号兑换", Description = "提交 Code 和网页表单令牌。成功返回服务种类、天数及到期时间。")]
+    public async Task<IActionResult> RedeemAsync([FromBody] WebRedeemRequest request)
+    {
+        int userId = WebPortalAuthentication.CurrentUser(HttpContext).Id;
+        RedeemUseResponse result = await redeem.UseRedeemCodeAsync(userId, request.Code.Trim()).ConfigureAwait(false);
+
+        return result.Status == RedeemStatus.Ok
+            ? Ok(new { type = (int)result.Type, days = result.Value, expiresAt = result.ExpireTime })
+            : BadRequest(new { error = "redeem" + result.Status });
+    }
+
+    [HttpGet("gacha-export")]
+    [SwaggerOperation(Summary = "查询当前账号可导出的原神 UID", Description = "使用网页会话 Cookie，获取 UID 和记录数。网页导出关闭时返回 503。")]
+    public async Task<IActionResult> GetExportEntriesAsync(CancellationToken cancellationToken)
+    {
+        if (!options.GachaWebExport.Enabled)
+        {
+            return StatusCode(StatusCodes.Status503ServiceUnavailable, new { error = "exportDisabled" });
+        }
+
+        return Ok(await export.GetEntriesAsync(GetExportIdentity(), cancellationToken).ConfigureAwait(false));
+    }
+
+    [HttpPost("gacha-export")]
+    [RequestSizeLimit(8192)]
+    [SwaggerOperation(Summary = "下载当前账号的 UIGF 文件", Description = "提供网页表单令牌及 Uids，最多包含 100 个归属当前账号的 UID。下载完整 UIGF v4.1 JSON。")]
+    public async Task<IActionResult> DownloadAsync([FromBody] DownloadExportRequest request, CancellationToken cancellationToken)
+    {
+        if (!options.GachaWebExport.Enabled)
+        {
+            return StatusCode(StatusCodes.Status503ServiceUnavailable, new { error = "exportDisabled" });
+        }
+
+        try
+        {
+            UigfExport result = await export.ExportAsync(GetExportIdentity(), request.Uids, cancellationToken).ConfigureAwait(false);
+            byte[] json = JsonSerializer.SerializeToUtf8Bytes(result, new JsonSerializerOptions { WriteIndented = true });
+            return File(json, "application/json", $"SnapHutao-UIGF-{DateTimeOffset.UtcNow:yyyyMMdd-HHmmss}.json");
+        }
+        catch (WebExportException exception)
+        {
+            string error = exception.Code switch
+            {
+                ReturnCode.InvalidQueryString => "exportOwnership",
+                ReturnCode.InvalidGachaLogItems => "exportInvalidData",
+                _ => "invalidRequest",
+            };
+            return StatusCode(exception.StatusCode, new { error });
+        }
+    }
+
+    [HttpPost("developer-license")]
+    [RequestSizeLimit(8192)]
+    [SwaggerOperation(Summary = "为当前胡桃通行证申请开发者许可", Description = "使用网页会话，提交 ProjectUrl 和网页表单令牌。请等待邮件审批。")]
+    public async Task<IActionResult> ApplyForLicenseAsync([FromBody] WebLicenseRequest request, CancellationToken cancellationToken)
+    {
+        if (!Uri.TryCreate(request.ProjectUrl.Trim(), UriKind.Absolute, out Uri? project)
+            || (project.Scheme != Uri.UriSchemeHttps && project.Scheme != Uri.UriSchemeHttp)
+            || project.UserInfo.Length != 0)
+        {
+            return BadRequest(new { error = "invalidProjectUrl" });
+        }
+
+        HutaoUser user = WebPortalAuthentication.CurrentUser(HttpContext);
+        if (user.IsLicensedDeveloper)
+        {
+            return Conflict(new { error = "alreadyLicensed" });
+        }
+
+        ApplicationProcessResult result = await accession.ProcessApplicationAsync(new()
+        {
+            UserName = user.UserName!,
+            ProjectUrl = project.AbsoluteUri,
+        }, cancellationToken, accountId: user.Id).ConfigureAwait(false);
+
+        return result switch
+        {
+            ApplicationProcessResult.Ok => NoContent(),
+            ApplicationProcessResult.AlreadyApplied => Conflict(new { error = "licensePending" }),
+            _ => Unauthorized(),
+        };
+    }
+
+    private ExportIdentity GetExportIdentity()
+    {
+        HutaoUser user = WebPortalAuthentication.CurrentUser(HttpContext);
+        return new(user.Id, user.NormalizedUserName!);
+    }
+}

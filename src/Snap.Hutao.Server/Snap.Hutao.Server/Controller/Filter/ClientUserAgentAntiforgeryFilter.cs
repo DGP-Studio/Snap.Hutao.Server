@@ -20,7 +20,7 @@ public sealed class ClientUserAgentAntiforgeryFilter : IAsyncAuthorizationFilter
         if (!HttpMethods.IsGet(method) && !HttpMethods.IsHead(method)
             && !await antiforgery.IsRequestValidAsync(context.HttpContext).ConfigureAwait(false))
         {
-            context.Result = new BadRequestObjectResult(new { message = "表单令牌无效，请刷新页面后重试。" });
+            context.Result = new BadRequestObjectResult(new { error = "csrf", message = "表单令牌无效，请刷新页面后重试。" });
         }
     }
 }

@@ -12,4 +12,7 @@ public sealed record ClientUserAgentAdminLogin
     [Required]
     [StringLength(1024)]
     public string Password { get; init; } = string.Empty;
+
+    [StringLength(2048)]
+    public string? TurnstileToken { get; init; }
 }

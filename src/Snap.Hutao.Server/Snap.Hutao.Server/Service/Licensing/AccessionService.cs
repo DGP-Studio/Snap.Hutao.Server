@@ -27,14 +27,17 @@ public sealed class AccessionService
         mailService = serviceProvider.GetRequiredService<MailService>();
     }
 
-    public async ValueTask<ApplicationProcessResult> ProcessApplicationAsync(LicenseApplication info, CancellationToken cancellationToken = default)
+    public async ValueTask<ApplicationProcessResult> ProcessApplicationAsync(LicenseApplication info, CancellationToken cancellationToken = default, int? accountId = null)
     {
-        if (!await turnstile.VerifyAsync(info.Token, TurnstileService.LicenseApplicationAction, cancellationToken).ConfigureAwait(false))
+        if (!accountId.HasValue && !await turnstile.VerifyAsync(info.Token, TurnstileService.LicenseApplicationAction, cancellationToken).ConfigureAwait(false))
         {
             return ApplicationProcessResult.TurnstileVerificationFailed;
         }
 
-        if (await userManager.FindByNameAsync(info.UserName).ConfigureAwait(false) is not HutaoUser user)
+        HutaoUser? user = accountId.HasValue
+            ? await appDbContext.Users.SingleOrDefaultAsync(candidate => candidate.Id == accountId.Value, cancellationToken).ConfigureAwait(false)
+            : await userManager.FindByNameAsync(info.UserName).ConfigureAwait(false);
+        if (user?.UserName is null)
         {
             return ApplicationProcessResult.UsetNotExists;
         }
@@ -54,7 +57,7 @@ public sealed class AccessionService
         };
         await appDbContext.Licenses.AddAndSaveAsync(record).ConfigureAwait(false);
 
-        await mailService.SendApproveOpenSourceLicenseNotificationAsync(info.UserName, info.ProjectUrl, code).ConfigureAwait(false);
+        await mailService.SendApproveOpenSourceLicenseNotificationAsync(accountId.HasValue ? user.UserName : info.UserName, info.ProjectUrl, code).ConfigureAwait(false);
         return ApplicationProcessResult.Ok;
     }
 

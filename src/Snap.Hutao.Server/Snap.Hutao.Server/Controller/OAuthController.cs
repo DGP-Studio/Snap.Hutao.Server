@@ -2,6 +2,7 @@
 // Licensed under the MIT license.
 
 using Microsoft.AspNetCore.WebUtilities;
+using Microsoft.Extensions.Options;
 using Snap.Hutao.Server.Model.Context;
 using Snap.Hutao.Server.Model.Entity.Passport;
 using Snap.Hutao.Server.Model.Github;
@@ -11,6 +12,7 @@ using Snap.Hutao.Server.Option;
 using Snap.Hutao.Server.Service.Authorization;
 using Snap.Hutao.Server.Service.Github;
 using Snap.Hutao.Server.Service.OAuth;
+using Snap.Hutao.Server.Service.WebPortal;
 using Swashbuckle.AspNetCore.Annotations;
 using System.Globalization;
 using System.Security.Cryptography;
@@ -137,11 +139,33 @@ public class OAuthController : ControllerBase
     [HttpGet("Callback/GitHub")]
     [SwaggerOperation(Summary = "完成 GitHub 授权", Description = "由 GitHub 携带 code 和 state 跳转。授权过期或中断时，请重新发起 GitHub 登录。")]
     public async Task<IActionResult> BindGitHubCallbackAsync(
-        [FromQuery(Name = "code")][Required] string code,
-        [FromQuery(Name = "state")][Required] string state)
+        [FromQuery(Name = "code")] string? code,
+        [FromQuery(Name = "state")] string? state,
+        [FromQuery(Name = "error")] string? error = null)
     {
         HttpContext.Response.Headers.CacheControl = "no-store";
         HttpContext.Response.Headers["Referrer-Policy"] = "no-referrer";
+
+        if (WebPortalSignIn.IsWebState(state))
+        {
+            WebPortalSignIn web = serviceProvider.GetRequiredService<WebPortalSignIn>();
+            return Redirect(await web.CompleteGithubAsync(HttpContext, state!, code, error).ConfigureAwait(false));
+        }
+
+        if (string.IsNullOrEmpty(code) || string.IsNullOrEmpty(state))
+        {
+            if (string.IsNullOrEmpty(code))
+            {
+                ModelState.AddModelError("code", "The code field is required.");
+            }
+
+            if (string.IsNullOrEmpty(state))
+            {
+                ModelState.AddModelError("state", "The state field is required.");
+            }
+
+            return serviceProvider.GetRequiredService<IOptions<ApiBehaviorOptions>>().Value.InvalidModelStateResponseFactory(ControllerContext);
+        }
 
         OAuthBindState? decryptedState = UnprotectState(state);
         if (decryptedState is null || decryptedState.ExpiresAt <= DateTimeOffset.UtcNow.ToUnixTimeSeconds() ||

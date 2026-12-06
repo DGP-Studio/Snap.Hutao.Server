@@ -1,6 +1,7 @@
 **/.classpath
 **/.dockerignore
 **/.env
+**/.env.*
 **/.git
 **/.gitignore
 **/.project
@@ -17,6 +18,11 @@
 **/docker-compose*
 **/Dockerfile*
 **/node_modules
+**/.next
+**/out
+**/*.tsbuildinfo
+**/appsettings*.json
+redis/
 **/npm-debug.log
 **/obj
 **/secrets.dev.yaml

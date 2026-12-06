@@ -24,6 +24,8 @@ using Snap.Hutao.Server.Model.Response;
 using Snap.Hutao.Server.Service.Authorization;
 using Snap.Hutao.Server.Service.ClientUserAgent;
 using Snap.Hutao.Server.Service.GachaLog;
+using Snap.Hutao.Server.Service.Turnstile;
+using Snap.Hutao.Server.Service.WebPortal;
 using System.Data.Common;
 using System.IdentityModel.Tokens.Jwt;
 using System.Net;
@@ -39,6 +41,7 @@ public sealed class ClientUserAgentHttpTests
 {
     private const string Maintainer = "maintainer@example.com";
     private const string Password = "FixturePassword1!";
+    private const string TurnstileToken = "fixture-login-token";
     private const string Api = ClientUserAgentAdminAuthentication.ApiPath;
     private const string GachaStatistics = "/GachaLog/Statistics/CurrentEventStatistics";
     private static readonly SymmetricSecurityKey SigningKey = new(Encoding.UTF8.GetBytes("Synthetic UA endpoint policy signing fixture"));
@@ -64,14 +67,16 @@ public sealed class ClientUserAgentHttpTests
         using AdminSession session = new(server);
         using HttpResponseMessage anonymous = await session.SendAsync(HttpMethod.Get);
         Assert.Equal(HttpStatusCode.Unauthorized, anonymous.StatusCode);
-        using HttpResponseMessage regular = await session.WriteAsync(HttpMethod.Post, "/login", new { UserName = "regular@example.com", Password });
+        using HttpResponseMessage missingCaptcha = await session.WriteAsync(HttpMethod.Post, "/login", new { UserName = Maintainer, Password });
+        Assert.Equal(HttpStatusCode.BadRequest, missingCaptcha.StatusCode);
+        using HttpResponseMessage regular = await session.WriteAsync(HttpMethod.Post, "/login", new { UserName = "regular@example.com", Password, TurnstileToken });
         Assert.Equal(HttpStatusCode.Unauthorized, regular.StatusCode);
-        using HttpResponseMessage login = await session.WriteAsync(HttpMethod.Post, "/login", new { UserName = Maintainer, Password });
+        using HttpResponseMessage login = await session.WriteAsync(HttpMethod.Post, "/login", new { UserName = Maintainer, Password, TurnstileToken });
         Assert.Equal(HttpStatusCode.NoContent, login.StatusCode);
         string adminCookie = Assert.Single(login.Headers.GetValues("Set-Cookie"));
         Assert.Contains("httponly", adminCookie, StringComparison.OrdinalIgnoreCase);
         Assert.Contains("secure", adminCookie, StringComparison.OrdinalIgnoreCase);
-        Assert.Contains("samesite=strict", adminCookie, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("samesite=lax", adminCookie, StringComparison.OrdinalIgnoreCase);
 
         using HttpResponseMessage unprotected = await session.SendAsync(HttpMethod.Put, "/settings", new { Enabled = true, Revision = Guid.Empty });
         Assert.Equal(HttpStatusCode.BadRequest, unprotected.StatusCode);
@@ -111,7 +116,7 @@ public sealed class ClientUserAgentHttpTests
         Assert.Equal(ReturnCode.ClientUserAgentNotAllowed, await ReadCodeAsync(empty));
 
         using AdminSession fresh = new(server);
-        using HttpResponseMessage newLogin = await fresh.WriteAsync(HttpMethod.Post, "/login", new { UserName = Maintainer, Password });
+        using HttpResponseMessage newLogin = await fresh.WriteAsync(HttpMethod.Post, "/login", new { UserName = Maintainer, Password, TurnstileToken });
         Assert.Equal(HttpStatusCode.NoContent, newLogin.StatusCode);
         using HttpResponseMessage recovery = await fresh.WriteAsync(HttpMethod.Post, "/rules", new ClientUserAgentRule { ClientName = "Snap Hutao" });
         Assert.Equal(HttpStatusCode.NoContent, recovery.StatusCode);
@@ -122,7 +127,7 @@ public sealed class ClientUserAgentHttpTests
         maintainer.IsMaintainer = false;
         environment.Context.SaveChanges();
         using HttpResponseMessage revoked = await fresh.SendAsync(HttpMethod.Get);
-        Assert.Equal(HttpStatusCode.Unauthorized, revoked.StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden, revoked.StatusCode);
     }
 
     [Fact]
@@ -133,7 +138,7 @@ public sealed class ClientUserAgentHttpTests
         await using WebApplication app = await CreateServerAsync(environment);
         using AdminSession editor = await SignInMaintainerAsync(app);
         using AdminSession reviewer = new(app.GetTestServer());
-        using HttpResponseMessage secondLogin = await reviewer.WriteAsync(HttpMethod.Post, "/login", new { UserName = Maintainer, Password });
+        using HttpResponseMessage secondLogin = await reviewer.WriteAsync(HttpMethod.Post, "/login", new { UserName = Maintainer, Password, TurnstileToken });
         Assert.Equal(HttpStatusCode.NoContent, secondLogin.StatusCode);
         using HttpResponseMessage added = await editor.WriteAsync(HttpMethod.Post, "/rules", new ClientUserAgentRule { ClientName = "Snap Hutao" });
         Assert.Equal(HttpStatusCode.NoContent, added.StatusCode);
@@ -485,6 +490,10 @@ public sealed class ClientUserAgentHttpTests
         });
         services.AddAuthorization();
         services.AddClientUserAgentManagement(environment.Options.ClientUserAgentAdmin);
+        services.AddWebPortal();
+        services.AddSingleton<IWebPortalStore, MemoryWebPortalStore>();
+        environment.Handler.Payload = """{"success":true,"hostname":"export.example.com","action":"web_login"}""";
+        services.AddSingleton(new TurnstileService(new HttpClient(environment.Handler, disposeHandler: false), environment.Settings));
         services.AddMemoryCache();
         services.AddScoped<GachaLogService>();
         services.AddSingleton<IAuthorizationMiddlewareResultHandler, ResponseAuthorizationMiddlewareResultHandler>();
@@ -534,7 +543,7 @@ public sealed class ClientUserAgentHttpTests
         UserManager<HutaoUser> users = scope.ServiceProvider.GetRequiredService<UserManager<HutaoUser>>();
         Assert.True((await users.CreateAsync(new() { UserName = Maintainer, IsMaintainer = true }, Password)).Succeeded);
         AdminSession session = new(app.GetTestServer());
-        using HttpResponseMessage response = await session.WriteAsync(HttpMethod.Post, "/login", new { UserName = Maintainer, Password });
+        using HttpResponseMessage response = await session.WriteAsync(HttpMethod.Post, "/login", new { UserName = Maintainer, Password, TurnstileToken });
         Assert.Equal(HttpStatusCode.NoContent, response.StatusCode);
         return session;
     }

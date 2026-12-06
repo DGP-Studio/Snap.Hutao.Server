@@ -147,7 +147,8 @@ public sealed class WebTurnstileHttpTests
             services.AddSingleton(environment.Options);
             services.AddSingleton(environment.Context);
             services.AddTransient<WebExportFilter>();
-            services.AddSingleton(new TurnstileService(new HttpClient(environment.Handler), environment.Options));
+            services.AddSingleton(environment.Settings);
+            services.AddSingleton(new TurnstileService(new HttpClient(environment.Handler), environment.Settings));
             services.AddHttpClient();
             services.AddScoped<MailService>();
             services.AddScoped<AccessionService>();

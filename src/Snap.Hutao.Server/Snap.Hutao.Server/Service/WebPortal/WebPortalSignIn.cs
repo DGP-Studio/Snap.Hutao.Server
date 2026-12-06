@@ -1,0 +1,169 @@
+// Copyright (c) DGP Studio. All rights reserved.
+// Licensed under the MIT license.
+
+using Microsoft.AspNetCore.WebUtilities;
+using Snap.Hutao.Server.Core;
+using Snap.Hutao.Server.Model.Entity.Passport;
+using Snap.Hutao.Server.Option;
+using Snap.Hutao.Server.Service.Github;
+using Snap.Hutao.Server.Service.Turnstile;
+using System.Security.Cryptography;
+
+namespace Snap.Hutao.Server.Service.WebPortal;
+
+public sealed class WebPortalSignIn
+{
+    private const string GithubStatePrefix = "web.";
+    private const string GithubCookie = "__Host-HutaoGithub";
+
+    private static readonly PasswordHasher<HutaoUser> DummyHasher = new();
+    private static readonly HutaoUser DummyUser = new();
+    private static readonly string DummyHash = DummyHasher.HashPassword(DummyUser, RandomSecret());
+
+    private readonly IWebPortalStore store;
+    private readonly UserManager<HutaoUser> users;
+    private readonly IServiceProvider services;
+    private readonly AppOptions options;
+    private readonly TurnstileService turnstile;
+
+    public WebPortalSignIn(IWebPortalStore store, UserManager<HutaoUser> users, IServiceProvider services, AppOptions options, TurnstileService turnstile)
+    {
+        this.store = store;
+        this.users = users;
+        this.services = services;
+        this.options = options;
+        this.turnstile = turnstile;
+    }
+
+    public static bool IsWebState(string? state)
+    {
+        return state?.StartsWith(GithubStatePrefix, StringComparison.Ordinal) == true;
+    }
+
+    public async Task<int> SignInWithPasswordAsync(HttpContext context, string userName, string password, string? token, bool maintainerOnly)
+    {
+        string name = userName.Trim();
+        if (await store.IsRateLimitedAsync(GetClientIp(context), users.NormalizeName(name) ?? string.Empty).ConfigureAwait(false))
+        {
+            return StatusCodes.Status429TooManyRequests;
+        }
+
+        if (!await turnstile.VerifyAsync(token, TurnstileService.LoginAction, context.RequestAborted).ConfigureAwait(false))
+        {
+            return StatusCodes.Status400BadRequest;
+        }
+
+        HutaoUser? user = await users.FindByNameAsync(name).ConfigureAwait(false);
+        if (user?.PasswordHash is null)
+        {
+            _ = DummyHasher.VerifyHashedPassword(DummyUser, DummyHash, password);
+            return StatusCodes.Status401Unauthorized;
+        }
+
+        if (!await users.CheckPasswordAsync(user, password).ConfigureAwait(false) || (maintainerOnly && !user.IsMaintainer))
+        {
+            return StatusCodes.Status401Unauthorized;
+        }
+
+        await WebPortalAuthentication.SignInAsync(context, user).ConfigureAwait(false);
+        return StatusCodes.Status204NoContent;
+    }
+
+    public async Task<(int Status, string? Url)> StartGithubAsync(HttpContext context, string? locale, string? returnTo, string? token)
+    {
+        if (string.IsNullOrWhiteSpace(options.Github?.ClientId) || string.IsNullOrWhiteSpace(options.Github.ClientSecret))
+        {
+            return (StatusCodes.Status503ServiceUnavailable, null);
+        }
+
+        if (await store.IsRateLimitedAsync(GetClientIp(context), null).ConfigureAwait(false))
+        {
+            return (StatusCodes.Status429TooManyRequests, null);
+        }
+
+        if (!await turnstile.VerifyAsync(token, TurnstileService.LoginAction, context.RequestAborted).ConfigureAwait(false))
+        {
+            return (StatusCodes.Status400BadRequest, null);
+        }
+
+        string state = GithubStatePrefix + RandomSecret();
+        string browserSecret = RandomSecret();
+        string verifier = RandomSecret();
+        await store.StoreGithubChallengeAsync(state, browserSecret, new()
+        {
+            Verifier = verifier,
+            Destination = WebPortalRoutes.GetDestination(locale, returnTo),
+        }).ConfigureAwait(false);
+
+        CookieOptions cookie = GithubCookieOptions();
+        cookie.MaxAge = TimeSpan.FromMinutes(10);
+        context.Response.Cookies.Append(GithubCookie, browserSecret, cookie);
+        string challenge = WebEncoders.Base64UrlEncode(SHA256.HashData(Encoding.ASCII.GetBytes(verifier)));
+        GithubService github = services.GetRequiredService<GithubService>();
+        return (StatusCodes.Status200OK, await github.RequestAuthUrlAsync(state, challenge, register: false).ConfigureAwait(false));
+    }
+
+    public async Task<string> CompleteGithubAsync(HttpContext context, string state, string? code, string? error)
+    {
+        string locale = WebPortalRoutes.GetLocale(context.Request.Cookies["NEXT_LOCALE"]);
+        string? browserSecret = context.Request.Cookies[GithubCookie];
+        if (state.Length != GithubStatePrefix.Length + 43 || browserSecret?.Length != 43
+            || await store.ConsumeGithubChallengeAsync(state, browserSecret).ConfigureAwait(false) is not { } flow)
+        {
+            return $"/{locale}/?oauth=expired";
+        }
+
+        context.Response.Cookies.Delete(GithubCookie, GithubCookieOptions());
+        locale = WebPortalRoutes.GetLocale(flow.Destination.Split('/')[1]);
+        string failurePage = QueryHelpers.AddQueryString($"/{locale}/", "returnTo", flow.Destination);
+        if (error == "access_denied")
+        {
+            return QueryHelpers.AddQueryString(failurePage, "oauth", "cancelled");
+        }
+
+        if (error is not null || string.IsNullOrEmpty(code) || code.Length > 512)
+        {
+            return QueryHelpers.AddQueryString(failurePage, "oauth", "failed");
+        }
+
+        GithubService github = services.GetRequiredService<GithubService>();
+        HutaoUser? user;
+        try
+        {
+            user = await github.AuthenticateWebAsync(code, flow.Verifier).ConfigureAwait(false);
+        }
+        catch (Exception exception) when (exception is HttpRequestException or JsonException or TaskCanceledException)
+        {
+            return QueryHelpers.AddQueryString(failurePage, "oauth", "failed");
+        }
+
+        if (user is null)
+        {
+            return QueryHelpers.AddQueryString(failurePage, "oauth", "failed");
+        }
+
+        await WebPortalAuthentication.SignInAsync(context, user).ConfigureAwait(false);
+        return flow.Destination;
+    }
+
+    private static string RandomSecret()
+    {
+        return WebEncoders.Base64UrlEncode(RandomNumberGenerator.GetBytes(32));
+    }
+
+    private static CookieOptions GithubCookieOptions()
+    {
+        return new()
+        {
+            Path = "/",
+            Secure = true,
+            HttpOnly = true,
+            SameSite = SameSiteMode.Lax,
+        };
+    }
+
+    private string GetClientIp(HttpContext context)
+    {
+        return ClientIpAddress.Resolve(context, options.WebPortal.TrustedProxies);
+    }
+}

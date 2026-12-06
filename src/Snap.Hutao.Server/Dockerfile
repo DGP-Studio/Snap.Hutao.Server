@@ -1,3 +1,12 @@
+ARG NODE_IMAGE=node:24-bookworm-slim
+FROM ${NODE_IMAGE} AS frontend
+WORKDIR /web
+ENV NEXT_TELEMETRY_DISABLED=1
+COPY frontend/package.json frontend/package-lock.json ./
+RUN npm ci
+COPY frontend/ ./
+RUN npm run translations && npm run build
+
 FROM mcr.microsoft.com/dotnet/aspnet:11.0 AS base
 WORKDIR /app
 EXPOSE 80
@@ -19,4 +28,5 @@ RUN dotnet publish "Snap.Hutao.Server.csproj" -c Release -o /app/publish /p:UseA
 FROM base AS final
 WORKDIR /app
 COPY --from=publish /app/publish .
+COPY --from=frontend /web/out/ ./wwwroot/
 ENTRYPOINT ["dotnet", "Snap.Hutao.Server.dll"]

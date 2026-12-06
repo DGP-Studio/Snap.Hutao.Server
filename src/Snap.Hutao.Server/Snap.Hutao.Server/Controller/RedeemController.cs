@@ -1,4 +1,4 @@
-﻿// Copyright (c) DGP Studio. All rights reserved.
+// Copyright (c) DGP Studio. All rights reserved.
 // Licensed under the MIT license.
 
 using Snap.Hutao.Server.Controller.Filter;
@@ -34,9 +34,8 @@ public class RedeemController : ControllerBase
     [HttpPost("Use")]
     [ValidateClientUserAgent(DesktopBranchOnly = true)]
     [SwaggerOperation(Summary = "使用胡桃云兑换码", Description = """
-        code：兑换码。网页调用须提供 username（胡桃账号邮箱）和 Token（本次 Turnstile 验证令牌，action 为 redeem）。
+        code：兑换码。网页调用须提供 username（胡桃通行证邮箱），人机验证开启时同时提供 Token，action 为 redeem。
         已登录客户端可以省略 username 和 Token，以有效的 Bearer 凭证为自己的账号兑换。
-        网页每次提交后须重新完成人机验证。
         """)]
     public async Task<IActionResult> UseRedeemCodeAsync([FromBody] RedeemUseRequest req, CancellationToken cancellationToken)
     {
@@ -45,7 +44,7 @@ public class RedeemController : ControllerBase
         {
             if (await this.GetUserAsync(appDbContext.Users).ConfigureAwait(false) is not { } user)
             {
-                return Model.Response.Response.Fail(ReturnCode.NoUserIdentity, "请先登录或注册胡桃账号");
+                return Model.Response.Response.Fail(ReturnCode.NoUserIdentity, "请先登录或注册胡桃通行证");
             }
 
             if (await clientUserAgent.CheckAsync(HttpContext, ClientUserAgentEndpoints.GetId(HttpContext)).ConfigureAwait(false) is { } rejection)

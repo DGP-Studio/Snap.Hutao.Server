@@ -9,5 +9,5 @@ public class LicenseApplication
 
     public string ProjectUrl { get; set; } = default!;
 
-    public string Token { get; set; } = default!;
+    public string? Token { get; set; }
 }

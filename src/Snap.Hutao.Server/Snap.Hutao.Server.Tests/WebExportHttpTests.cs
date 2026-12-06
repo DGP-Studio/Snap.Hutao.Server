@@ -302,6 +302,7 @@ public sealed class WebExportHttpTests
             services.AddTransient<WebExportFilter>();
             services.AddTransient<ValidateGachaLogPermission>();
             services.AddSingleton(environment.Context);
+            services.AddSingleton(environment.Settings);
             services.AddMemoryCache();
             services.AddScoped<GachaLogService>();
             services.AddScoped<ClientUserAgentService>();

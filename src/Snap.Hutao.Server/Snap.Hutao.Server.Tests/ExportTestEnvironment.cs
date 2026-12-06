@@ -2,6 +2,7 @@
 // Licensed under the MIT license.
 
 using Microsoft.Data.Sqlite;
+using Microsoft.AspNetCore.DataProtection;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.AspNetCore.Identity;
 using Snap.Hutao.Server.Model.Context;
@@ -52,10 +53,15 @@ internal sealed class ExportTestEnvironment : IDisposable
         Context.InvalidGachaUids.Add(new() { Uid = "100000002" });
         Context.SaveChanges();
         Context.ChangeTracker.Clear();
-        Service = new(Context, new UpperInvariantLookupNormalizer(), Store, Mailer, new(new HttpClient(Handler), Options), Options);
+        Settings = new(Context, Options, DataProtection);
+        Service = new(Context, new UpperInvariantLookupNormalizer(), Store, Mailer, new(new HttpClient(Handler), Settings), Options);
     }
 
     public AppDbContext Context { get; }
+
+    public IDataProtectionProvider DataProtection { get; } = new EphemeralDataProtectionProvider();
+
+    public TurnstileSettingsService Settings { get; }
 
     public AppOptions Options { get; } = new()
     {

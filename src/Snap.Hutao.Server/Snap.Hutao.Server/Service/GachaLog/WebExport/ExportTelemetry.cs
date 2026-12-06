@@ -3,6 +3,7 @@
 
 using Sentry;
 using Snap.Hutao.Server.Service.ClientUserAgent;
+using Snap.Hutao.Server.Service.WebPortal;
 
 namespace Snap.Hutao.Server.Service.GachaLog.WebExport;
 
@@ -26,9 +27,17 @@ public static class ExportTelemetry
         }
 
         foreach (string header in request.Headers.Keys.Where(key => string.Equals(key, ExportSecurity.TokenHeader, StringComparison.OrdinalIgnoreCase)
-            || string.Equals(key, ClientUserAgentAdminAuthentication.AntiforgeryHeader, StringComparison.OrdinalIgnoreCase)).ToArray())
+            || string.Equals(key, WebPortalAuthentication.AntiforgeryHeader, StringComparison.OrdinalIgnoreCase)).ToArray())
         {
             request.Headers.Remove(header);
+        }
+
+        foreach (string header in request.Headers.Keys.Where(key => string.Equals(key, "Cookie", StringComparison.OrdinalIgnoreCase)).ToArray())
+        {
+            if (request.Headers[header].Contains("__Host-Hutao", StringComparison.Ordinal))
+            {
+                request.Headers.Remove(header);
+            }
         }
 
         string url = Uri.UnescapeDataString(request.Url ?? string.Empty);
@@ -40,6 +49,7 @@ public static class ExportTelemetry
             || url.Contains("/OAuth/Auth", StringComparison.OrdinalIgnoreCase)
             || url.Contains("/OAuth/Callback/", StringComparison.OrdinalIgnoreCase)
             || url.Contains("/Redeem/Use", StringComparison.OrdinalIgnoreCase)
+            || url.Contains(WebPortalAuthentication.ApiPath, StringComparison.OrdinalIgnoreCase)
             || url.Contains(ClientUserAgentAdminAuthentication.ApiPath, StringComparison.OrdinalIgnoreCase);
     }
 }

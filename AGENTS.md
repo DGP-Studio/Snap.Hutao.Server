@@ -4,7 +4,7 @@
 
 ## 仓库概览
 - **项目类型**：ASP.NET MVC Web API，配合 Quartz 任务、EF Core、Redis、Sentry等组件。
-- **主要目标**：为胡桃客户端及相关服务提供后端接口，同时暴露部分静态页面（例如 `wwwroot/redeem.html`）。
+- **主要目标**：为胡桃客户端及相关服务提供后端 API，并通过 Docker 打包胡桃云 Next.js 网站。
 - **代码风格**：启用 StyleCop Analyzers，自带 `stylecop.json`；所有 C# 源文件都包含版权头部注释。
 
 ## 目录速览
@@ -59,16 +59,23 @@
 
 如需在仓库任意位置新增说明，请补充或更新对应 `AGENTS.md`，确保后续 Agent 能快速接手。祝开发顺利！
 
+## 胡桃云网站与会话
+
+- 前端位于 `src/Snap.Hutao.Server/frontend`，使用 Next.js 静态导出、shadcn/ui 和语言前缀，默认 `zh-CN`，同时支持 `en`。根路径和旧 HTML 书签由 ASP.NET 跳转。Docker 构建复制完整 `out`，包括客户端导航数据。
+- `/api/web` 使用同源浏览器 Cookie 与 Redis 会话，支持胡桃通行证密码和已绑定的 GitHub 登录。GitHub 复用既有回调，网页状态包含一次性校验、PKCE 和浏览器关联 Cookie。桌面应用继续使用 Bearer。
+- 写操作验证 `X-Hutao-CSRF`，登录后重新获取表单令牌。账号由服务端会话确定。Cookie 会话有效期 8 小时，退出后立即撤销。UA 维护权限在每次请求时重新检查。
+- 新增界面文案时保持 `messages/zh-CN.json` 与 `messages/en.json` 的键与 ICU 参数一致。运行翻译校验、lint、类型检查、静态构建与 `browser/portal.cjs`。HTTPS 和 Redis 配置见 README。
+
 ## 云端祈愿记录网页导出
 
-- 页面入口为 `/gacha-export.html`，接口位于 `/GachaLog/WebExport`，相关服务在 `Service/GachaLog/WebExport`。页面查询的是胡桃账号已上传的原神数据，不访问客户端本地记录或米游社。
-- Turnstile 容器使用 `turnstile-widget`，不得使用 `id="turnstile"`：浏览器的具名 DOM 属性会冒充尚未加载的 `window.turnstile`。必须等待 SDK 的 onload 回调且确认 API 方法存在后才能渲染；配置与 SDK 的加载顺序均需覆盖。页面品牌图使用与主页相同的 `/favicon.ico`。
+- 新页面位于各语言的 `/account/gacha-export/`，通过 `/api/web/account/gacha-export` 使用登录会话列出和下载当前账号的已上传原神数据。旧 HTML 地址跳转到新页面。旧 `/GachaLog/WebExport` 邮箱验证 API 继续兼容。
+- Turnstile 容器不得使用 `id="turnstile"`，避免具名 DOM 属性与 SDK 冲突。登录页等待 SDK 的 onload 回调并确认 API 方法存在后渲染。
 - 已注册与未注册邮箱的发送成功响应必须保持相同状态码、提示和数据结构，均返回随机请求标识及重发等待时间。未注册邮箱同样执行验证码限流，但不调用邮件服务；错误验证码的响应不得透露账号是否存在。
 - 网页导出允许服务到期账号取回尚存的数据，包括被排除出统计的 UID。桌面接口 `GET /GachaLog/Entries` 与 `POST /GachaLog/Retrieve` 同样允许已登录账号读回自己的现存备份。上传仍通过 `ValidateGachaLogPermission` 检查祈愿云服务权限。
-- 默认关闭导出功能，通过 `App:GachaWebExport:Enabled` 启用。三个网页共用下述 `App:Turnstile` 配置；配置缺失时拒绝发送和导出。原有 `App:GachaWebExport` 的密钥与允许域名仅作为未设置统一配置时的兼容来源。
+- 默认关闭导出功能，通过 `App:GachaWebExport:Enabled` 启用。登录后的导出使用当前会话。旧验证码导出保留邮箱验证、限流和 SMTP，只有 Turnstile 验证随维护者开关切换。
 - `TrustedProxies` 默认空数组，可配置实际入口代理的 IP 或 CIDR。仅可信代理提供的单个 `X-Real-IP` 用于限流；入口代理必须覆盖该请求头，不能透传用户提供的值。未配置时使用连接来源 IP，代理后方的访问者会共用代理 IP 配额。
 - Redis 使用现有 `App:RedisAddress`、数据库 15 与 `{gacha-web-export}:` 独立前缀。验证码有效期 10 分钟，重发间隔 60 秒，错误 5 次失效；发送限制为每邮箱每小时 5 次、每 IP 每小时 20 次，验证限制为每 IP 每分钟 10 次。邮件复用现有 SMTP 配置。
-- 导出会话有效期 15 分钟，浏览器仅在内存中保存，通过 `X-Gacha-Export-Token` 传递，不能用于其他账号接口。邮箱存放在 `UserName`，按 Identity 规范化用户名查询，不按 `Email` 查询。邮箱改变或账号删除后撤销会话。
+- 旧验证码 API 的独立导出会话有效期 15 分钟，通过 `X-Gacha-Export-Token` 传递。邮箱存放在 `UserName`，按 Identity 规范化用户名查询。邮箱改变或账号删除后撤销会话。
 - 导出 UIGF v4.1，与当前客户端版本兼容；记录数字字段输出字符串，时间输出 UTC，`timezone` 为 0。选中 UID 必须全部属于已验证账号；混入其他账号 UID 时整体拒绝。每次最多选择 100 个 UID，不分页截断其记录。
 - 接口响应设置 `no-store`。不得记录验证码、凭证、请求体或导出正文；Sentry 丢弃此接口组的事件和事务，并全局移除导出凭证请求头。无数据库迁移。
 
@@ -78,18 +85,18 @@
 - 设置 `HUTAO_EXPORT_TEST_REDIS` 为隔离 Redis 的连接配置，`HUTAO_EXPORT_TEST_MYSQL` 为隔离 MySQL 8 的连接字符串后执行同一命令；测试会创建并删除唯一的 `hutao_export_test_` 数据库，不得提供生产数据库服务。未设置对应变量时，集成测试显式跳过。
 - 在 WSL 中运行临时 Docker 服务时，保持前台 WSL 进程直到测试结束，避免发行版空闲退出导致容器被停止。MySQL 初始化阶段的 Unix socket 可以提前响应，应使用 `mysqladmin ping -h 127.0.0.1 --protocol=tcp` 确认正式 TCP 服务就绪。
 - 可额外传入 `-p:HutaoClientSourceRoot=<Snap.Hutao 客户端 src/Snap.Hutao/Snap.Hutao 的绝对路径>`，使用 .NET 11 SDK 的 C# 14 编译客户端原始 JSON 模型、转换器、版本分发及导入逻辑，运行实际客户端代码的兼容测试。仅 UI 元数据、生成构造函数、调度和仓库 IO 使用测试适配器，不修改客户端仓库。
-- 浏览器测试在测试项目的 `browser` 目录：安装 npm 依赖并执行 `npx playwright install chromium` 后运行 `npm test`。截图写入仓库 `output/playwright`。测试以本地静态服务器、模拟邮件/API/Turnstile 校验 UI 状态，不代表生产 CAPTCHA 或 SMTP 已完成验收。
-- 上线前配置真实域名、Turnstile 与 SMTP，用真实邮箱完成发送、验证、下载及重新导入客户端的端到端验收。
+- 先构建 `frontend`，再在测试项目的 `browser` 目录执行 `npm ci`、`npx playwright install chromium` 和 `npm test`。测试模拟本站 API 和 Turnstile，截图写入 `output/playwright`。
+- 上线前通过隔离的 HTTPS 环境验证 GitHub、Turnstile、邮件审批和导出文件的胡桃客户端重新导入。
 
 ## 网页统一 Turnstile
 
-- `/index.html`、`/redeem.html`、`/gacha-export.html` 均使用 Turnstile，不再使用 Google reCAPTCHA。服务端校验在 `Service/Turnstile/TurnstileService.cs`；普通表单脚本在 `wwwroot/js/turnstile-form.js`。
-- 统一配置为 `App:Turnstile:SiteKey`、`SecretKey`、`AllowedHostnames`，允许域名精确匹配浏览器访问域名，不带协议、端口、路径或通配符。密钥须来自同一 Cloudflare Widget；Secret Key 仅通过部署侧秘密配置注入。
-- `App:Turnstile` 任意字段已设置时，整组统一配置优先，不能将缺失字段与旧配置混用。整组未配置时兼容 `App:GachaWebExport` 的 SiteKey、SecretKey、AllowedHostnames；此兼容来源不受导出 Enabled 开关影响。配置修改后重启应用。
+- 网页密码登录、GitHub 登录发起及原维护者登录入口使用 `web_login` Turnstile action。旧匿名兑换、许可申请和验证码导出继续验证各自的 action。登录后的开发者许可申请由网页会话确定胡桃通行证，并校验 CSRF。
+- 维护者通过各语言后台的 `/account/maintenance/turnstile/` 设置验证开关、Site Key、Secret Key 和允许域名。设置保存在 MySQL，写入需要 CSRF 与当前修订号。密钥须来自同一 Cloudflare Widget，Secret Key 使用 Data Protection 加密保存，读取接口仅显示是否已配置。允许域名需精确匹配浏览器访问域名。
+- `AddTurnstileSettings` 初始化为继承部署配置。首次保存后台策略前，`App:Turnstile:Enabled` 默认开启，可显式设置为 false 启动尚未配置 Widget 的网站。后台策略保存后立即生效。Widget 字段优先使用整组 `App:Turnstile`，整组未配置时兼容 `App:GachaWebExport`。Secret Key 留空时保留当前有效值。保留并备份持久化 Data Protection 密钥。
 - Turnstile 使用 `appearance: interaction-only`，只有 Cloudflare 要求交互验证时才占用可见页面空间；页面容器仍保留 65px 高度，避免交互验证出现时内容突跳。
-- `GET /Turnstile/Config` 无需登录，仅返回 Enabled 与公开 SiteKey，不访问数据库；许可证申请与兑换不依赖导出开关。导出页仍使用自身 Config 接口检查导出是否启用。
-- 固定 action 分别为 `license_application`、`redeem`、`gacha_export`；服务端必须检查成功状态、域名及当前操作的 action，令牌不能跨操作混用。超时、网络故障、缺失配置均拒绝通过。不得缓存或代理 Cloudflare 的 `api.js`。
-- 匿名 `/Redeem/Use` 必须提供 username、code、Token；原来发送的 Token 被忽略，现在必须是真实有效的 Turnstile 令牌。这是匿名兑换调用方需要同步升级的接口变化。已登录客户端省略 username，以有效 Bearer 凭证为自己的账号兑换时无需 CAPTCHA；不得仅凭请求头存在就跳过校验。许可证申请保留原来的 Token 字段并改为接收 Turnstile 令牌。返回码 515001 保持不变。
+- `GET /Turnstile/Config` 无需登录，返回 `Required`、组件可用状态 `Enabled` 和公开 `SiteKey`。只有明确关闭时 `Required` 为 false；缺失或无法读取配置时保持要求验证。`/GachaLog/WebExport/Config` 的 `Enabled` 表示导出服务可用，`CaptchaRequired` 表示是否需要人机验证。
+- 验证开启时，服务端检查成功状态、域名及操作对应的 `web_login`、`license_application`、`redeem` 或 `gacha_export`。超时、网络故障和缺失配置均拒绝通过。不要缓存或代理 Cloudflare 的 `api.js`。验证令牌只能使用一次，登录失败后刷新令牌。
+- 匿名 `/Redeem/Use` 提供 username 和 code，人机验证开启时也需提供 Token。已登录桌面客户端省略 username 并携带有效 Bearer 凭证。旧匿名许可申请与邮箱验证码导出的 Turnstile 字段也随开关启用。修改 Turnstile 设置不会使已经发送的邮箱验证码失效。
 - Sentry 丢弃导出、许可证申请、兑换接口的事件与事务，避免记录令牌。不得在服务端日志中写入令牌或密钥。
 - 环境变量配置示例（填入实际值，不要将密钥写入仓库）：
 
@@ -100,12 +107,12 @@
   App__GachaWebExport__Enabled=true
   ```
 
-- Docker Compose 需要使用 `environment` 或 `env_file` 将环境变量注入应用；仅挂载 `.env` 文件不会被应用读取。保留现有 SMTP、Redis 与可信代理配置，无数据库迁移。`App:ReCaptchaKey` 已停用，可以从部署配置移除。
-- `browser/turnstile-forms.cjs` 覆盖普通表单的提交、重复点击、失败重试及 SDK 加载顺序；这些测试使用模拟 API/SDK，并不验证生产 Cloudflare、SMTP 或 Bootstrap CDN。Playwright 开启路由时会自动中止 `/favicon.ico` 请求，导出页面测试使用相同资源加查询参数避免测试工具误判，生产地址保持不变。
+- Docker Compose 通过 `env_file` 注入部署默认值。升级所有实例后再编辑后台配置。数据库回滚会删除后台保存的 Turnstile 设置，回滚前备份策略与对应的 Data Protection 密钥。
+- `browser/portal.cjs` 使用模拟 API 和 SDK 验证密码及 GitHub 网页登录、令牌更新与许可申请，服务端测试覆盖旧匿名接口。
 
 ## 胡桃云桌面 User-Agent 校验
 
-- 管理页位于 `/admin/user-agent.html`，API 位于 `/admin/user-agent/api`。应用 `AddClientUserAgentPolicy` 和 `ConfigureClientUserAgentEndpoints` 迁移后，通过 HTTPS 使用现有维护者账号登录。若由反向代理终止 TLS，确保应用通过受信任的代理识别请求协议为 HTTPS。后台通过短期 Cookie 验证会话和维护者权限。管理 API 的写操作需先请求 `/admin/user-agent/api/antiforgery` 并携带 `X-Hutao-CSRF`，登录后重新获取令牌。
+- 管理页位于各语言账号后台的 `/account/maintenance/user-agent/`，旧 HTML 地址跳转到此页面。API 位于 `/admin/user-agent/api`，使用统一网页会话，按数据库 `IsMaintainer` 授权。写操作需要 `X-Hutao-CSRF`。原 `/admin/user-agent/api/login` 和 `/antiforgery` 继续作为兼容入口。
 - 初始策略只校验祈愿备份的 `GET /GachaLog/Entries`、`EndIds`、`LimitedRetrieve`、`Delete` 和 `POST /GachaLog/Retrieve`、`Upload`，预置不限版本的 `Snap Hutao` 规则。祈愿统计和其他受管接口默认关闭。升级会保留管理员已保存的规则和总开关。迁移前将运行旧版全局校验逻辑的实例移出流量，避免它们按新初始策略全局执行校验。
 - 维护者可在后台单独开关每个受管接口，也可用总开关暂停全部校验。空名单只拒绝已开启校验的接口请求，后台登录与规则管理仍可恢复访问。规则和开关保存在 MySQL，同一次修改用并发令牌防止相互覆盖。崩溃上报继续使用原有 `allowed_versions`。
 - 后台查询策略会返回 `revision` 和接口列表。切换总开关时向 `PUT /settings` 提交 `Enabled` 和 `Revision`。切换单个接口时向 `PUT /endpoints` 提交 `EndpointId`、`Enabled` 和 `Revision`。删除规则时通过 `DELETE /rules/{id}?revision=<revision>` 提交查看规则时的修订号。收到 HTTP 409 时重新读取策略并核对，网页会刷新并等待再次确认。
@@ -116,7 +123,7 @@
 - 受管请求及后台规则操作在 UA 策略表或初始行不可读时返回 HTTP 503。恢复时先核对迁移记录，再从备份恢复策略表或策略行。回滚接口开关迁移前先备份并将依赖新列的实例移出流量。回滚会保留允许规则、在回滚表保存接口选择，并暂停已按接口配置的校验。重新升级会恢复接口选择，保留升级时的规则和总开关状态。继续回滚初始迁移会删除策略表和回滚表。
 - `ConfigureClientUserAgentEndpoints` 可从 MySQL 已提交表结构变更、EF 尚未更新迁移记录的状态继续执行。升级中断后重新运行迁移即可完成默认策略初始化或恢复回滚前的接口选择。回滚中断后重新执行相同的目标迁移。
 - 客户端不受支持和版本不符合条件分别使用现有响应格式的 `511004`、`511005`。后台登录和管理请求从 Sentry 事件及事务过滤，不得记录密码、会话或表单令牌。
-- `ClientUserAgentHttpTests` 覆盖初始接口范围、逐接口开关、规则管理、权限撤销、CSRF、过期修订号、版本边界、策略存储缺失及空名单恢复。`browser/user-agent-admin.cjs` 验证接口搜索、独立切换和过期修订号处理。设置 `HUTAO_EXPORT_TEST_MYSQL` 可在隔离 MySQL 8 验证初始默认值、升级保留现有策略、回滚以及迁移中断后重试，测试使用唯一的 `hutao_ua_` 数据库。
+- `ClientUserAgentHttpTests` 覆盖权限撤销、CSRF、过期修订号和 UA 策略回归。`browser/portal.cjs` 验证维护者导航、接口搜索和冲突后重试。设置 `HUTAO_EXPORT_TEST_MYSQL` 可通过隔离 MySQL 8 验证 UA 策略迁移和回滚。
 
 ## GitHub OAuth 注册
 

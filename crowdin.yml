@@ -1,0 +1,4 @@
+files:
+  - source: /src/Snap.Hutao.Server/frontend/messages/zh-CN.json
+    translation: /src/Snap.Hutao.Server/frontend/messages/%two_letters_code%.json
+    type: json

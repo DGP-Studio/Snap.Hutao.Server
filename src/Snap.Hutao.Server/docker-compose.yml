@@ -1,18 +1,23 @@
-version: '3.8'
-
 services:
   homa-server:
     build:
       context: .
       dockerfile: Dockerfile
       target: final
+      args:
+        NODE_IMAGE: ${HUTAO_FRONTEND_NODE_IMAGE:-node:24-bookworm-slim}
     image: homa-server:latest
     extra_hosts:
       - "host.docker.internal:172.27.0.1"
       - "host.docker.gateway:host-gateway"
     container_name: Homa-Server
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      App__WebPortal__DataProtectionKeyPath: /app/keys
     volumes:
-      - ./.env:/app/.env
+      - hutao-web-keys:/app/keys
     restart: unless-stopped
     depends_on:
       - redis
@@ -23,3 +28,6 @@ services:
     volumes:
       - ./redis:/data
     restart: unless-stopped
+
+volumes:
+  hutao-web-keys:

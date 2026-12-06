@@ -1,4 +1,4 @@
-﻿// Copyright (c) DGP Studio. All rights reserved.
+// Copyright (c) DGP Studio. All rights reserved.
 // Licensed under the MIT license.
 
 using Snap.Hutao.Server.Controller.Filter;
@@ -40,9 +40,9 @@ public class RecordController : ControllerBase
             return result switch
             {
                 RecordUploadResult.OkWithNotFirstAttempt => Model.Response.Response.Success("数据提交成功，但不是本期首次提交，无法获赠祈愿记录上传服务时长", ServerKeys.ServerRecordUploadSuccessButNotFirstTimeAtCurrentSchedule),
-                RecordUploadResult.OkWithNoUserNamePresented => Model.Response.Response.Success("数据提交成功，但未绑定胡桃账号，无法获赠祈愿记录上传服务时长", ServerKeys.ServerRecordUploadSuccessButNoPassport),
+                RecordUploadResult.OkWithNoUserNamePresented => Model.Response.Response.Success("数据提交成功，但未绑定胡桃通行证，无法获赠祈愿记录上传服务时长", ServerKeys.ServerRecordUploadSuccessButNoPassport),
                 RecordUploadResult.OkWithGachaLogExtended => Model.Response.Response.Success("数据提交成功，获赠祈愿记录上传服务时长", ServerKeys.ServerRecordUploadSuccessAndGachaLogServiceTimeExtended),
-                RecordUploadResult.OkWithGachaLogNoSuchUser => Model.Response.Response.Success("数据提交成功，但不存在该胡桃账号", ServerKeys.ServerRecordUploadSuccessButNoSuchUser),
+                RecordUploadResult.OkWithGachaLogNoSuchUser => Model.Response.Response.Success("数据提交成功，但不存在该胡桃通行证", ServerKeys.ServerRecordUploadSuccessButNoSuchUser),
 
                 RecordUploadResult.ComputingStatistics => Model.Response.Response.Fail(ReturnCode.ComputingStatistics, "正在计算统计数据", ServerKeys.ServerRecordComputingStatistics),
                 RecordUploadResult.UidBanned => Model.Response.Response.Fail(ReturnCode.BannedUid, "Uid 已被数据库封禁", ServerKeys.ServerRecordBannedUid),

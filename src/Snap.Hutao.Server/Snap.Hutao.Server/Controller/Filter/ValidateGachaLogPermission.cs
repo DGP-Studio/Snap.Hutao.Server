@@ -1,4 +1,4 @@
-﻿// Copyright (c) DGP Studio. All rights reserved.
+// Copyright (c) DGP Studio. All rights reserved.
 // Licensed under the MIT license.
 
 using Snap.Hutao.Server.Model.Context;
@@ -20,7 +20,7 @@ public sealed class ValidateGachaLogPermission : IAsyncActionFilter
     {
         if (!context.TryGetUserId(out int userId))
         {
-            context.Result = Response.Fail(ReturnCode.LoginFail, "请先登录或注册胡桃账号", ServerKeys.ServerPassportLoginRequired);
+            context.Result = Response.Fail(ReturnCode.LoginFail, "请先登录或注册胡桃通行证", ServerKeys.ServerPassportLoginRequired);
             return;
         }
 
