@@ -12,6 +12,7 @@ using Swashbuckle.AspNetCore.Annotations;
 namespace Snap.Hutao.Server.Controller;
 
 [ApiController]
+[ValidateClientUserAgent]
 [Route("[controller]")]
 [ApiExplorerSettings(GroupName = "GachaLog")]
 public class GachaLogController : ControllerBase

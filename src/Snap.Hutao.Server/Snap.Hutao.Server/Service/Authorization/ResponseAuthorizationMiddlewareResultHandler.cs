@@ -4,6 +4,7 @@
 using Microsoft.AspNetCore.Authorization.Policy;
 using Snap.Hutao.Server.Controller;
 using Snap.Hutao.Server.Model.Response;
+using Snap.Hutao.Server.Service.ClientUserAgent;
 
 namespace Snap.Hutao.Server.Service.Authorization;
 
@@ -15,7 +16,7 @@ public class ResponseAuthorizationMiddlewareResultHandler : IAuthorizationMiddle
     /// <inheritdoc/>
     public Task HandleAsync(RequestDelegate next, HttpContext context, AuthorizationPolicy policy, PolicyAuthorizationResult authorizeResult)
     {
-        if (authorizeResult.Succeeded)
+        if (authorizeResult.Succeeded || policy.AuthenticationSchemes.Contains(ClientUserAgentAdminAuthentication.Scheme))
         {
             return defaultHandler.HandleAsync(next, context, policy, authorizeResult);
         }

@@ -13,11 +13,13 @@ namespace Snap.Hutao.Server.Migrations
     [DbContext(typeof(AppDbContext))]
     partial class AppDbContextModelSnapshot : ModelSnapshot
     {
+        public override string LastMigrationId => "20261206045204_ConfigureClientUserAgentEndpoints";
+
         protected override void BuildModel(ModelBuilder modelBuilder)
         {
 #pragma warning disable 612, 618
             modelBuilder
-                .HasAnnotation("ProductVersion", "9.0.7")
+                .HasAnnotation("ProductVersion", "11.0.0")
                 .HasAnnotation("Relational:MaxIdentifierLength", 64);
 
             MySqlModelBuilderExtensions.AutoIncrementColumns(modelBuilder);
@@ -251,6 +253,40 @@ namespace Snap.Hutao.Server.Migrations
                     b.HasKey("Id", "Locale");
 
                     b.ToTable("announcements");
+                });
+
+            modelBuilder.Entity("Snap.Hutao.Server.Model.Entity.ClientUserAgentPolicy", b =>
+                {
+                    b.Property<int>("Id")
+                        .HasColumnType("int");
+
+                    b.Property<bool>("Enabled")
+                        .HasColumnType("tinyint(1)");
+
+                    b.Property<string>("EnabledEndpointsJson")
+                        .HasColumnType("longtext");
+
+                    b.Property<Guid>("Revision")
+                        .IsConcurrencyToken()
+                        .HasColumnType("char(36)");
+
+                    b.Property<string>("RulesJson")
+                        .IsRequired()
+                        .HasColumnType("longtext");
+
+                    b.HasKey("Id");
+
+                    b.ToTable("client_user_agent_policy");
+
+                    b.HasData(
+                        new
+                        {
+                            Id = 1,
+                            Enabled = true,
+                            EnabledEndpointsJson = "[\"GET /GachaLog/Delete\",\"GET /GachaLog/EndIds\",\"GET /GachaLog/Entries\",\"GET /GachaLog/LimitedRetrieve\",\"POST /GachaLog/Retrieve\",\"POST /GachaLog/Upload\"]",
+                            Revision = new Guid("a5c6929a-2115-4649-86d4-c2007ac03f2e"),
+                            RulesJson = "[{\"Id\":\"298a7384-79dc-40ab-a707-90b825101df8\",\"ClientName\":\"Snap Hutao\",\"Mode\":\"Any\"}]"
+                        });
                 });
 
             modelBuilder.Entity("Snap.Hutao.Server.Model.Entity.GachaLog.EntityGachaItem", b =>

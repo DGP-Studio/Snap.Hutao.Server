@@ -25,6 +25,7 @@ public class RecordController : ControllerBase
     }
 
     [HttpPost("Upload")]
+    [ValidateClientUserAgent]
     public async Task<IActionResult> ProcessUploadRecordAsync([FromBody] SimpleRecord record, [FromQuery] bool returningRank = false)
     {
         RecordUploadResult result = await recordService.ProcessUploadAsync(record).ConfigureAwait(false);
