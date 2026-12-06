@@ -11,7 +11,7 @@ const auth = '/api/web/auth';
 const account = '/api/web/account';
 const ua = '/admin/user-agent/api';
 const paths = {
-  '/': '', '/index.html': '', '/redeem.html': 'account/redeem/',
+  '/': '', '/index.html': 'account/developer-license/', '/redeem.html': 'account/redeem/',
   '/gacha-export.html': 'account/gacha-export/', '/admin/user-agent.html': 'account/maintenance/user-agent/',
 };
 
@@ -36,6 +36,8 @@ async function main() {
   let conflict = true;
   let endpointEnabled = false;
   let revision = 'initial';
+  let failPolicyRefresh = false;
+  let ruleWrites = 0;
   const server = http.createServer(async (request, response) => {
     try {
       const url = new URL(request.url, 'http://localhost');
@@ -113,10 +115,19 @@ async function main() {
         turnstile = { enabled: false, siteKey: body.SiteKey, allowedHostnames: body.AllowedHostnames, hasSecret: true, revision: 'turnstile-saved' };
         return json(response, 204);
       }
+      if (route === ua + '/rules/rule' && request.method === 'PUT' && maintainer) {
+        ruleWrites++;
+        failPolicyRefresh = true;
+        return json(response, 204);
+      }
       if (route === ua) {
         if (!maintainer) return json(response, 403);
+        if (failPolicyRefresh) {
+          failPolicyRefresh = false;
+          return json(response, 503);
+        }
         return json(response, 200, {
-          enabled: true, revision, rules: [{ Id: 'rule', ClientName: 'Snap Hutao', Mode: 'Any', IncludeMinimum: true, IncludeMaximum: true }],
+          enabled: true, revision, rules: [{ Id: 'rule', ClientName: 'Snap Hutao', Mode: 'Range', MinimumVersion: '1.0.0', MaximumVersion: '2.0.0', IncludeMinimum: true, IncludeMaximum: true }],
           endpoints: [{ id: 'GET /GachaLog/Entries', enabled: endpointEnabled, desktopBranchOnly: false },
             { id: 'POST /Redeem/Use', enabled: false, desktopBranchOnly: true }],
         });
@@ -152,9 +163,10 @@ async function main() {
 
   await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
   const local = 'http://127.0.0.1:' + server.address().port;
-  const browser = await chromium.launch();
+  let browser;
   const errors = [];
   try {
+    browser = await chromium.launch();
     const page = await browser.newPage({ viewport: { width: 1440, height: 930 }, acceptDownloads: true });
     page.on('pageerror', (error) => errors.push(error.message));
     await page.goto(local + '/');
@@ -252,10 +264,17 @@ async function main() {
     await endpointToggle.click();
     await page.getByText('Policy saved.').waitFor();
     assert.equal(await endpointToggle.getAttribute('aria-checked'), 'true');
+    await page.setViewportSize({ width: 390, height: 320 });
     await page.getByRole('button', { name: 'Edit Snap Hutao' }).click();
-    await page.getByRole('dialog', { name: 'Edit rule' }).waitFor();
-    await page.keyboard.press('Escape');
-    assert.equal(await page.getByRole('dialog').count(), 0);
+    const ruleDialog = page.getByRole('dialog', { name: 'Edit rule' });
+    await ruleDialog.getByLabel('Maximum version').fill('3.0.0');
+    await ruleDialog.getByRole('button', { name: 'Save rule' }).click();
+    await ruleDialog.waitFor({ state: 'hidden' });
+    await page.getByRole('alert').getByText(/This service is temporarily unavailable/).waitFor();
+    await page.getByRole('button', { name: 'Try again' }).click();
+    await page.getByRole('button', { name: 'Edit Snap Hutao' }).waitFor();
+    assert.equal(ruleWrites, 1);
+    await page.setViewportSize({ width: 1440, height: 930 });
     await page.waitForFunction(() => document.querySelector('header img')?.naturalWidth > 0);
     await page.screenshot({ path: path.join(artifacts, 'portal-maintenance-en-desktop.png'), fullPage: true });
 
@@ -278,10 +297,12 @@ async function main() {
 
     await page.getByRole('button', { name: 'Sign out' }).click();
     await page.waitForURL('**/en/');
+    await page.goto(local + '/index.html');
+    await page.waitForURL(/\/en\/\?returnTo=/);
     await page.getByLabel('Email').fill('fixture@example.com');
     await page.getByLabel('Password').fill('fixture-password');
     await page.getByRole('button', { name: 'Sign in', exact: true }).click();
-    await page.waitForURL('**/en/account/');
+    await page.waitForURL('**/en/account/developer-license/');
 
     const mobile = await browser.newPage({ viewport: { width: 390, height: 844 }, isMobile: true, deviceScaleFactor: 1, reducedMotion: 'reduce' });
     mobile.on('pageerror', (error) => errors.push(error.message));
@@ -295,8 +316,11 @@ async function main() {
     assert.deepEqual(errors, []);
     console.log('Portal Playwright checks passed.');
   } finally {
-    await browser.close();
-    server.close();
+    try {
+      await browser?.close();
+    } finally {
+      await new Promise((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
+    }
   }
 }
 main().catch((error) => { console.error(error); process.exitCode = 1; });

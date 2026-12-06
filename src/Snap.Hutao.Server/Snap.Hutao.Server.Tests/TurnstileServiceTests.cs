@@ -73,6 +73,9 @@ public sealed class TurnstileServiceTests
         }, default));
         Assert.False(await service.VerifyAsync(null, TurnstileService.LoginAction));
         Assert.Equal(0, environment.Handler.Calls);
+        environment.Options.GachaWebExport.SecretKey = "rotated-deployment-secret";
+        TurnstilePolicy saved = Assert.IsType<TurnstilePolicy>(await environment.Settings.ReadAsync(default));
+        Assert.Equal("test-secret", saved.Widget.SecretKey);
     }
 
     private sealed class FailingHandler(string failure) : HttpMessageHandler

@@ -41,7 +41,8 @@ public static class WebPortalRoutes
 
             string? page = context.Request.Path.Value?.ToLowerInvariant() switch
             {
-                "/" or "/index.html" => string.Empty,
+                "/" => string.Empty,
+                "/index.html" => "account/developer-license/",
                 "/redeem.html" => "account/redeem/",
                 "/gacha-export.html" => "account/gacha-export/",
                 "/admin/user-agent.html" => "account/maintenance/user-agent/",

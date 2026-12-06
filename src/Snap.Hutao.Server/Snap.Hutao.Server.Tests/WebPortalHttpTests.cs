@@ -100,6 +100,74 @@ public sealed class WebPortalHttpTests
         Assert.Equal(HttpStatusCode.Unauthorized, revoked.StatusCode);
     }
 
+    [Theory]
+    [InlineData(Auth + "/login")]
+    [InlineData("/admin/user-agent/api/login")]
+    public async Task PasswordLoginChecksIpBeforeTurnstileAndAccountQuotaAfterward(string route)
+    {
+        using ExportTestEnvironment environment = new();
+        await using WebApplication app = await CreateServerAsync(environment);
+        using Browser browser = new(app.GetTestServer());
+        MemoryWebPortalStore store = Assert.IsType<MemoryWebPortalStore>(app.Services.GetRequiredService<IWebPortalStore>());
+        var credentials = new { UserName = Owner, Password = "incorrect", TurnstileToken };
+
+        store.IpRateLimited = true;
+        using HttpResponseMessage throttled = await browser.WriteAsync(HttpMethod.Post, route, credentials);
+        Assert.Equal(HttpStatusCode.TooManyRequests, throttled.StatusCode);
+        Assert.Equal(0, environment.Handler.Calls);
+        Assert.Equal(0, store.AccountAttempts);
+
+        store.IpRateLimited = false;
+        using HttpResponseMessage rejected = await browser.WriteAsync(HttpMethod.Post, route, credentials);
+        Assert.Equal(HttpStatusCode.BadRequest, rejected.StatusCode);
+        Assert.Equal(1, environment.Handler.Calls);
+        Assert.Equal(0, store.AccountAttempts);
+
+        environment.Handler.Payload = LoginCaptcha;
+        using HttpResponseMessage verified = await browser.WriteAsync(HttpMethod.Post, route, credentials);
+        Assert.Equal(HttpStatusCode.Unauthorized, verified.StatusCode);
+        Assert.Equal(1, store.AccountAttempts);
+    }
+
+    [Theory]
+    [InlineData("/", "/en/")]
+    [InlineData("/index.html", "/en/account/developer-license/")]
+    public async Task LegacyBookmarkPreservesItsDestination(string path, string destination)
+    {
+        using ExportTestEnvironment environment = new();
+        await using WebApplication app = await CreateServerAsync(environment);
+        using Browser browser = new(app.GetTestServer());
+        using HttpResponseMessage response = await browser.SendAsync(HttpMethod.Get, path, cookieOverride: "NEXT_LOCALE=en");
+        Assert.Equal(HttpStatusCode.Redirect, response.StatusCode);
+        Assert.Equal(destination, response.Headers.Location?.OriginalString);
+    }
+
+    [Fact]
+    public async Task RedemptionExtendsTheLatestPersistedExpiry()
+    {
+        using ExportTestEnvironment environment = new();
+        const string code = "11111111-2222-3333";
+        environment.Context.RedeemCodes.Add(new()
+        {
+            Code = code, Creator = "fixture", Description = "fixture", ServiceType = RedeemCodeTargetServiceType.GachaLog,
+            Value = 7, CreateTime = DateTimeOffset.UtcNow,
+        });
+        await environment.Context.SaveChangesAsync();
+        await using WebApplication app = await CreateServerAsync(environment);
+        using IServiceScope scope = app.Services.CreateScope();
+        AppDbContext context = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+        HutaoUser tracked = await context.Users.SingleAsync(user => user.Id == 1);
+        long updatedExpiry = DateTimeOffset.UtcNow.AddDays(30).ToUnixTimeSeconds();
+        await environment.Context.Users.Where(user => user.Id == tracked.Id)
+            .ExecuteUpdateAsync(users => users.SetProperty(user => user.GachaLogExpireAt, updatedExpiry));
+
+        await scope.ServiceProvider.GetRequiredService<RedeemService>().UseRedeemCodeAsync(tracked.Id, code);
+
+        Assert.Equal(updatedExpiry + (7 * 24 * 60 * 60),
+            await environment.Context.Users.Where(user => user.Id == tracked.Id).Select(user => user.GachaLogExpireAt).SingleAsync());
+        Assert.Equal(tracked.Id, await environment.Context.RedeemCodeUseItems.Select(item => item.UsedBy).SingleAsync());
+    }
+
     [Fact]
     public async Task AccountActionsOnlyUseTheSignedInPassport()
     {
@@ -326,6 +394,7 @@ public sealed class WebPortalHttpTests
 
         WebApplication app = builder.Build();
         app.UseWebPortalProtection();
+        app.UseWebPortalRedirects();
         app.UseCors();
         app.UseRateLimiter();
         app.UseAuthentication();

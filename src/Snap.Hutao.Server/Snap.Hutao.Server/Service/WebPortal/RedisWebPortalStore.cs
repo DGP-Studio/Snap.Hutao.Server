@@ -51,16 +51,15 @@ public sealed class RedisWebPortalStore : IWebPortalStore, IDisposable
         await database.KeyDeleteAsync(key).ConfigureAwait(false);
     }
 
-    public async Task<bool> IsRateLimitedAsync(string ip, string? normalizedUserName)
+    public async Task<bool> IsIpRateLimitedAsync(string ip, bool github)
     {
-        string scope = normalizedUserName is null ? "github" : "password";
-        if (await CountAsync(scope + ":ip:" + Hash(ip), 60).ConfigureAwait(false) > 30)
-        {
-            return true;
-        }
+        string scope = github ? "github" : "password";
+        return await CountAsync(scope + ":ip:" + Hash(ip), 60).ConfigureAwait(false) > 30;
+    }
 
-        return normalizedUserName is not null
-            && await CountAsync("password:account:" + Hash(normalizedUserName), 900).ConfigureAwait(false) > 15;
+    public async Task<bool> IsAccountRateLimitedAsync(string normalizedUserName)
+    {
+        return await CountAsync("password:account:" + Hash(normalizedUserName), 900).ConfigureAwait(false) > 15;
     }
 
     public async Task StoreGithubChallengeAsync(string state, string browserSecret, WebGithubChallenge challenge)

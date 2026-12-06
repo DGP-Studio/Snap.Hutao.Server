@@ -69,8 +69,13 @@ export function UserAgentPanel() {
       await portalJson(ua + path, method, body);
       setDraft(undefined);
       setDeleting(undefined);
-      setPolicy(await portalJson<Policy>(ua));
-      setSaved(true);
+      try {
+        setPolicy(await portalJson<Policy>(ua));
+        setSaved(true);
+      } catch (reloadFailure) {
+        setPolicy(undefined);
+        setError(errorKey(reloadFailure));
+      }
     } catch (failure) {
       const key = errorKey(failure);
       if (failure instanceof PortalError && (key === 'policyConflict' || key === 'conflict')) {

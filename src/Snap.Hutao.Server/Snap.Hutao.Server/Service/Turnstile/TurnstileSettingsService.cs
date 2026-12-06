@@ -87,7 +87,7 @@ public sealed class TurnstileSettingsService
         row.SiteKey = siteKey;
         row.AllowedHostnamesJson = JsonSerializer.Serialize(allowed.Distinct(StringComparer.Ordinal));
         row.Revision = Guid.NewGuid();
-        if (replaceSecret)
+        if (replaceSecret || row.ProtectedSecretKey is null)
         {
             row.ProtectedSecretKey = protector.Protect(secret);
         }

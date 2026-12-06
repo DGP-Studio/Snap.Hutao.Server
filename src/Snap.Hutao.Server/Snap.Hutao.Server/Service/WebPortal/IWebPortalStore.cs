@@ -13,7 +13,9 @@ public interface IWebPortalStore
 
     Task RemoveAsync(string key);
 
-    Task<bool> IsRateLimitedAsync(string ip, string? normalizedUserName);
+    Task<bool> IsIpRateLimitedAsync(string ip, bool github);
+
+    Task<bool> IsAccountRateLimitedAsync(string normalizedUserName);
 
     Task StoreGithubChallengeAsync(string state, string browserSecret, WebGithubChallenge challenge);
 

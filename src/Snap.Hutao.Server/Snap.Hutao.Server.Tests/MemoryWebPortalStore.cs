@@ -12,6 +12,10 @@ internal sealed class MemoryWebPortalStore : IWebPortalStore
     private readonly ConcurrentDictionary<string, AuthenticationTicket> tickets = new();
     private readonly ConcurrentDictionary<(string State, string Browser), WebGithubChallenge> challenges = new();
 
+    public bool IpRateLimited { get; set; }
+
+    public int AccountAttempts { get; private set; }
+
     public Task<string> StoreAsync(AuthenticationTicket ticket)
     {
         string key = Guid.NewGuid().ToString("N");
@@ -30,8 +34,14 @@ internal sealed class MemoryWebPortalStore : IWebPortalStore
         return Task.CompletedTask;
     }
 
-    public Task<bool> IsRateLimitedAsync(string ip, string? normalizedUserName)
+    public Task<bool> IsIpRateLimitedAsync(string ip, bool github)
     {
+        return Task.FromResult(IpRateLimited);
+    }
+
+    public Task<bool> IsAccountRateLimitedAsync(string normalizedUserName)
+    {
+        AccountAttempts++;
         return Task.FromResult(false);
     }
 

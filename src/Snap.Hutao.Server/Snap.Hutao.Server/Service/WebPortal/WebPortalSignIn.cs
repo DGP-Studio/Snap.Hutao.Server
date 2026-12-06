@@ -43,7 +43,7 @@ public sealed class WebPortalSignIn
     public async Task<int> SignInWithPasswordAsync(HttpContext context, string userName, string password, string? token, bool maintainerOnly)
     {
         string name = userName.Trim();
-        if (await store.IsRateLimitedAsync(GetClientIp(context), users.NormalizeName(name) ?? string.Empty).ConfigureAwait(false))
+        if (await store.IsIpRateLimitedAsync(GetClientIp(context), github: false).ConfigureAwait(false))
         {
             return StatusCodes.Status429TooManyRequests;
         }
@@ -51,6 +51,11 @@ public sealed class WebPortalSignIn
         if (!await turnstile.VerifyAsync(token, TurnstileService.LoginAction, context.RequestAborted).ConfigureAwait(false))
         {
             return StatusCodes.Status400BadRequest;
+        }
+
+        if (await store.IsAccountRateLimitedAsync(users.NormalizeName(name) ?? string.Empty).ConfigureAwait(false))
+        {
+            return StatusCodes.Status429TooManyRequests;
         }
 
         HutaoUser? user = await users.FindByNameAsync(name).ConfigureAwait(false);
@@ -76,7 +81,7 @@ public sealed class WebPortalSignIn
             return (StatusCodes.Status503ServiceUnavailable, null);
         }
 
-        if (await store.IsRateLimitedAsync(GetClientIp(context), null).ConfigureAwait(false))
+        if (await store.IsIpRateLimitedAsync(GetClientIp(context), github: true).ConfigureAwait(false))
         {
             return (StatusCodes.Status429TooManyRequests, null);
         }

@@ -34,7 +34,7 @@ public class RedeemController : ControllerBase
     [HttpPost("Use")]
     [ValidateClientUserAgent(DesktopBranchOnly = true)]
     [SwaggerOperation(Summary = "使用胡桃云兑换码", Description = """
-        code：兑换码。网页调用须提供 username（胡桃通行证邮箱），人机验证开启时同时提供 Token，action 为 redeem。
+        code：兑换码。网页调用须提供 username（胡桃通行证邮箱），人机验证开启时同时提供 Token，action 为 redeem；每次提交都须获取新的 Token，包括修正无效兑换码后的重试。
         已登录客户端可以省略 username 和 Token，以有效的 Bearer 凭证为自己的账号兑换。
         """)]
     public async Task<IActionResult> UseRedeemCodeAsync([FromBody] RedeemUseRequest req, CancellationToken cancellationToken)

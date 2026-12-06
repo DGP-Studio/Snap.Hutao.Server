@@ -125,6 +125,13 @@ public sealed class RedeemService
     {
         using (IDbContextTransaction transaction = await appDbContext.Database.BeginTransactionAsync().ConfigureAwait(false))
         {
+            var entry = appDbContext.Entry(user);
+            await entry.ReloadAsync().ConfigureAwait(false);
+            if (entry.State is EntityState.Detached)
+            {
+                return new(RedeemStatus.NoSuchUser);
+            }
+
             IExpireService expireService = code.ServiceType switch
             {
                 RedeemCodeTargetServiceType.GachaLog => gachaLogExpireService,
