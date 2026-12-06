@@ -7,6 +7,7 @@ using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.WebUtilities;
 using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Primitives;
 using Snap.Hutao.Server.Controller;
@@ -17,7 +18,7 @@ using Snap.Hutao.Server.Option;
 using Snap.Hutao.Server.Service.Authorization;
 using Snap.Hutao.Server.Service.Github;
 using Snap.Hutao.Server.Service.OAuth;
-using System.Globalization;
+using System.IdentityModel.Tokens.Jwt;
 using System.Net;
 using System.Net.Http.Json;
 using System.Security.Claims;
@@ -33,6 +34,7 @@ public sealed class GithubOAuthTests : IDisposable
 
     private readonly SqliteConnection connection = new("Data Source=:memory:");
     private readonly GithubHandler github = new();
+    private readonly BindingWriteRace bindingWriteRace = new();
     private readonly AppOptions options = new()
     {
         Github = new() { ClientId = "test-client", ClientSecret = "test-secret", RegistrationEnabled = true },
@@ -49,7 +51,7 @@ public sealed class GithubOAuthTests : IDisposable
         registrations.AddLogging();
         registrations.AddSingleton(options);
         registrations.AddSingleton(_ => new HttpClient(github));
-        registrations.AddDbContext<AppDbContext>(db => db.UseSqlite(connection));
+        registrations.AddDbContext<AppDbContext>(db => db.UseSqlite(connection).AddInterceptors(bindingWriteRace));
         registrations.AddIdentityCore<HutaoUser>().AddEntityFrameworkStores<AppDbContext>();
         registrations.AddScoped<PassportService>();
         registrations.AddScoped<GithubApiService>();
@@ -99,16 +101,61 @@ public sealed class GithubOAuthTests : IDisposable
         Assert.Single(await db.Users.ToArrayAsync());
         Assert.Single(await db.OAuthBindIdentities.ToArrayAsync());
 
-        controller = CreateController(scope.ServiceProvider, user.Id);
-        await controller.UnbindAsync(OAuthProviderKind.Github);
-        Assert.Empty(await db.OAuthBindIdentities.AsNoTracking().ToArrayAsync());
+        OAuthController oldSession = await CreateAuthenticatedControllerAsync(scope.ServiceProvider, user.Id);
+        var pendingBinding = await StartAsync(oldSession);
+        Assert.IsType<ConflictObjectResult>(await oldSession.UnbindAsync(OAuthProviderKind.Github));
+        Assert.Single(await db.OAuthBindIdentities.AsNoTracking().ToArrayAsync());
 
         PassportService passports = scope.ServiceProvider.GetRequiredService<PassportService>();
-        Assert.True((await passports.ResetPasswordAsync(new Passport
+        string oldRefreshToken = query["refresh_token"].ToString();
+        Assert.True(await db.RefreshTokens.AnyAsync(token => token.Token == oldRefreshToken));
+        var recovery = await passports.ResetPasswordAsync(new Passport
         {
             UserName = user.UserName!,
             Password = "NewPass!123",
-        }, deviceInfo: null)).Success);
+        }, new("recovery-device", "Hutao", "Windows"));
+        Assert.True(recovery.Success);
+        Assert.Equal(recovery.Token.RefreshToken, await db.RefreshTokens.Select(token => token.Token).SingleAsync());
+        Assert.Null(await passports.RefreshTokenAsync(oldRefreshToken));
+        Assert.NotNull(await passports.RefreshTokenAsync(recovery.Token.RefreshToken));
+
+        controller = CreateController(scope.ServiceProvider);
+        Assert.IsType<BadRequestObjectResult>(await CompleteAsync(controller, await StartAsync(controller)));
+        Assert.IsType<BadRequestObjectResult>(await CompleteAsync(controller, await StartAsync(controller, register: true)));
+        Assert.IsType<BadRequestObjectResult>(await CompleteAsync(controller, pendingBinding));
+        Assert.IsType<UnauthorizedObjectResult>(
+            await oldSession.RequestAuthAsync(OAuthProviderKind.Github, "test-device", "", "", Callback));
+        Assert.Empty(await db.OAuthBindIdentities.AsNoTracking().ToArrayAsync());
+
+        var currentSession = await CreateAuthenticatedControllerAsync(scope.ServiceProvider, user.Id);
+        Assert.IsType<RedirectResult>(await CompleteAsync(currentSession, await StartAsync(currentSession)));
+    }
+
+    [Fact]
+    public async Task InvalidRecoveryPasswordPreservesPasswordBindingAndRefreshToken()
+    {
+        using IServiceScope scope = services.CreateScope();
+        UserManager<HutaoUser> users = scope.ServiceProvider.GetRequiredService<UserManager<HutaoUser>>();
+        HutaoUser user = new() { UserName = "owner@example.com" };
+        Assert.True((await users.CreateAsync(user, "Existing!123")).Succeeded);
+        OAuthController controller = await CreateAuthenticatedControllerAsync(scope.ServiceProvider, user.Id);
+        Assert.IsType<RedirectResult>(await CompleteAsync(controller, await StartAsync(controller)));
+
+        PassportService passports = scope.ServiceProvider.GetRequiredService<PassportService>();
+        TokenResponse original = await passports.CreateTokenResponseAsync(user, new("old-device", "Hutao", "Windows"));
+        var failed = await passports.ResetPasswordAsync(new Passport
+        {
+            UserName = user.UserName!,
+            Password = "short",
+        }, new("recovery-device", "Hutao", "Windows"));
+        Assert.False(failed.Success);
+
+        using IServiceScope confirmation = services.CreateScope();
+        AppDbContext db = confirmation.ServiceProvider.GetRequiredService<AppDbContext>();
+        UserManager<HutaoUser> storedUsers = confirmation.ServiceProvider.GetRequiredService<UserManager<HutaoUser>>();
+        Assert.True(await storedUsers.CheckPasswordAsync(await db.Users.SingleAsync(), "Existing!123"));
+        Assert.Single(await db.OAuthBindIdentities.ToArrayAsync());
+        Assert.Equal(original.RefreshToken, await db.RefreshTokens.Select(token => token.Token).SingleAsync());
     }
 
     [Fact]
@@ -127,10 +174,62 @@ public sealed class GithubOAuthTests : IDisposable
         Assert.False(user.EmailConfirmed);
         Assert.Null(user.Email);
 
-        controller = CreateController(scope.ServiceProvider, user.Id);
+        controller = await CreateAuthenticatedControllerAsync(scope.ServiceProvider, user.Id);
         Assert.Equal(Callback, Assert.IsType<RedirectResult>(await CompleteAsync(controller, await StartAsync(controller))).Url);
         Assert.Equal(user.Id, (await db.OAuthBindIdentities.SingleAsync()).UserId);
         Assert.Equal(1, github.EmailRequests);
+    }
+
+    [Fact]
+    public async Task BindingDifferentGithubAccountRequiresExplicitUnbind()
+    {
+        using IServiceScope scope = services.CreateScope();
+        UserManager<HutaoUser> users = scope.ServiceProvider.GetRequiredService<UserManager<HutaoUser>>();
+        HutaoUser user = new() { UserName = "owner@example.com" };
+        Assert.True((await users.CreateAsync(user, "Existing!123")).Succeeded);
+
+        OAuthController controller = await CreateAuthenticatedControllerAsync(scope.ServiceProvider, user.Id);
+        Assert.IsType<RedirectResult>(await CompleteAsync(controller, await StartAsync(controller)));
+        Assert.IsType<RedirectResult>(await CompleteAsync(controller, await StartAsync(controller)));
+
+        github.NodeId = "second-github-node";
+        var failed = Assert.IsType<BadRequestObjectResult>(await CompleteAsync(controller, await StartAsync(controller)));
+        Assert.Contains("Unlink the existing GitHub account", Assert.IsType<string>(failed.Value));
+        await controller.GetBindStatusAsync(OAuthProviderKind.Github);
+
+        AppDbContext db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+        Assert.Equal("test-github-node", (await db.OAuthBindIdentities.AsNoTracking().SingleAsync()).ProviderId);
+
+        await controller.UnbindAsync(OAuthProviderKind.Github);
+        Assert.IsType<RedirectResult>(await CompleteAsync(controller, await StartAsync(controller)));
+        Assert.Equal("second-github-node", (await db.OAuthBindIdentities.AsNoTracking().SingleAsync()).ProviderId);
+    }
+
+    [Theory]
+    [InlineData("test-github-node", true)]
+    [InlineData("other-github-node", false)]
+    public async Task CompetingBindingKeepsTheFirstGithubAccount(string winningNodeId, bool sameGithubAccount)
+    {
+        using IServiceScope scope = services.CreateScope();
+        UserManager<HutaoUser> users = scope.ServiceProvider.GetRequiredService<UserManager<HutaoUser>>();
+        HutaoUser user = new() { UserName = "owner@example.com" };
+        Assert.True((await users.CreateAsync(user)).Succeeded);
+
+        bindingWriteRace.WinnerNodeId = winningNodeId;
+        OAuthController controller = await CreateAuthenticatedControllerAsync(scope.ServiceProvider, user.Id);
+        IActionResult outcome = await CompleteAsync(controller, await StartAsync(controller));
+        if (sameGithubAccount)
+        {
+            Assert.IsType<RedirectResult>(outcome);
+        }
+        else
+        {
+            var failed = Assert.IsType<BadRequestObjectResult>(outcome);
+            Assert.Contains("Unlink the existing GitHub account", Assert.IsType<string>(failed.Value));
+        }
+
+        AppDbContext db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+        Assert.Equal(winningNodeId, (await db.OAuthBindIdentities.AsNoTracking().SingleAsync()).ProviderId);
     }
 
     [Fact]
@@ -188,15 +287,19 @@ public sealed class GithubOAuthTests : IDisposable
         Assert.IsType<RedirectResult>(await CompleteAsync(controller, await StartAsync(controller, register: true)));
     }
 
-    private static OAuthController CreateController(IServiceProvider services, int? userId = null)
+    private static OAuthController CreateController(IServiceProvider services)
     {
-        DefaultHttpContext http = new() { RequestServices = services };
-        if (userId is { } id)
-        {
-            http.User = new(new ClaimsIdentity([new(PassportClaimTypes.UserId, id.ToString(CultureInfo.InvariantCulture))], "test"));
-        }
+        return new(services) { ControllerContext = new() { HttpContext = new DefaultHttpContext { RequestServices = services } } };
+    }
 
-        return new(services) { ControllerContext = new() { HttpContext = http } };
+    private static async Task<OAuthController> CreateAuthenticatedControllerAsync(IServiceProvider services, int userId)
+    {
+        PassportService passports = services.GetRequiredService<PassportService>();
+        TokenResponse credential = await passports.CreateTokenResponseAsync(userId, deviceInfo: null);
+        JwtSecurityToken token = new JwtSecurityTokenHandler().ReadJwtToken(credential.AccessToken);
+        OAuthController controller = CreateController(services);
+        controller.HttpContext.User = new ClaimsPrincipal(new ClaimsIdentity(token.Claims, "test"));
+        return controller;
     }
 
     private static async Task<Dictionary<string, StringValues>> StartAsync(OAuthController controller, bool register = false)
@@ -210,9 +313,36 @@ public sealed class GithubOAuthTests : IDisposable
         return controller.BindGitHubCallbackAsync("test-code", authorization["state"].ToString());
     }
 
+    private sealed class BindingWriteRace : SaveChangesInterceptor
+    {
+        public string? WinnerNodeId { get; set; }
+
+        public override async ValueTask<InterceptionResult<int>> SavingChangesAsync(
+            DbContextEventData eventData,
+            InterceptionResult<int> result,
+            CancellationToken cancellationToken = default)
+        {
+            if (WinnerNodeId is { } winnerNodeId && eventData.Context is { } db)
+            {
+                OAuthBindIdentity pending = db.ChangeTracker.Entries<OAuthBindIdentity>()
+                    .Single(entry => entry.State == EntityState.Added).Entity;
+                WinnerNodeId = null;
+                // Commit the competing write after the callback's lookup and before its insert.
+                await db.Database.ExecuteSqlAsync($"""
+                    INSERT INTO OAuthBindIdentities (UserId, ProviderKind, ProviderId, DisplayName, RefreshToken, CreatedAt, ExpiresAt)
+                    VALUES ({pending.UserId}, {(int)pending.ProviderKind}, {winnerNodeId}, 'winner', '', 0, 0)
+                    """, cancellationToken);
+            }
+
+            return result;
+        }
+    }
+
     private sealed class GithubHandler : HttpMessageHandler
     {
         public bool PrimaryVerified { get; set; } = true;
+
+        public string NodeId { get; set; } = "test-github-node";
 
         public int EmailRequests { get; private set; }
 
@@ -235,7 +365,7 @@ public sealed class GithubOAuthTests : IDisposable
 
             if (request.RequestUri.AbsolutePath == "/user")
             {
-                return new(HttpStatusCode.OK) { Content = JsonContent.Create(new { node_id = "test-github-node", login = "test-user" }) };
+                return new(HttpStatusCode.OK) { Content = JsonContent.Create(new { node_id = NodeId, login = "test-user" }) };
             }
 
             Assert.Equal("/user/emails", request.RequestUri.AbsolutePath);

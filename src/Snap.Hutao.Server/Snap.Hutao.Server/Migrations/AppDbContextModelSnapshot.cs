@@ -13,7 +13,7 @@ namespace Snap.Hutao.Server.Migrations
     [DbContext(typeof(AppDbContext))]
     partial class AppDbContextModelSnapshot : ModelSnapshot
     {
-        public override string LastMigrationId => "20261206055600_EnsureUniqueOAuthProviderIdentity";
+        public override string LastMigrationId => "20261206061000_EnsureSingleOAuthBindingPerPassport";
 
         protected override void BuildModel(ModelBuilder modelBuilder)
         {
@@ -502,6 +502,9 @@ namespace Snap.Hutao.Server.Migrations
                     b.HasIndex("UserId");
 
                     b.HasIndex("ProviderKind", "ProviderId")
+                        .IsUnique();
+
+                    b.HasIndex("ProviderKind", "UserId")
                         .IsUnique();
 
                     b.ToTable("OAuthBindIdentities");

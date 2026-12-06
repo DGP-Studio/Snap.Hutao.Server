@@ -9,6 +9,8 @@ public sealed class OAuthBindState
 {
     public int UserId { get; init; } = -1;
 
+    public string? CredentialVersion { get; init; }
+
     public required DeviceInfo DeviceInfo { get; init; }
 
     public required string CallbackUri { get; init; }

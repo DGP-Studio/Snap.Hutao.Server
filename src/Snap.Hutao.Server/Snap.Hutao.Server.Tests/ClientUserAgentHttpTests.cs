@@ -298,6 +298,7 @@ public sealed class ClientUserAgentHttpTests
         ClientUserAgentPolicy policy = environment.Context.ClientUserAgentPolicies.Single();
         policy.EnabledEndpointsJson = null;
         policy.RulesJson = "[]";
+        (await environment.Context.Users.SingleAsync(user => user.Id == 1)).PasswordHash = "test-password-hash";
         environment.Context.OAuthBindIdentities.AddRange(
             new OAuthBindIdentity { UserId = 1, DisplayName = "Owner", ProviderId = "github-owner", RefreshToken = "fixture-one" },
             new OAuthBindIdentity { UserId = 2, DisplayName = "Other", ProviderId = "github-other", RefreshToken = "fixture-two" });

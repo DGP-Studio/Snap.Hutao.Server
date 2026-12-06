@@ -6,6 +6,7 @@ using Snap.Hutao.Server.Service.OAuth;
 namespace Snap.Hutao.Server.Model.Entity.Passport;
 
 [Index(nameof(ProviderKind), nameof(ProviderId), IsUnique = true)]
+[Index(nameof(ProviderKind), nameof(UserId), IsUnique = true)]
 public class OAuthBindIdentity
 {
     [Key]

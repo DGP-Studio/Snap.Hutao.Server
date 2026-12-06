@@ -6,6 +6,7 @@ using Snap.Hutao.Server.Model.Context;
 using Snap.Hutao.Server.Model.Entity.Passport;
 using Snap.Hutao.Server.Model.Response;
 using Snap.Hutao.Server.Option;
+using Snap.Hutao.Server.Service.Authorization;
 using Snap.Hutao.Server.Service.Github;
 using Snap.Hutao.Server.Service.OAuth;
 using Swashbuckle.AspNetCore.Annotations;
@@ -37,7 +38,7 @@ public class OAuthController : ControllerBase
     [SwaggerOperation(Summary = "开始 GitHub 登录、绑定或注册", Description = """
         提供 provider、device_id、device_name、device_os 和桌面回调地址。
         注册时传入 register=true，回调使用 HTTP 环回 IP 地址。服务端须启用注册。
-        绑定已有通行证时，先提供该账号的 Bearer 凭证并省略 register。
+        绑定已有通行证时，先提供该账号的有效 Bearer 凭证并省略 register。升级前签发的凭证须先刷新或重新登录。
         """)]
     public async Task<IActionResult> RequestAuthAsync(
         [FromQuery(Name = "provider")] OAuthProviderKind kind,
@@ -59,10 +60,23 @@ public class OAuthController : ControllerBase
             return BadRequest("无法开始 GitHub 注册 | GitHub registration is not available for this request");
         }
 
+        string? credentialVersion = null;
+        if (signedIn)
+        {
+            var passportService = serviceProvider.GetRequiredService<PassportService>();
+            credentialVersion = User.FindFirst(PassportClaimTypes.CredentialVersion)?.Value;
+            if (credentialVersion is null ||
+                !string.Equals(credentialVersion, await passportService.GetCredentialVersionAsync(userId).ConfigureAwait(false), StringComparison.Ordinal))
+            {
+                return Unauthorized("请重新登录胡桃通行证再绑定 GitHub | Sign in to Snap Hutao Passport again before linking GitHub");
+            }
+        }
+
         string codeVerifier = WebEncoders.Base64UrlEncode(RandomNumberGenerator.GetBytes(32));
         OAuthBindState state = new()
         {
             UserId = signedIn ? userId : -1,
+            CredentialVersion = credentialVersion,
             DeviceInfo = new(deviceId, deviceName, deviceOs),
             CallbackUri = registrationCallback ?? callbackUri,
             CodeVerifier = codeVerifier,
@@ -78,13 +92,16 @@ public class OAuthController : ControllerBase
 
     [Authorize]
     [HttpGet("Unbind")]
-    [SwaggerOperation(Summary = "解除当前账号的第三方登录绑定", Description = "传入查询参数 provider 指定登录提供方，并使用当前账号的有效 Bearer 凭证。即使客户端未通过 UA 校验，也可解除自己的登录绑定。")]
+    [SwaggerOperation(Summary = "解除当前账号的第三方登录绑定", Description = "传入查询参数 provider 指定登录提供方，并使用当前账号的有效 Bearer 凭证。即使客户端未通过 UA 校验，也可解除自己的登录绑定。仅通过 GitHub 登录的账号须先通过邮箱验证设置密码。")]
     public async Task<IActionResult> UnbindAsync([FromQuery(Name = "provider")] OAuthProviderKind kind)
     {
         int userId = this.GetUserId();
-        await this.appDbContext.OAuthBindIdentities.Where(b => b.UserId == userId && b.ProviderKind == kind)
-            .ExecuteDeleteAsync()
-            .ConfigureAwait(false);
+        IQueryable<OAuthBindIdentity> bindings = appDbContext.OAuthBindIdentities.Where(b => b.UserId == userId && b.ProviderKind == kind);
+        int removed = await bindings.Where(binding => binding.User.PasswordHash != null).ExecuteDeleteAsync().ConfigureAwait(false);
+        if (removed == 0 && await bindings.AnyAsync().ConfigureAwait(false))
+        {
+            return Conflict("请先通过邮箱验证设置胡桃通行证密码 | Set a Snap Hutao Passport password by email before unlinking GitHub");
+        }
 
         return Model.Response.Response.Success("解绑成功");
     }

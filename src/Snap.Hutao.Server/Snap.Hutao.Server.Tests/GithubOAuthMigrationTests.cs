@@ -1,10 +1,20 @@
 // Copyright (c) DGP Studio. All rights reserved.
 // Licensed under the MIT license.
 
+using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Identity;
+using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
 using MySqlConnector;
+using Snap.Hutao.Server.Controller;
 using Snap.Hutao.Server.Model.Context;
 using Snap.Hutao.Server.Model.Entity.Passport;
+using Snap.Hutao.Server.Model.Passport;
+using Snap.Hutao.Server.Option;
+using Snap.Hutao.Server.Service.Authorization;
+using Snap.Hutao.Server.Service.OAuth;
+using System.Security.Claims;
 using Xunit;
 
 namespace Snap.Hutao.Server.Tests;
@@ -15,43 +25,50 @@ public sealed class GithubOAuthMigrationTests
     public async Task MigrationPreservesBindingsAndCanResumeAfterMySqlCommitsDdl()
     {
         const string PreviousMigration = "20261206045204_ConfigureClientUserAgentEndpoints";
-        const string OAuthMigration = "20261206055600_EnsureUniqueOAuthProviderIdentity";
-        string isolatedServer = Environment.GetEnvironmentVariable("HUTAO_EXPORT_TEST_MYSQL")
-            ?? throw new InvalidOperationException("Set HUTAO_EXPORT_TEST_MYSQL to an isolated test server.");
-        MySqlConnectionStringBuilder connection = new(isolatedServer)
-        {
-            Database = "hutao_oauth_" + Guid.NewGuid().ToString("N"),
-        };
-
-        DbContextOptions<AppDbContext> options = new DbContextOptionsBuilder<AppDbContext>()
-            .UseMySql(connection.ConnectionString, new MySqlServerVersion(new Version(8, 4, 0)))
-            .Options;
+        const string ProviderIdentityMigration = "20261206055600_EnsureUniqueOAuthProviderIdentity";
+        const string PassportBindingMigration = "20261206061000_EnsureSingleOAuthBindingPerPassport";
+        DbContextOptions<AppDbContext> options = CreateMySqlOptions();
         using AppDbContext db = new(options);
         try
         {
             await db.Database.MigrateAsync(PreviousMigration);
-            db.Users.Add(new() { Id = 1, UserName = "owner@example.com", NormalizedUserName = "OWNER@EXAMPLE.COM" });
-            db.OAuthBindIdentities.AddRange(Binding("Node-A"), Binding("Node-A"), Binding("node-a"));
+            db.Users.AddRange(
+                new() { Id = 1, UserName = "owner@example.com", NormalizedUserName = "OWNER@EXAMPLE.COM" },
+                new() { Id = 2, UserName = "other@example.com", NormalizedUserName = "OTHER@EXAMPLE.COM" });
+            db.OAuthBindIdentities.AddRange(Binding("Node-A", 1), Binding("Node-A", 2), Binding("node-a", 2), Binding("Node-B", 1));
             await db.SaveChangesAsync();
             db.ChangeTracker.Clear();
 
             await Assert.ThrowsAsync<MySqlException>(() => db.Database.MigrateAsync());
-            Assert.Equal(3, await db.OAuthBindIdentities.CountAsync());
-            Assert.DoesNotContain(OAuthMigration, await db.Database.GetAppliedMigrationsAsync());
+            Assert.Equal(4, await db.OAuthBindIdentities.CountAsync());
+            Assert.DoesNotContain(ProviderIdentityMigration, await db.Database.GetAppliedMigrationsAsync());
 
             long repeatedId = await db.OAuthBindIdentities.OrderBy(binding => binding.Id).Select(binding => binding.Id).Skip(1).FirstAsync();
             await db.OAuthBindIdentities.Where(binding => binding.Id == repeatedId).ExecuteDeleteAsync();
-            await db.Database.MigrateAsync();
-            Assert.Equal(2, await db.OAuthBindIdentities.CountAsync());
+            await db.Database.MigrateAsync(ProviderIdentityMigration);
+            Assert.Equal(3, await db.OAuthBindIdentities.CountAsync());
             Assert.Single(await db.OAuthBindIdentities.Where(binding => binding.ProviderId == "Node-A").ToArrayAsync());
 
-            db.OAuthBindIdentities.Add(Binding("Node-A"));
+            await Assert.ThrowsAsync<MySqlException>(() => db.Database.MigrateAsync());
+            Assert.Equal(3, await db.OAuthBindIdentities.CountAsync());
+            Assert.DoesNotContain(PassportBindingMigration, await db.Database.GetAppliedMigrationsAsync());
+
+            await db.OAuthBindIdentities.Where(binding => binding.ProviderId == "Node-B").ExecuteDeleteAsync();
+            await db.Database.MigrateAsync();
+            Assert.Equal(2, await db.OAuthBindIdentities.CountAsync());
+
+            db.OAuthBindIdentities.Add(Binding("Node-C", 1));
             await Assert.ThrowsAsync<DbUpdateException>(() => db.SaveChangesAsync());
             db.ChangeTracker.Clear();
 
-            await db.Database.ExecuteSqlAsync($"DELETE FROM __EFMigrationsHistory WHERE MigrationId = {OAuthMigration}");
+            await db.Database.ExecuteSqlAsync($"DELETE FROM __EFMigrationsHistory WHERE MigrationId = {PassportBindingMigration}");
             await db.Database.MigrateAsync();
-            Assert.Contains(OAuthMigration, await db.Database.GetAppliedMigrationsAsync());
+            Assert.Contains(PassportBindingMigration, await db.Database.GetAppliedMigrationsAsync());
+
+            await db.Database.MigrateAsync(ProviderIdentityMigration);
+            db.OAuthBindIdentities.Add(Binding("Node-C", 1));
+            await db.SaveChangesAsync();
+            await db.OAuthBindIdentities.Where(binding => binding.ProviderId == "Node-C").ExecuteDeleteAsync();
 
             await db.Database.MigrateAsync(PreviousMigration);
             Assert.Equal(2, await db.OAuthBindIdentities.CountAsync());
@@ -65,11 +82,73 @@ public sealed class GithubOAuthMigrationTests
         }
     }
 
-    private static OAuthBindIdentity Binding(string providerId)
+    [ExportIntegrationFact("HUTAO_EXPORT_TEST_MYSQL")]
+    public async Task MysqlRecoveryRemovesBindingAndRotatesOnlyNewRefreshToken()
+    {
+        var registrations = new ServiceCollection();
+        registrations.AddLogging();
+        registrations.AddSingleton(CreateMySqlOptions());
+        registrations.AddScoped<AppDbContext>();
+        registrations.AddIdentityCore<HutaoUser>().AddEntityFrameworkStores<AppDbContext>();
+        registrations.AddSingleton(new AppOptions { JwtRaw = new string('T', 64) });
+        registrations.AddScoped<PassportService>();
+        using ServiceProvider provider = registrations.BuildServiceProvider();
+        using IServiceScope scope = provider.CreateScope();
+        AppDbContext db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+        try
+        {
+            await db.Database.MigrateAsync();
+            UserManager<HutaoUser> users = scope.ServiceProvider.GetRequiredService<UserManager<HutaoUser>>();
+            HutaoUser user = new() { UserName = "owner@example.com" };
+            Assert.True((await users.CreateAsync(user)).Succeeded);
+            db.OAuthBindIdentities.Add(Binding("node-a", user.Id));
+            await db.SaveChangesAsync();
+
+            var http = new DefaultHttpContext
+            {
+                User = new(new ClaimsIdentity([new(PassportClaimTypes.UserId, user.Id.ToString(System.Globalization.CultureInfo.InvariantCulture))], "test")),
+            };
+            OAuthController oauth = new(scope.ServiceProvider) { ControllerContext = new() { HttpContext = http } };
+            Assert.IsType<ConflictObjectResult>(await oauth.UnbindAsync(OAuthProviderKind.Github));
+
+            PassportService passports = scope.ServiceProvider.GetRequiredService<PassportService>();
+            var oldDevice = new DeviceInfo("old-device", "Hutao", "Windows");
+            var oldToken = await passports.CreateTokenResponseAsync(user, oldDevice);
+            var result = await passports.ResetPasswordAsync(new Passport
+            {
+                UserName = user.UserName!,
+                Password = "NewPass!123",
+            }, new("current-device", "Hutao", "Windows"));
+            Assert.True(result.Success);
+            Assert.Empty(await db.OAuthBindIdentities.AsNoTracking().ToArrayAsync());
+            Assert.Null(await passports.RefreshTokenAsync(oldToken.RefreshToken));
+            Assert.NotNull(await passports.RefreshTokenAsync(result.Token.RefreshToken));
+        }
+        finally
+        {
+            await db.Database.EnsureDeletedAsync();
+        }
+    }
+
+    private static DbContextOptions<AppDbContext> CreateMySqlOptions()
+    {
+        string isolatedServer = Environment.GetEnvironmentVariable("HUTAO_EXPORT_TEST_MYSQL")
+            ?? throw new InvalidOperationException("Set HUTAO_EXPORT_TEST_MYSQL to an isolated test server.");
+        MySqlConnectionStringBuilder connection = new(isolatedServer)
+        {
+            Database = "hutao_oauth_" + Guid.NewGuid().ToString("N"),
+        };
+
+        return new DbContextOptionsBuilder<AppDbContext>()
+            .UseMySql(connection.ConnectionString, new MySqlServerVersion(new Version(8, 4, 0)))
+            .Options;
+    }
+
+    private static OAuthBindIdentity Binding(string providerId, int userId)
     {
         return new()
         {
-            UserId = 1,
+            UserId = userId,
             ProviderId = providerId,
             DisplayName = "test-user",
             RefreshToken = string.Empty,

@@ -7,6 +7,7 @@ using Snap.Hutao.Server.Model.Context;
 using Snap.Hutao.Server.Model.Entity.Passport;
 using Snap.Hutao.Server.Model.Passport;
 using Snap.Hutao.Server.Option;
+using Snap.Hutao.Server.Service.OAuth;
 using System.IdentityModel.Tokens.Jwt;
 using System.Security.Claims;
 using System.Security.Cryptography;
@@ -87,10 +88,26 @@ public sealed class PassportService
                 return new(false, "新密码不能与旧密码相同", ServerKeys.ServerPassportResetPasswordTheSamePassword);
             }
 
-            await userManager.RemovePasswordAsync(user).ConfigureAwait(false);
-            await userManager.AddPasswordAsync(user, passport.Password).ConfigureAwait(false);
+            using var transaction = await appDbContext.Database.BeginTransactionAsync().ConfigureAwait(false);
+            if (await userManager.HasPasswordAsync(user).ConfigureAwait(false) &&
+                !(await userManager.RemovePasswordAsync(user).ConfigureAwait(false)).Succeeded)
+            {
+                return new(false, "密码更新失败", ServerKeys.ServerPassportServiceInternalException);
+            }
 
+            IdentityResult result = await userManager.AddPasswordAsync(user, passport.Password).ConfigureAwait(false);
+            if (!result.Succeeded)
+            {
+                string message = string.Join(Environment.NewLine, result.Errors.Select(error => error.Description));
+                return new(false, message, ServerKeys.ServerPassportServiceInternalException);
+            }
+
+            await appDbContext.OAuthBindIdentities
+                .Where(binding => binding.UserId == user.Id && binding.ProviderKind == OAuthProviderKind.Github)
+                .ExecuteDeleteAsync().ConfigureAwait(false);
+            await RevokeAllUserTokensAsync(user.Id).ConfigureAwait(false);
             TokenResponse tokenResponse = await CreateTokenResponseAsync(user, deviceInfo).ConfigureAwait(false);
+            await transaction.CommitAsync().ConfigureAwait(false);
             return new(true, "新密码设置成功", ServerKeys.ServerPassportResetPasswordSucceed, tokenResponse);
         }
 
@@ -169,18 +186,30 @@ public sealed class PassportService
 
     public async Task<TokenResponse?> RefreshTokenAsync(string refreshTokenValue)
     {
-        RefreshToken? refreshToken = await appDbContext.RefreshTokens
-            .Include(rt => rt.User)
-            .FirstOrDefaultAsync(rt => rt.Token == refreshTokenValue)
-            .ConfigureAwait(false);
+        int? userId = await appDbContext.RefreshTokens.Where(token => token.Token == refreshTokenValue)
+            .Select(token => (int?)token.UserId).FirstOrDefaultAsync().ConfigureAwait(false);
+        if (userId is null)
+        {
+            return null;
+        }
 
+        using var transaction = await appDbContext.Database.BeginTransactionAsync().ConfigureAwait(false);
+        await LockAccountAsync(userId.Value).ConfigureAwait(false);
+
+        RefreshToken? refreshToken = await appDbContext.RefreshTokens
+            .Include(token => token.User)
+            .FirstOrDefaultAsync(token => token.UserId == userId.Value && token.Token == refreshTokenValue)
+            .ConfigureAwait(false);
         if (refreshToken is null || refreshToken.ExpiresAt <= DateTime.UtcNow)
         {
-            return default;
+            return null;
         }
 
         await appDbContext.RefreshTokens.RemoveAndSaveAsync(refreshToken).ConfigureAwait(false);
-        return await CreateTokenResponseAsync(refreshToken);
+        DeviceInfo device = new(refreshToken.DeviceId, refreshToken.DeviceName, refreshToken.OperatingSystem);
+        TokenResponse response = await CreateTokenResponseAsync(refreshToken.User, device).ConfigureAwait(false);
+        await transaction.CommitAsync().ConfigureAwait(false);
+        return response;
     }
 
     public async Task<bool> RevokeRefreshTokenAsync(int userId, string deviceId)
@@ -207,31 +236,28 @@ public sealed class PassportService
 
     public Task<TokenResponse> CreateTokenResponseAsync(HutaoUser user, DeviceInfo? deviceInfo)
     {
-        return CreateTokenResponseAsync(user.Id, deviceInfo);
+        return CreateTokenResponseAsync(user.Id, deviceInfo, HashCredentialStamp(user.SecurityStamp ?? string.Empty));
     }
 
     public async Task<TokenResponse> CreateTokenResponseAsync(int userId, DeviceInfo? deviceInfo)
     {
-        string accessToken = CreateAccessToken(userId, deviceInfo);
-        int expirationMinutes = deviceInfo is null ? LegacyAccessTokenExpirationMinutes : AccessTokenExpirationMinutes;
-        if (deviceInfo is null)
-        {
-            return new()
-            {
-                AccessToken = accessToken,
-                RefreshToken = default!,
-                ExpiresIn = expirationMinutes * 60,
-            };
-        }
+        string? credentialVersion = await GetCredentialVersionAsync(userId).ConfigureAwait(false);
+        return await CreateTokenResponseAsync(userId, deviceInfo, credentialVersion).ConfigureAwait(false);
+    }
 
-        RefreshToken refreshToken = await CreateRefreshTokenAsync(userId, deviceInfo);
+    internal async Task<string?> GetCredentialVersionAsync(int userId)
+    {
+        string? stamp = await appDbContext.Users.Where(user => user.Id == userId)
+            .Select(user => user.SecurityStamp ?? string.Empty).SingleOrDefaultAsync().ConfigureAwait(false);
+        return stamp is null ? null : HashCredentialStamp(stamp);
+    }
 
-        return new()
-        {
-            AccessToken = accessToken,
-            RefreshToken = refreshToken.Token,
-            ExpiresIn = expirationMinutes * 60,
-        };
+    internal async Task LockAccountAsync(int userId)
+    {
+        // With a transaction open, serialize issuance and OAuth binding with password recovery.
+        await appDbContext.Users.Where(user => user.Id == userId)
+            .ExecuteUpdateAsync(setters => setters.SetProperty(user => user.SecurityStamp, user => user.SecurityStamp))
+            .ConfigureAwait(false);
     }
 
     internal async Task<bool> RegisterGithubAsync(string email, OAuthBindIdentity binding)
@@ -260,11 +286,40 @@ public sealed class PassportService
         return true;
     }
 
+    private static string HashCredentialStamp(string stamp)
+    {
+        return Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(stamp)));
+    }
+
     private static unsafe string GenerateRefreshToken()
     {
         Span<byte> randomBytes = stackalloc byte[64];
         RandomNumberGenerator.Create().GetBytes(randomBytes);
         return Convert.ToBase64String(randomBytes);
+    }
+
+    private async Task<TokenResponse> CreateTokenResponseAsync(int userId, DeviceInfo? deviceInfo, string? credentialVersion)
+    {
+        string accessToken = CreateAccessToken(userId, deviceInfo, credentialVersion);
+        int expirationMinutes = deviceInfo is null ? LegacyAccessTokenExpirationMinutes : AccessTokenExpirationMinutes;
+        if (deviceInfo is null)
+        {
+            return new()
+            {
+                AccessToken = accessToken,
+                RefreshToken = default!,
+                ExpiresIn = expirationMinutes * 60,
+            };
+        }
+
+        RefreshToken refreshToken = await CreateRefreshTokenAsync(userId, deviceInfo);
+
+        return new()
+        {
+            AccessToken = accessToken,
+            RefreshToken = refreshToken.Token,
+            ExpiresIn = expirationMinutes * 60,
+        };
     }
 
     private async Task<bool> IsFirstRegistrationAsync(string userName)
@@ -280,12 +335,17 @@ public sealed class PassportService
         user.GachaLogExpireAt = expiresAt;
     }
 
-    private string CreateAccessToken(int userId, DeviceInfo? deviceInfo)
+    private string CreateAccessToken(int userId, DeviceInfo? deviceInfo, string? credentialVersion)
     {
         JwtSecurityTokenHandler handler = new();
         ClaimsIdentity claimsIdentity = new ClaimsIdentity([
             new(PassportClaimTypes.UserId, userId.ToString()),
         ]);
+
+        if (credentialVersion is not null)
+        {
+            claimsIdentity.AddClaim(new(PassportClaimTypes.CredentialVersion, credentialVersion));
+        }
 
         if (deviceInfo is not null)
         {

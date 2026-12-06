@@ -161,7 +161,7 @@ public class PassportV2Controller : ControllerBase
         - VerifyCode：申请验证码时设置 IsResetPassword 标记后收到的验证码。
 
         注意事项：
-        - 操作成功后会重新签发访问令牌，请同步更新客户端持有的令牌。
+        - 操作成功后会解除 GitHub 绑定、撤销旧刷新令牌并重新签发凭证，请同步更新客户端持有的令牌。
         """)]
     [HttpPost("ResetPassword")]
     [ValidateClientUserAgent]
