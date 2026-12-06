@@ -108,6 +108,16 @@
 .footer-inner nav a { display: flex; align-items: center; min-height: 44px; }
 .skip-link { position: fixed; z-index: 80; left: 1rem; top: 1rem; padding: .7rem 1rem; border-radius: var(--radius); background: var(--card); }
 .skip-link:not(:focus) { transform: translateY(-200%); }
+.language-toggle { gap: 8px; white-space: nowrap; }
+
+/* Reveal the new color theme from the theme button that initiated the change. */
+::view-transition-old(root), ::view-transition-new(root) { animation: none !important; mix-blend-mode: normal; }
+::view-transition-image-pair(root) { isolation: isolate; }
+html.theme-view-transition::view-transition-old(root) { z-index: 1; }
+html.theme-view-transition::view-transition-new(root) {
+  z-index: 999;
+  clip-path: circle(0 at var(--theme-transition-x, 50%) var(--theme-transition-y, 50%));
+}
 
 .landing { display: flex; flex: 1; flex-direction: column; min-height: calc(100dvh - 148px); padding-block: clamp(28px, 4vh, 58px) clamp(24px, 3.5vh, 42px); }
 .hero { position: relative; isolation: isolate; display: grid; grid-template-columns: minmax(0, 1.18fr) minmax(320px, .82fr); gap: clamp(34px, 6vw, 86px); align-items: center; min-height: min(68vh, 780px); padding: clamp(34px, 5vw, 72px); border: 1px solid var(--border); border-radius: 28px; overflow: hidden; background: radial-gradient(ellipse at 8% 100%, color-mix(in srgb, var(--primary) 8%, transparent), transparent 43%), linear-gradient(135deg, var(--hero-top), var(--hero-bottom) 76%); }

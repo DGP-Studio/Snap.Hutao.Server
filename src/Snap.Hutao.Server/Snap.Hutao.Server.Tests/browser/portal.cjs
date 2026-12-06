@@ -196,6 +196,43 @@ async function main() {
     });
     await languagePage.getByRole('heading', { name: /你的胡桃通行证/ }).waitFor();
     assert.equal(await languagePage.locator('html').getAttribute('lang'), 'zh-CN');
+
+    await languagePage.getByRole('button', { name: '切换到英语' }).click();
+    await languagePage.getByRole('heading', { name: /Your Passport/ }).waitFor();
+    assert.equal(await languagePage.evaluate(() => localStorage.getItem('hutao-locale')), 'en');
+    await languagePage.evaluate(() => {
+      Object.defineProperty(navigator, 'languages', { configurable: true, get: () => ['zh-CN'] });
+      Object.defineProperty(navigator, 'language', { configurable: true, get: () => 'zh-CN' });
+      window.dispatchEvent(new Event('languagechange'));
+    });
+    await languagePage.getByRole('heading', { name: /Your Passport/ }).waitFor();
+    await languagePage.reload();
+    await languagePage.getByRole('heading', { name: /Your Passport/ }).waitFor();
+    assert.equal(await languagePage.locator('html').getAttribute('lang'), 'en');
+
+    await languagePage.getByRole('button', { name: 'Switch language to 简体中文' }).click();
+    await languagePage.getByRole('heading', { name: /你的胡桃通行证/ }).waitFor();
+    assert.equal(await languagePage.evaluate(() => localStorage.getItem('hutao-locale')), 'zh-CN');
+
+    const supportsThemeRipple = await languagePage.evaluate(() =>
+      typeof document.startViewTransition === 'function'
+      && !window.matchMedia('(prefers-reduced-motion: reduce)').matches,
+    );
+    const wasDark = await languagePage.evaluate(() => document.documentElement.classList.contains('dark'));
+    await languagePage.getByRole('button', { name: '切换明暗主题' }).click();
+    await languagePage.waitForFunction((previous) => document.documentElement.classList.contains('dark') !== previous, wasDark);
+    assert.equal(await languagePage.evaluate(() => localStorage.getItem('hutao-theme')), wasDark ? 'light' : 'dark');
+    if (supportsThemeRipple) {
+      await languagePage.waitForFunction(() => document.documentElement.classList.contains('theme-view-transition'));
+      const origin = await languagePage.evaluate(() => ({
+        x: Number.parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--theme-transition-x')),
+        y: Number.parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--theme-transition-y')),
+      }));
+      assert.ok(origin.x > 0 && origin.x < 1440);
+      assert.ok(origin.y > 0 && origin.y < 930);
+      await languagePage.waitForFunction(() => !document.documentElement.classList.contains('theme-view-transition'));
+    }
+
     await languagePage.setViewportSize({ width: 768, height: 1024 });
     assert.equal(await languagePage.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), true);
     await languagePage.close();
@@ -356,6 +393,7 @@ async function main() {
     await mobile.goto(local + '/');
     await mobile.getByRole('button', { name: 'Toggle color theme' }).click();
     assert.match(await mobile.locator('html').getAttribute('class'), /dark/);
+    assert.equal(await mobile.evaluate(() => document.documentElement.classList.contains('theme-view-transition')), false);
     assert.equal(await mobile.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), true);
     await mobile.reload();
     assert.match(await mobile.locator('html').getAttribute('class'), /dark/);

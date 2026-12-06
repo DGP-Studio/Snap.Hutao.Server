@@ -3,10 +3,11 @@
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import { useLocale, useTranslations } from 'next-intl';
-import { ArrowUpRight, Moon, Sun } from 'lucide-react';
+import { ArrowUpRight, Languages, Moon, Sun } from 'lucide-react';
 import { useEffect } from 'react';
+import { useLocalePreference } from '@/components/locale-provider';
 import { Button } from '@/components/ui/button';
-import { localPath } from '@/i18n/routing';
+import { localPath, type Locale } from '@/i18n/routing';
 
 const resources = [
   ['docs', '/doc/index.html'],
@@ -17,10 +18,78 @@ const resources = [
 
 export function PortalHeader() {
   const t = useTranslations('common');
+  const locale = useLocale();
+  const chooseLocale = useLocalePreference();
+  const nextLocale: Locale = locale === 'zh-CN' ? 'en' : 'zh-CN';
+  const currentLocaleName = t(locale === 'zh-CN' ? 'chineseSimplified' : 'english');
+  const nextLocaleName = t(nextLocale === 'zh-CN' ? 'chineseSimplified' : 'english');
 
-  function changeTheme() {
-    const dark = document.documentElement.classList.toggle('dark');
-    localStorage.setItem('hutao-theme', dark ? 'dark' : 'light');
+  function changeTheme(event: React.MouseEvent<HTMLButtonElement>) {
+    const root = document.documentElement;
+    const triggerRect = event.currentTarget.getBoundingClientRect();
+    const x = event.clientX || triggerRect.left + triggerRect.width / 2;
+    const y = event.clientY || triggerRect.top + triggerRect.height / 2;
+    const endRadius = Math.hypot(
+      Math.max(x, window.innerWidth - x),
+      Math.max(y, window.innerHeight - y),
+    );
+
+    function applyNextTheme() {
+      const dark = root.classList.toggle('dark');
+      try {
+        localStorage.setItem('hutao-theme', dark ? 'dark' : 'light');
+      } catch {
+        // The theme still changes for this page when storage is unavailable.
+      }
+    }
+
+    function cleanUpTransition() {
+      root.classList.remove('theme-view-transition');
+      root.style.removeProperty('--theme-transition-x');
+      root.style.removeProperty('--theme-transition-y');
+    }
+
+    const prefersReducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    if (!document.startViewTransition || prefersReducedMotion) {
+      applyNextTheme();
+      return;
+    }
+
+    if (root.classList.contains('theme-view-transition')) {
+      return;
+    }
+
+    root.style.setProperty('--theme-transition-x', `${x}px`);
+    root.style.setProperty('--theme-transition-y', `${y}px`);
+    root.classList.add('theme-view-transition');
+
+    let transition: ViewTransition;
+    try {
+      transition = document.startViewTransition(applyNextTheme);
+    } catch {
+      cleanUpTransition();
+      applyNextTheme();
+      return;
+    }
+
+    void transition.ready.then(() => {
+      root.animate(
+        {
+          clipPath: [
+            `circle(0px at ${x}px ${y}px)`,
+            `circle(${endRadius}px at ${x}px ${y}px)`,
+          ],
+        },
+        {
+          duration: 500,
+          easing: 'ease-out',
+          fill: 'both',
+          pseudoElement: '::view-transition-new(root)',
+        },
+      );
+    }).catch(() => undefined);
+
+    void transition.finished.then(cleanUpTransition, cleanUpTransition);
   }
 
   return (
@@ -36,6 +105,17 @@ export function PortalHeader() {
           {/* Swagger is served by ASP.NET outside the Next.js router. */}
           {/* eslint-disable-next-line @next/next/no-html-link-for-pages */}
           <a href="/doc/index.html" className="desktop-docs">{t('docs')} <ArrowUpRight size={14} /></a>
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            className="language-toggle"
+            onClick={() => chooseLocale(nextLocale)}
+            aria-label={t('switchLanguageTo', { language: nextLocaleName })}
+          >
+            <Languages />
+            <span>{currentLocaleName}</span>
+          </Button>
           <Button type="button" variant="ghost" size="icon" onClick={changeTheme} aria-label={t('theme')}>
             <Moon className="dark:hidden" />
             <Sun className="hidden dark:block" />

@@ -61,7 +61,7 @@
 
 ## 胡桃云网站与会话
 
-- 前端位于 `src/Snap.Hutao.Server/frontend`，使用 Next.js 静态导出与 shadcn/ui。浏览器首选语言以 `zh-` 开头（包括 `zh-TW`）时使用当前简体中文目录，否则使用英语；浏览器语言变化会动态更新界面，不使用语言前缀 URI。旧语言前缀路径兼容跳转到无前缀页面，旧 HTML 书签由 ASP.NET 跳转。Docker 构建复制完整 `out`，包括客户端导航数据。
+- 前端位于 `src/Snap.Hutao.Server/frontend`，使用 Next.js 静态导出与 shadcn/ui。浏览器首选语言以 `zh-` 开头（包括 `zh-TW`）时使用当前简体中文目录，否则使用英语；用户手动切换语言后优先使用并保存 `hutao-locale` 浏览器偏好，没有手动偏好时跟随浏览器语言变化。不使用语言前缀 URI。旧语言前缀路径兼容跳转到无前缀页面，旧 HTML 书签由 ASP.NET 跳转。Docker 构建复制完整 `out`，包括客户端导航数据。
 - `/api/web` 使用同源浏览器 Cookie 与 Redis 会话，支持胡桃通行证密码和已绑定的 GitHub 登录。GitHub 复用既有回调，网页状态包含一次性校验、PKCE 和浏览器关联 Cookie。桌面应用继续使用 Bearer。
 - 写操作验证 `X-Hutao-CSRF`，登录后重新获取表单令牌。账号由服务端会话确定。Cookie 会话有效期 8 小时，退出后立即撤销。UA 维护权限在每次请求时重新检查。
 - 新增界面文案时保持 `messages/zh-CN.json` 与 `messages/en.json` 的键与 ICU 参数一致。运行翻译校验、lint、类型检查、静态构建与 `browser/portal.cjs`。HTTPS 和 Redis 配置见 README。
