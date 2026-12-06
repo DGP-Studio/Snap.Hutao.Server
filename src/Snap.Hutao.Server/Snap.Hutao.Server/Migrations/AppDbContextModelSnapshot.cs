@@ -13,7 +13,7 @@ namespace Snap.Hutao.Server.Migrations
     [DbContext(typeof(AppDbContext))]
     partial class AppDbContextModelSnapshot : ModelSnapshot
     {
-        public override string LastMigrationId => "20261206080000_AddTurnstileSettings";
+        public override string LastMigrationId => "20261206153125_AddWebAccountManagement";
 
         protected override void BuildModel(ModelBuilder modelBuilder)
         {

@@ -84,6 +84,12 @@ public sealed class AccountEmailRecoveryService
                 address = request.Address.Trim();
             }
 
+            string? allowedCharacters = users.Options.User.AllowedUserNameCharacters;
+            if (!string.IsNullOrEmpty(allowedCharacters) && address.Any(character => !allowedCharacters.Contains(character)))
+            {
+                return AccountManagementResult.Invalid;
+            }
+
             long now = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
             if (recovery is { Status: Pending } && recovery.ExpiresAt > now)
             {
@@ -204,9 +210,13 @@ public sealed class AccountEmailRecoveryService
             ClearRequest(recovery, "completed");
             AddAudit(user.Id, recovery.ActorId, "emailCompleted", string.Empty);
             await db.SaveChangesAsync(cancellationToken).ConfigureAwait(false);
+            cancellationToken.ThrowIfCancellationRequested();
+
+            // Clear address-scoped codes before the new binding becomes visible.
+            // Once cleanup starts, finish the commit even if the caller disconnects.
             PassportVerificationService verification = services.GetRequiredService<PassportVerificationService>();
             await verification.InvalidateEmailCodesAsync(oldNormalizedName, user.NormalizedUserName!).ConfigureAwait(false);
-            await transaction.CommitAsync(cancellationToken).ConfigureAwait(false);
+            await transaction.CommitAsync(CancellationToken.None).ConfigureAwait(false);
         }
         catch (DbUpdateException exception) when (exception.InnerException is MySqlException { Number: 1062 })
         {

@@ -2,6 +2,7 @@
 // Licensed under the MIT license.
 
 using Snap.Hutao.Server.Model.Context;
+using Snap.Hutao.Server.Model.Entity;
 using Snap.Hutao.Server.Model.Entity.Passport;
 using Snap.Hutao.Server.Model.WebPortal;
 using Snap.Hutao.Server.Service.OAuth;
@@ -122,13 +123,15 @@ public sealed class AccountManagementService
         }
 
         bool enabled = update.Enabled!.Value;
+        IQueryable<LicenseApplicationRecord> activeApplications = db.Licenses.Where(application => application.UserId == userId && !application.IsRevoked);
         if (!string.Equals(user.ConcurrencyStamp, update.Revision, StringComparison.Ordinal))
         {
-            return user.IsLicensedDeveloper == enabled ? AccountManagementResult.Success : AccountManagementResult.Conflict;
+            bool alreadyApplied = user.IsLicensedDeveloper == enabled
+                && (enabled || !await activeApplications.AnyAsync(cancellationToken).ConfigureAwait(false));
+            return alreadyApplied ? AccountManagementResult.Success : AccountManagementResult.Conflict;
         }
 
-        bool revokedApplications = !enabled && await db.Licenses
-            .Where(application => application.UserId == userId && !application.IsRevoked)
+        bool revokedApplications = !enabled && await activeApplications
             .ExecuteUpdateAsync(setters => setters.SetProperty(application => application.IsRevoked, true)
                 .SetProperty(application => application.ApprovalCode, string.Empty), cancellationToken)
             .ConfigureAwait(false) > 0;

@@ -370,6 +370,11 @@ public sealed class WebPortalHttpTests
         using HttpResponseMessage detail = await browser.SendAsync(HttpMethod.Get, route + "/2");
         JsonElement before = await detail.Content.ReadFromJsonAsync<JsonElement>();
         string? revision = before.GetProperty("account").GetProperty("revision").GetString();
+        var staleRevocation = new { Enabled = false, Revision = Guid.NewGuid().ToString(), Reason = "License withdrawn" };
+        using HttpResponseMessage pendingRevocation = await browser.WriteAsync(HttpMethod.Put, route + "/2/developer", staleRevocation);
+        Assert.Equal(HttpStatusCode.Conflict, pendingRevocation.StatusCode);
+        Assert.False(await environment.Context.Licenses.Where(item => item.UserId == 2).Select(item => item.IsRevoked).SingleAsync());
+
         var change = new { Enabled = true, Revision = revision, Reason = "Review verified", IsMaintainer = true };
         using HttpResponseMessage withoutCsrf = await browser.SendAsync(HttpMethod.Put, route + "/2/developer", change);
         Assert.Equal(HttpStatusCode.BadRequest, withoutCsrf.StatusCode);
@@ -391,6 +396,9 @@ public sealed class WebPortalHttpTests
         Assert.Equal("NoSuchApplication", (await licensing.ApproveApplicationAsync("other@example.com", "old-fixture-link")).ToString());
         Assert.False(await environment.Context.Users.Where(user => user.Id == 2).Select(user => user.IsLicensedDeveloper).SingleAsync());
         Assert.True(await environment.Context.Licenses.Where(item => item.UserId == 2).Select(item => item.IsRevoked).SingleAsync());
+        using HttpResponseMessage repeatRevocation = await browser.WriteAsync(HttpMethod.Put, route + "/2/developer", staleRevocation);
+        Assert.Equal(HttpStatusCode.NoContent, repeatRevocation.StatusCode);
+        Assert.Equal(2, await environment.Context.AccountManagementAudits.CountAsync(item => item.UserId == 2));
 
         await environment.Context.Users.Where(user => user.Id == 1).ExecuteUpdateAsync(setters => setters.SetProperty(user => user.IsMaintainer, false));
         using HttpResponseMessage revoked = await browser.SendAsync(HttpMethod.Get, route + "/2");
@@ -449,6 +457,15 @@ public sealed class WebPortalHttpTests
             Address = newAddress, CurrentAddress = Owner, Reason = "Verified support case",
         });
         Assert.Equal(HttpStatusCode.Forbidden, protectedAccount.StatusCode);
+        using HttpResponseMessage unsupportedAddress = await admin.WriteAsync(HttpMethod.Post, recoveryPath, new
+        {
+            Address = "o'connor@example.com", CurrentAddress = oldAddress, Reason = "Verified support case",
+        });
+        Assert.Equal(HttpStatusCode.BadRequest, unsupportedAddress.StatusCode);
+        Assert.Equal("invalidRequest", (await unsupportedAddress.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("error").GetString());
+        Assert.Null(mailer.Code);
+        Assert.Empty(await environment.Context.AccountEmailRecoveries.ToListAsync());
+
         using HttpResponseMessage failedMail = await admin.WriteAsync(HttpMethod.Post, recoveryPath, new
         {
             Address = newAddress, CurrentAddress = oldAddress, Reason = "Verified support case",

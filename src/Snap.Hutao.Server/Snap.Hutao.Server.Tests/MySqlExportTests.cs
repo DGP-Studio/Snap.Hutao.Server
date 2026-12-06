@@ -44,6 +44,7 @@ public sealed class MySqlExportTests
             Assert.Empty(await context.Database.GetPendingMigrationsAsync());
             Assert.Equal(0, await context.Users.CountAsync());
             Assert.False(context.Database.HasPendingModelChanges());
+            Assert.Equal(context.Database.GetMigrations().Last(), context.GetService<IMigrationsAssembly>().ModelSnapshot!.LastMigrationId);
 
             AppOptions deployment = new() { Turnstile = new() { SiteKey = "fixture-site", SecretKey = "fixture-secret", AllowedHostnames = ["example.com"] } };
             EphemeralDataProtectionProvider keys = new();
