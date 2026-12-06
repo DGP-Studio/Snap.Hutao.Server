@@ -73,7 +73,11 @@
 - 同一功能不要在标题、按钮和说明文字中重复表达。首页用简短主文案建立服务定位，用清晰入口覆盖账号用户、开源开发者与管理员；具体资格或登录限制放在相关操作旁说明。
 - 修改界面时检查中英文文案是否都准确、简洁；不能为了追求短而删除必要的条件与恢复信息。
 
-## 云端祈愿记录网页导出
+## 云端祈愿记录网页查看与导出
+
+- 账号区「祈愿记录」沿用 `/account/gacha-export/` 和现有网页导出开关。前端按 UID 读取同源 `GET /api/web/account/gacha-records/{uid}`。接口使用会话账号校验归属，按记录 ID 降序每页最多 1,000 条，ID 和 `NextBeforeId` 使用十进制字符串。网页完成整份档案读取后再计算统计，切换档案时取消在途读取。到期账号可查看仍存档案。
+- 浏览器从 Snap.Metadata Pages 的 `CHS` 或 `EN` 目录读取卡池、武器和用到的角色条目。IndexedDB 仅缓存公开展示字段，按 `Meta.json` 的文件版本更新，清单检查间隔为 6 小时。账号祈愿 API 响应使用 `no-store`。使用 Snap.Static.Tiny 提供角色和武器图标，历史卡池横幅使用元数据中的 HTTPS 地址。
+- 按客户端口径比较带时区偏移的记录和档期，角色池 `301`、`400` 共享保底计数，历史归档保留实际池型。元数据有缺项时保留抽数及明细，并在页面标明统计可能不完整。
 
 - 新页面位于各语言的 `/account/gacha-export/`，通过 `/api/web/account/gacha-export` 使用登录会话列出和下载当前账号的已上传原神数据。旧 HTML 地址跳转到新页面。旧 `/GachaLog/WebExport` 邮箱验证 API 继续兼容。
 - Turnstile 容器不得使用 `id="turnstile"`，避免具名 DOM 属性与 SDK 冲突。登录页等待 SDK 的 onload 回调并确认 API 方法存在后渲染。
@@ -93,6 +97,7 @@
 - 在 WSL 中运行临时 Docker 服务时，保持前台 WSL 进程直到测试结束，避免发行版空闲退出导致容器被停止。MySQL 初始化阶段的 Unix socket 可以提前响应，应使用 `mysqladmin ping -h 127.0.0.1 --protocol=tcp` 确认正式 TCP 服务就绪。
 - 可额外传入 `-p:HutaoClientSourceRoot=<Snap.Hutao 客户端 src/Snap.Hutao/Snap.Hutao 的绝对路径>`，使用 .NET 11 SDK 的 C# 14 编译客户端原始 JSON 模型、转换器、版本分发及导入逻辑，运行实际客户端代码的兼容测试。仅 UI 元数据、生成构造函数、调度和仓库 IO 使用测试适配器，不修改客户端仓库。
 - 先构建 `frontend`，再在测试项目的 `browser` 目录执行 `npm ci`、`npx playwright install chromium` 和 `npm test`。测试模拟本站 API 和 Turnstile，截图写入 `output/playwright`。
+- 可设置 `HUTAO_PORTAL_TEST_OUT` 指向容器镜像导出的 `/app/wwwroot` 内容。在 Windows 上验证客户端导航时使用该目录，Next 静态导出在 Windows 上可能将原本以点分隔的导航文件名写成目录。
 - 上线前通过隔离的 HTTPS 环境验证 GitHub、Turnstile、邮件审批和导出文件的胡桃客户端重新导入。
 
 ## 网页统一 Turnstile
