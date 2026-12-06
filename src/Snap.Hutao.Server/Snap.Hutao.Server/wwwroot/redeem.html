@@ -7,6 +7,9 @@
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <link rel="icon" href="/favicon.ico">
     <link href="https://cdn.staticfile.org/bootstrap/5.2.3/css/bootstrap.min.css" rel="stylesheet"/>
+    <link href="/css/turnstile.css" rel="stylesheet"/>
+    <script src="/js/turnstile-form.js" defer></script>
+    <script id="turnstile-script" src="https://challenges.cloudflare.com/turnstile/v0/api.js?onload=hutaoTurnstileReady&amp;render=explicit" defer></script>
 </head>
 
 <body>
@@ -17,6 +20,7 @@
         </a>
 
         <ul class="nav me-3">
+            <li class="nav-item"><a href="/gacha-export.html" class="nav-link">祈愿记录导出</a></li>
             <li class="nav-item"><a href="./index.html" class="nav-link">申请开发者许可</a></li>
             <li class="nav-item"><a href="https://hut.ao" class="nav-link">胡桃官网</a></li>
             <li class="nav-item"><a href="https://uigf.org/" class="nav-link">UIGF 官网</a></li>
@@ -32,16 +36,18 @@
                 <p class="col-lg-10 fs-4">DGP-Studio 会向我们的开源社区贡献者、协作者以及其他重要社区成员赠送胡桃云兑换码，你可以在这里将福利添加到你的帐号中</p>
             </div>
             <div class="col-md-10 mx-auto col-lg-5">
-                <form class="p-4 p-md-5 border rounded-3 bg-body-tertiary">
+                <form id="turnstile-form" data-action="redeem" data-endpoint="/Redeem/Use" class="p-4 p-md-5 border rounded-3 bg-body-tertiary">
                     <div class="form-floating mb-3">
-                        <input type="email" class="form-control" id="userNameInput" placeholder="name@example.com">
+                        <input type="email" class="form-control" id="userNameInput" name="username" maxlength="254" required placeholder="name@example.com">
                         <label for="userNameInput">胡桃通行证邮箱账号</label>
                     </div>
                     <div class="form-floating mb-3">
-                        <input type="text" class="form-control" id="codeInput" placeholder="AAAE8424-A614-49A1">
+                        <input type="text" class="form-control" id="codeInput" name="code" required placeholder="AAAE8424-A614-49A1">
                         <label for="codeInput">兑换码</label>
                     </div>
-                    <button type="button" id="redeemButton" class="w-100 btn btn-lg btn-primary">兑换</button>
+                    <div id="turnstile-widget" class="turnstile-widget" aria-label="人机验证"></div>
+                    <p id="turnstile-status" role="status" aria-live="polite" class="text-body-secondary small">正在加载人机验证…</p>
+                    <button type="submit" disabled id="redeemButton" class="w-100 btn btn-lg btn-primary">兑换</button>
                     <hr class="my-4">
                     <small class="text-body-secondary">如有任何疑问请联系我们的管理员</small>
                 </form>
@@ -55,47 +61,6 @@
         </div>
     </footer>
 
-    <script src="https://cdn.staticfile.org/bootstrap/5.2.3/js/bootstrap.bundle.min.js"></script>
-    <script src="https://www.google.com/recaptcha/api.js?render=6Lc_TgomAAAAACMxQNidmC9G1dg9JbMN4b8r788A"></script>
-    <script src="https://cdn.staticfile.org/jquery/3.7.0/jquery.min.js"></script>
-    <script>
-        $('#redeemButton').on('click', function (event) {
-            var userName = $('#userNameInput').val();
-            var redeemCode = $('#codeInput').val();
-
-            if (userName == '' || redeemCode == '') {
-                return;
-            }
-
-            grecaptcha.ready(function () {
-                $('#redeemButton').prop('disabled', true);
-                grecaptcha
-                    .execute('6Lc_TgomAAAAACMxQNidmC9G1dg9JbMN4b8r788A', { action: 'ApplyOpenSourceLicense' })
-                    .then(function (token) {
-                        $.ajax({
-                            url: '/Redeem/Use',
-                            type: 'POST',
-                            data: JSON.stringify({
-                                'username': userName,
-                                'code': redeemCode,
-                                'Token': token,
-                            }),
-                            dataType: 'json',
-                            contentType: 'application/json',
-                            success: function (resp) {
-                                alert(resp.message);
-                                $('#codeInput').val('');
-                                $('#redeemButton').prop('disabled', false);
-                            },
-                            error: function (resp) {
-                                alert(resp.message);
-                                $('#redeemButton').prop('disabled', false);
-                            }
-                        });
-                    });
-            });
-        })
-    </script>
 </body>
 
 </html>

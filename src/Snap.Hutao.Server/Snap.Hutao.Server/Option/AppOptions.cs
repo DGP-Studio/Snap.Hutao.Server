@@ -5,11 +5,17 @@ namespace Snap.Hutao.Server.Option;
 
 public sealed class AppOptions
 {
+    public GachaWebExportOptions GachaWebExport { get; set; } = new();
+
+    public ClientUserAgentAdminOptions ClientUserAgentAdmin { get; set; } = new();
+
+    public TurnstileOptions Turnstile { get; set; } = new();
+
+    public bool IsGachaWebExportAvailable => GachaWebExport.Enabled && GetTurnstileOptions().IsAvailable;
+
     public string JwtRaw { get; set; } = default!;
 
     public string MailerSecret { get; set; } = default!;
-
-    public string ReCaptchaKey { get; set; } = default!;
 
     public string RedisAddress { get; set; } = default!;
 
@@ -32,4 +38,15 @@ public sealed class AppOptions
     public SmtpOptions Smtp { get; set; } = default!;
 
     public GithubOptions Github { get; set; } = default!;
+
+    public TurnstileOptions GetTurnstileOptions()
+    {
+        // Existing deployments can keep their export widget keys until migrating to App:Turnstile.
+        return Turnstile.HasConfiguration ? Turnstile : new()
+        {
+            SiteKey = GachaWebExport.SiteKey,
+            SecretKey = GachaWebExport.SecretKey,
+            AllowedHostnames = GachaWebExport.AllowedHostnames,
+        };
+    }
 }

@@ -8,6 +8,7 @@ using Snap.Hutao.Server.Service.Distribution;
 namespace Snap.Hutao.Server.Controller;
 
 [ApiController]
+[ValidateClientUserAgent]
 [Route("[controller]")]
 [ApiExplorerSettings(GroupName = "Distribution")]
 public class DistributionController : ControllerBase

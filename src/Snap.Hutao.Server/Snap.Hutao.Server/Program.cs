@@ -5,10 +5,9 @@ using Disqord;
 using Disqord.Bot.Hosting;
 using Disqord.Gateway;
 using Microsoft.AspNetCore.Hosting;
-using Microsoft.OpenApi.Models;
+using Microsoft.OpenApi;
 using Quartz;
 using Quartz.AspNetCore;
-using Quartz.Simpl;
 using Sentry;
 using Snap.Hutao.Server.Controller.Filter;
 using Snap.Hutao.Server.Discord;
@@ -21,22 +20,24 @@ using Snap.Hutao.Server.Service;
 using Snap.Hutao.Server.Service.Afdian;
 using Snap.Hutao.Server.Service.Announcement;
 using Snap.Hutao.Server.Service.Authorization;
+using Snap.Hutao.Server.Service.ClientUserAgent;
 using Snap.Hutao.Server.Service.Discord;
 using Snap.Hutao.Server.Service.Distribution;
 using Snap.Hutao.Server.Service.Expire;
 using Snap.Hutao.Server.Service.GachaLog;
 using Snap.Hutao.Server.Service.GachaLog.Statistics;
+using Snap.Hutao.Server.Service.GachaLog.WebExport;
 using Snap.Hutao.Server.Service.Github;
 using Snap.Hutao.Server.Service.Legacy;
 using Snap.Hutao.Server.Service.Legacy.PizzaHelper;
 using Snap.Hutao.Server.Service.Licensing;
 using Snap.Hutao.Server.Service.OAuth;
 using Snap.Hutao.Server.Service.Ranking;
-using Snap.Hutao.Server.Service.ReCaptcha;
 using Snap.Hutao.Server.Service.Redeem;
 using Snap.Hutao.Server.Service.RoleCombat;
 using Snap.Hutao.Server.Service.Sentry;
 using Snap.Hutao.Server.Service.Telemetry;
+using Snap.Hutao.Server.Service.Turnstile;
 using Swashbuckle.AspNetCore.SwaggerUI;
 
 namespace Snap.Hutao.Server;
@@ -53,6 +54,10 @@ public static class Program
             options.Dsn = "http://7de19654a539bfdd56a798ce89e85137@host.docker.internal:9510/7";
             options.TracesSampleRate = 1D;
             options.SendDefaultPii = true;
+
+            // Export, verification and administrator credentials must never enter error or trace payloads.
+            options.SetBeforeSend(ExportTelemetry.FilterEvent);
+            options.SetBeforeSendTransaction(ExportTelemetry.FilterTransaction);
         });
 
         appBuilder.Services.AddSentryTunneling();
@@ -100,19 +105,19 @@ public static class Program
             })
             .AddQuartz(config =>
             {
-                config.UseJobFactory<MicrosoftDependencyInjectionJobFactory>();
                 config.ScheduleJob<GachaLogStatisticsRefreshJob>(t => t.StartNow().WithCronSchedule("0 30 */1 * * ?"));
                 config.ScheduleJob<LegacyStatisticsRefreshJob>(t => t.StartNow().WithCronSchedule("0 5 */1 * * ?"));
                 config.ScheduleJob<SpiralAbyssRecordCleanJob>(t => t.StartNow().WithCronSchedule("0 0 4 16 * ?"));
                 config.ScheduleJob<RoleCombatStatisticsRefreshJob>(t => t.StartNow().WithCronSchedule("0 10 */1 * * ?"));
                 config.ScheduleJob<RoleCombatRecordCleanJob>(t => t.StartNow().WithCronSchedule("0 0 4 1 * ?"));
             })
-            .AddQuartzServer(options => options.WaitForJobsToComplete = true)
+            .AddQuartzHostedService(options => options.WaitForJobsToComplete = true)
             .AddResponseCompression()
             .AddScoped<AccessionService>()
             .AddScoped<AnnouncementService>()
             .AddScoped<DistributionService>()
             .AddScoped<GachaLogService>()
+            .AddScoped<GachaWebExportService>()
             .AddScoped<GithubService>()
             .AddKeyedScoped<IOAuthProvider, GithubService>(OAuthProviderKind.Github)
             .AddScoped<PassportService>()
@@ -129,6 +134,8 @@ public static class Program
             .AddSingleton<IAuthorizationMiddlewareResultHandler, ResponseAuthorizationMiddlewareResultHandler>()
             .AddSingleton<IRankService, RankService>()
             .AddSingleton<MailService>()
+            .AddSingleton<IGachaExportMailer>(provider => provider.GetRequiredService<MailService>())
+            .AddSingleton<IExportVerificationStore, RedisExportVerificationStore>()
             .AddSingleton<ISentryUserFactory, SentryUserFactory>()
             .AddSingleton(appOptions)
             .AddSwaggerGen(options =>
@@ -141,6 +148,7 @@ public static class Program
                 options.SwaggerDoc("Services", new() { Version = "1.0", Title = "服务管理", Description = "维护专用管理接口，调用需要维护权限" });
                 options.SwaggerDoc("Redeem", new() { Version = "1.0", Title = "兑换码", Description = "兑换码相关接口" });
                 options.SwaggerDoc("OAuth", new() { Version = "1.0", Title = "OAuth", Description = "OAuth相关接口" });
+                options.SwaggerDoc("ClientUserAgentAdmin", new() { Version = "1.0", Title = "UA 管理", Description = "维护者会话专用的桌面客户端允许名单管理接口" });
 
                 // 添加JWT Bearer认证支持
                 options.AddSecurityDefinition("Bearer", new OpenApiSecurityScheme
@@ -152,37 +160,34 @@ public static class Program
                     Scheme = "Bearer",
                 });
 
-                options.AddSecurityRequirement(new OpenApiSecurityRequirement
+                options.AddSecurityRequirement(document => new OpenApiSecurityRequirement
                 {
                     {
-                        new OpenApiSecurityScheme
-                        {
-                            Reference = new OpenApiReference
-                            {
-                                Type = ReferenceType.SecurityScheme,
-                                Id = "Bearer",
-                            },
-                        },
+                        new OpenApiSecuritySchemeReference("Bearer", document),
                         []
                     },
                 });
 
                 options.IncludeXmlComments(Path.Combine(AppContext.BaseDirectory, "Snap.Hutao.Server.xml"));
                 options.EnableAnnotations();
+                options.OperationFilter<ClientUserAgentAdminDocumentationFilter>();
+                options.OperationFilter<WebExportDocumentationFilter>();
             })
             .AddTransient<GachaLogStatisticsRefreshJob>()
             .AddTransient<GachaLogStatisticsService>()
             .AddTransient<GithubApiService>()
             .AddTransient<LegacyStatisticsRefreshJob>()
             .AddTransient<StatisticsService>()
-            .AddTransient<ReCaptchaService>()
             .AddTransient<RoleCombatRecordCleanJob>()
             .AddTransient<RoleCombatService>()
             .AddTransient<RoleCombatStatisticsRefreshJob>()
             .AddTransient<SpiralAbyssRecordCleanJob>()
             .AddTransient<ValidateCdnPermission>()
             .AddTransient<ValidateGachaLogPermission>()
+            .AddTransient<WebExportFilter>()
             .AddTransient<ValidateMaintainPermission>();
+
+        services.AddHttpClient<TurnstileService>();
 
         // Authentication
         services
@@ -201,6 +206,8 @@ public static class Program
                     ClockSkew = TimeSpan.FromSeconds(10),
                 };
             });
+
+        services.AddClientUserAgentManagement(appOptions.ClientUserAgentAdmin);
 
         // Identity
         services
@@ -251,6 +258,26 @@ public static class Program
         // ExceptionHandler
         app.UseExceptionHandler();
 
+        // Also cover validation/body-limit errors before controller action filters execute.
+        app.Use(async (context, next) =>
+        {
+            PathString path = context.Request.Path;
+            if (path.StartsWithSegments("/GachaLog/WebExport", StringComparison.OrdinalIgnoreCase)
+                || path.StartsWithSegments("/GachaLog/Entries", StringComparison.OrdinalIgnoreCase)
+                || path.StartsWithSegments("/GachaLog/Retrieve", StringComparison.OrdinalIgnoreCase)
+                || path.StartsWithSegments(ClientUserAgentAdminAuthentication.ApiPath, StringComparison.OrdinalIgnoreCase))
+            {
+                context.Response.OnStarting(() =>
+                {
+                    context.Response.Headers.CacheControl = "no-store";
+                    context.Response.Headers.Pragma = "no-cache";
+                    return Task.CompletedTask;
+                });
+            }
+
+            await next(context).ConfigureAwait(false);
+        });
+
         // HSTS
         // HttpsRedirection
         app.UseHttpsRedirection();
@@ -263,11 +290,21 @@ public static class Program
                 "index.html",
             },
         });
-        app.UseStaticFiles();
+        app.UseStaticFiles(new StaticFileOptions
+        {
+            OnPrepareResponse = context =>
+            {
+                if (context.Context.Request.Path.Equals("/admin/user-agent.html", StringComparison.OrdinalIgnoreCase))
+                {
+                    context.Context.Response.Headers.XFrameOptions = "DENY";
+                }
+            },
+        });
 
         // Routes
         // CORS
         app.UseCors();
+        app.UseRateLimiter();
 
         // Authentication
         app.UseAuthentication();
@@ -292,6 +329,8 @@ public static class Program
             option.SwaggerEndpoint("/swagger/Distribution/swagger.json", "分发管理");
             option.SwaggerEndpoint("/swagger/Redeem/swagger.json", "兑换码");
             option.SwaggerEndpoint("/swagger/OAuth/swagger.json", "OAuth");
+            option.SwaggerEndpoint("/swagger/Services/swagger.json", "服务管理");
+            option.SwaggerEndpoint("/swagger/ClientUserAgentAdmin/swagger.json", "UA 管理");
 
             option.DefaultModelExpandDepth(-1);
             option.DocExpansion(DocExpansion.None);

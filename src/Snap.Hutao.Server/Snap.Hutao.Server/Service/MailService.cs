@@ -1,13 +1,15 @@
 // Copyright (c) DGP Studio. All rights reserved.
 // Licensed under the MIT license.
 
+using MailKit;
 using MailKit.Net.Smtp;
 using MimeKit;
 using Snap.Hutao.Server.Option;
+using Snap.Hutao.Server.Service.GachaLog.WebExport;
 
 namespace Snap.Hutao.Server.Service;
 
-public sealed class MailService
+public sealed class MailService : IGachaExportMailer
 {
     private readonly IHttpClientFactory httpClientFactory;
     private readonly ILogger<MailService> logger;
@@ -53,6 +55,23 @@ public sealed class MailService
         };
 
         return SendMailAsync(options);
+    }
+
+    public Task SendGachaExportVerifyCodeAsync(string emailAddress, string code)
+    {
+        return SendMailAsync(new()
+        {
+            Subject = "Snap Hutao 云端祈愿记录导出验证",
+            Address = emailAddress,
+            Title = "验证邮箱以导出云端祈愿记录",
+            RawContent = $"""
+                <p>您正在申请导出此胡桃账号的云端原神祈愿记录，验证码为：</p>
+                <span class="mail-code">{code}</span>
+                <p>验证码将在 10 分钟后过期，仅用于此次网页导出。请勿将验证码分享给他人。</p>
+                <p>如果不是您本人操作，请忽略此邮件。</p>
+                """,
+            Footer = "该邮件由 DGP Studio 系统自动生成，请勿回复",
+        });
     }
 
     public Task SendResetPasswordVerifyCodeAsync(string emailAddress, string code, string language = "CHS")

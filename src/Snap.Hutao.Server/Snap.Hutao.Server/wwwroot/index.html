@@ -7,6 +7,9 @@
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <link rel="icon" href="/favicon.ico">
     <link href="https://cdn.staticfile.org/bootstrap/5.2.3/css/bootstrap.min.css" rel="stylesheet"/>
+    <link href="/css/turnstile.css" rel="stylesheet"/>
+    <script src="/js/turnstile-form.js" defer></script>
+    <script id="turnstile-script" src="https://challenges.cloudflare.com/turnstile/v0/api.js?onload=hutaoTurnstileReady&amp;render=explicit" defer></script>
 </head>
 
 <body>
@@ -17,6 +20,7 @@
         </a>
 
         <ul class="nav me-3">
+            <li class="nav-item"><a href="/gacha-export.html" class="nav-link">祈愿记录导出</a></li>
             <li class="nav-item"><a href="./redeem.html" class="nav-link">使用兑换码</a></li>
             <li class="nav-item"><a href="https://hut.ao" class="nav-link">胡桃官网</a></li>
             <li class="nav-item"><a href="https://uigf.org/" class="nav-link">UIGF 官网</a></li>
@@ -32,16 +36,18 @@
                 <p class="col-lg-10 fs-4">如果您正在开发原神相关的开源软件，就可以免费使用胡桃 API 提供的全部功能！</p>
             </div>
             <div class="col-md-10 mx-auto col-lg-5">
-                <form class="p-4 p-md-5 border rounded-3 bg-body-tertiary">
+                <form id="turnstile-form" data-action="license_application" data-endpoint="/Accession/ApplyOpenSourceLicense" class="p-4 p-md-5 border rounded-3 bg-body-tertiary">
                     <div class="form-floating mb-3">
-                        <input type="email" class="form-control" id="userNameInput" placeholder="name@example.com">
+                        <input type="email" class="form-control" id="userNameInput" name="UserName" maxlength="254" required placeholder="name@example.com">
                         <label for="userNameInput">你的胡桃通行证账号</label>
                     </div>
                     <div class="form-floating mb-3">
-                        <input type="text" class="form-control" id="projectUrlInput" placeholder="请输入项目地址">
+                        <input type="text" class="form-control" id="projectUrlInput" name="ProjectUrl" required placeholder="请输入项目地址">
                         <label for="projectUrlInput">你维护的主要项目地址</label>
                     </div>
-                    <button type="button" id="openSourceDevLicenseButton" class="w-100 btn btn-lg btn-primary">申请</button>
+                    <div id="turnstile-widget" class="turnstile-widget" aria-label="人机验证"></div>
+                    <p id="turnstile-status" role="status" aria-live="polite" class="text-body-secondary small">正在加载人机验证…</p>
+                    <button type="submit" disabled id="openSourceDevLicenseButton" class="w-100 btn btn-lg btn-primary">申请</button>
                     <hr class="my-4">
                     <small class="text-body-secondary">申请后，我们将尽快通过邮件对你答复！</small>
                 </form>
@@ -55,42 +61,6 @@
         </div>
     </footer>
 
-    <script src="https://cdn.staticfile.org/bootstrap/5.2.3/js/bootstrap.bundle.min.js"></script>
-    <script src="https://www.google.com/recaptcha/api.js?render=6Lc_TgomAAAAACMxQNidmC9G1dg9JbMN4b8r788A"></script>
-    <script src="https://cdn.staticfile.org/jquery/3.7.0/jquery.min.js"></script>
-    <script>
-        $('#openSourceDevLicenseButton').on('click', function (event) {
-            var userName = $('#userNameInput').val();
-            var projectUrl = $('#projectUrlInput').val();
-
-            if (userName == '' || projectUrl == '') {
-                return;
-            }
-
-            grecaptcha.ready(function () {
-                $('#openSourceDevLicenseButton').prop('disabled', true);
-                grecaptcha
-                    .execute('6Lc_TgomAAAAACMxQNidmC9G1dg9JbMN4b8r788A', { action: 'ApplyOpenSourceLicense' })
-                    .then(function (token) {
-                        $.ajax({
-                            url: '/Accession/ApplyOpenSourceLicense',
-                            type: 'POST',
-                            data: JSON.stringify({
-                                'UserName': userName,
-                                'ProjectUrl': projectUrl,
-                                'Token': token,
-                            }),
-                            dataType: 'json',
-                            contentType: 'application/json',
-                            success: function (resp) {
-                                alert(resp.message);
-                                $('#openSourceDevLicenseButton').prop('disabled', false);
-                            }
-                        });
-                    });
-            });
-        })
-    </script>
 </body>
 
 </html>

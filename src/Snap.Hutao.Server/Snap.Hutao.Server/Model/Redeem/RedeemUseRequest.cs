@@ -10,4 +10,7 @@ public sealed class RedeemUseRequest
 
     [JsonPropertyName("code")]
     public string Code { get; set; } = default!;
+
+    [JsonPropertyName("Token")]
+    public string? Token { get; set; }
 }

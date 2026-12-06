@@ -9,10 +9,8 @@ public static class GachaEventInfoExtension
 {
     public static IEnumerable<int> GetUpOrangeItems(this GachaEventInfo info)
     {
-        return typeof(GachaEventInfo)
-            .GetProperties()
-            .Where(p => p.Name.StartsWith("UpOrangeItem"))
-            .Select(p => (uint)p.GetValue(info)!)
+        uint[] items = JsonSerializer.Deserialize<uint[]>(info.UpOrangeList) ?? [];
+        return items
             .Where(v => v is not 0U)
             .Select(v => (int)v);
     }

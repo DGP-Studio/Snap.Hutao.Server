@@ -3,6 +3,7 @@
 
 using MailKit.Net.Smtp;
 using MimeKit;
+using Snap.Hutao.Server.Controller.Filter;
 using Snap.Hutao.Server.Model.Context;
 using Snap.Hutao.Server.Model.Entity.Passport;
 using Snap.Hutao.Server.Model.Passport;
@@ -43,6 +44,7 @@ public class PassportV2Controller : ControllerBase
         - 若需要重置用户名，请分别提交旧邮箱与新邮箱两次请求以获取成对验证码。
         """)]
     [HttpPost("Verify")]
+    [ValidateClientUserAgent]
     public async Task<IActionResult> RequestVerifyCodeAsync([FromBody] PassportRequest request)
     {
         string normalizedUserName = passportService.DecryptNormalizedUserName(request, out string userName);
@@ -86,6 +88,7 @@ public class PassportV2Controller : ControllerBase
         - 若验证码已失效或被重复使用，将返回 RegisterFail 错误码。
         """)]
     [HttpPost("Register")]
+    [ValidateClientUserAgent]
     public async Task<IActionResult> RegisterAsync([FromBody] PassportRequest request)
     {
         DeviceInfo deviceInfo = this.GetDeviceInfo();
@@ -126,6 +129,7 @@ public class PassportV2Controller : ControllerBase
         - 验证码必须由当前登录用户申请，以避免误操作风险。
         """)]
     [HttpPost("Cancel")]
+    [ValidateClientUserAgent]
     public async Task<IActionResult> CancelRegistrationAsync([FromBody] PassportRequest request)
     {
         string normalizedUserName = passportService.DecryptNormalizedUserNameAndVerifyCode(request, out string userName, out string code);
@@ -160,6 +164,7 @@ public class PassportV2Controller : ControllerBase
         - 操作成功后会重新签发访问令牌，请同步更新客户端持有的令牌。
         """)]
     [HttpPost("ResetPassword")]
+    [ValidateClientUserAgent]
     public async Task<IActionResult> ResetPasswordAsync([FromBody] PassportRequest request)
     {
         DeviceInfo deviceInfo = this.GetDeviceInfo();
@@ -198,9 +203,9 @@ public class PassportV2Controller : ControllerBase
         注意事项：
         - 请分别为旧邮箱与新邮箱申请验证码，并在同一次请求中提交。
         - 成功后将返回新的访问令牌与刷新令牌，请替换客户端本地缓存。
-        """
-    )]
+        """)]
     [HttpPost("ResetUsername")]
+    [ValidateClientUserAgent]
     public async Task<IActionResult> ResetUsernameAsync([FromBody] PassportRequest request)
     {
         DeviceInfo deviceInfo = this.GetDeviceInfo();
@@ -236,9 +241,9 @@ public class PassportV2Controller : ControllerBase
         注意事项：
         - 登录成功后返回访问令牌与刷新令牌，请在客户端安全保存。
         - 若账号存在安全风险，可结合设备管理接口执行强制登出。
-        """
-    )]
+        """)]
     [HttpPost("Login")]
+    [ValidateClientUserAgent]
     public async Task<IActionResult> LoginAsync([FromBody] PassportRequest request)
     {
         DeviceInfo deviceInfo = this.GetDeviceInfo();
@@ -261,10 +266,10 @@ public class PassportV2Controller : ControllerBase
         注意事项：
         - 需携带有效的 Bearer Token 才能访问。
         - 可用于刷新客户端缓存的账号信息与服务到期时间。
-        """
-    )]
+        """)]
     [Authorize]
     [HttpGet("UserInfo")]
+    [ValidateClientUserAgent]
     public async Task<IActionResult> GetUserInfoAsync()
     {
         HutaoUser? user = await this.GetUserAsync(appDbContext.Users).ConfigureAwait(false);
@@ -291,8 +296,8 @@ public class PassportV2Controller : ControllerBase
         注意事项：
         - 需携带有效的 Bearer Token 才能访问。
         - 返回数据包含设备标识、名称、系统类型与登录时间，可据此实现设备管理。
-        """
-    )]
+        - 即使客户端版本不符合 UA 规则，也可查询当前账号的设备以便撤销其刷新令牌。
+        """)]
     [Authorize]
     [HttpGet("LoggedInDevices")]
     public async Task<IActionResult> GetLoggedInDevicesAsync()
@@ -312,9 +317,9 @@ public class PassportV2Controller : ControllerBase
         注意事项：
         - 刷新接口无需登录态，但请求仍需走安全信道。
         - 若刷新令牌无效或已过期，将返回对应错误码。
-        """
-    )]
+        """)]
     [HttpPost("RefreshToken")]
+    [ValidateClientUserAgent]
     public async Task<IActionResult> RefreshTokenAsync([FromBody] RefreshTokenRequest request)
     {
         if (string.IsNullOrEmpty(request.RefreshToken))
@@ -339,9 +344,8 @@ public class PassportV2Controller : ControllerBase
 
         注意事项：
         - 需携带有效的 Bearer Token，并仅能操作当前账号的设备。
-        - 撤销后该设备将失去刷新访问令牌的能力。
-        """
-    )]
+        - 即使客户端版本不符合 UA 规则，也可撤销该设备的刷新令牌。
+        """)]
     [Authorize]
     [HttpPost("RevokeToken")]
     public async Task<IActionResult> RevokeTokenAsync([FromBody] RefreshTokenRequest request)
@@ -351,19 +355,20 @@ public class PassportV2Controller : ControllerBase
             return Model.Response.Response.Fail(ReturnCode.InvalidRequestBody, "设备 ID 不能为空", ServerKeys.ServerPassportDeviceIdEmpty);
         }
 
-        return await passportService.RevokeRefreshTokenAsync(passportService.Decrypt(request.DeviceId)).ConfigureAwait(false)
+        int userId = this.GetUserId();
+        return await passportService.RevokeRefreshTokenAsync(userId, passportService.Decrypt(request.DeviceId)).ConfigureAwait(false)
             ? Model.Response.Response.Success("令牌撤销成功", ServerKeys.ServerPassportTokenRevokeSuccess)
             : Model.Response.Response.Fail(ReturnCode.RefreshTokenDbException, "令牌撤销失败", ServerKeys.ServerPassportTokenRevokeFailed);
     }
 
     [SwaggerOperation(
-        Summary = "撤销当前账号所有刷新令牌并强制登出所有设备。",
+        Summary = "撤销当前账号所有设备的刷新令牌。",
         Description = """
         注意事项：
         - 需携带有效的 Bearer Token 才能访问。
-        - 可在账号异常时执行，所有设备将被要求重新登录。
-        """
-    )]
+        - 即使客户端版本不符合 UA 规则，也可撤销刷新令牌。
+        - 已发出的访问令牌仍按原有效期失效。
+        """)]
     [Authorize]
     [HttpPost("RevokeAllTokens")]
     public async Task<IActionResult> RevokeAllTokensAsync()
