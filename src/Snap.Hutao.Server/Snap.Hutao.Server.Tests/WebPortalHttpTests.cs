@@ -130,14 +130,13 @@ public sealed class WebPortalHttpTests
     }
 
     [Theory]
-    [InlineData("/", "/en/")]
-    [InlineData("/index.html", "/en/account/developer-license/")]
+    [InlineData("/index.html", "/account/developer-license/")]
     public async Task LegacyBookmarkPreservesItsDestination(string path, string destination)
     {
         using ExportTestEnvironment environment = new();
         await using WebApplication app = await CreateServerAsync(environment);
         using Browser browser = new(app.GetTestServer());
-        using HttpResponseMessage response = await browser.SendAsync(HttpMethod.Get, path, cookieOverride: "NEXT_LOCALE=en");
+        using HttpResponseMessage response = await browser.SendAsync(HttpMethod.Get, path);
         Assert.Equal(HttpStatusCode.Redirect, response.StatusCode);
         Assert.Equal(destination, response.Headers.Location?.OriginalString);
     }
@@ -300,16 +299,13 @@ public sealed class WebPortalHttpTests
         await using WebApplication app = await CreateServerAsync(environment, github);
         using Browser browser = new(app.GetTestServer());
         using Browser other = new(app.GetTestServer());
-        using HttpResponseMessage rejected = await browser.WriteAsync(HttpMethod.Post, Auth + "/github", new { Locale = "en" });
-        Assert.Equal(HttpStatusCode.BadRequest, rejected.StatusCode);
-        Assert.Equal("captchaFailed", (await rejected.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("error").GetString());
-        Assert.False(rejected.Headers.Contains("Set-Cookie"));
-        environment.Handler.Payload = LoginCaptcha;
-        var destination = new { Locale = "en", ReturnTo = "/en/account/gacha-export/", TurnstileToken };
+        var destination = new { Locale = "en", ReturnTo = "/account/gacha-export/" };
         string oldCookie;
 
         using (HttpResponseMessage start = await browser.WriteAsync(HttpMethod.Post, Auth + "/github", destination))
         {
+            Assert.Equal(HttpStatusCode.OK, start.StatusCode);
+            Assert.Equal(0, environment.Handler.Calls);
             var query = await GetGithubQueryAsync(start);
             string state = query["state"].ToString();
             oldCookie = browser.CookieHeader;
@@ -336,7 +332,7 @@ public sealed class WebPortalHttpTests
         Assert.Equal(1, github.ExchangeCount);
 
         github.NodeId = "unlinked-node";
-        using HttpResponseMessage unlinkedStart = await other.WriteAsync(HttpMethod.Post, Auth + "/github", new { Locale = "en", ReturnTo = "//example.net/", TurnstileToken });
+        using HttpResponseMessage unlinkedStart = await other.WriteAsync(HttpMethod.Post, Auth + "/github", new { Locale = "en", ReturnTo = "//example.net/" });
         var unlinkedAuth = await GetGithubQueryAsync(unlinkedStart);
         using HttpResponseMessage unlinked = await other.SendAsync(HttpMethod.Get, Callback + "?code=test&state=" + unlinkedAuth["state"]);
         Assert.Contains("oauth=failed", unlinked.Headers.Location?.OriginalString, StringComparison.Ordinal);

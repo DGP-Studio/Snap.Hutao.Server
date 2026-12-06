@@ -53,14 +53,13 @@ public sealed class WebPortalAuthController : ControllerBase
     [AllowAnonymous]
     [HttpPost("github")]
     [RequestSizeLimit(8192)]
-    [SwaggerOperation(Summary = "开始网页 GitHub 登录", Description = "可提交 Locale 和站内 ReturnTo。开启人机验证时提交 TurnstileToken，action 为 web_login。验证成功后让浏览器访问响应的 url。")]
+    [SwaggerOperation(Summary = "开始网页 GitHub 登录", Description = "可提交站内 ReturnTo；无需人机验证。Locale 字段仅为旧版兼容保留，不控制页面语言。验证成功后让浏览器访问响应的 url。")]
     public async Task<IActionResult> StartGithubAsync([FromBody] WebGithubLogin request)
     {
-        (int status, string? url) = await signIn.StartGithubAsync(HttpContext, request.Locale, request.ReturnTo, request.TurnstileToken).ConfigureAwait(false);
+        (int status, string? url) = await signIn.StartGithubAsync(HttpContext, request.ReturnTo).ConfigureAwait(false);
         return status switch
         {
             StatusCodes.Status200OK => Ok(new { url }),
-            StatusCodes.Status400BadRequest => BadRequest(new { error = "captchaFailed" }),
             StatusCodes.Status429TooManyRequests => StatusCode(status, new { error = "rateLimited" }),
             _ => StatusCode(status, new { error = "unavailable" }),
         };

@@ -15,18 +15,22 @@ public static class WebPortalRoutes
         "account/maintenance/turnstile/",
     }.ToFrozenSet(StringComparer.Ordinal);
 
-    public static string GetLocale(string? locale)
+    public static string GetDestination(string? returnTo)
     {
-        return string.Equals(locale, "en", StringComparison.Ordinal) ? "en" : "zh-CN";
-    }
+        string? destination = returnTo;
+        if (destination?.StartsWith("/zh-CN/", StringComparison.Ordinal) == true)
+        {
+            destination = destination["/zh-CN".Length..];
+        }
+        else if (destination?.StartsWith("/en/", StringComparison.Ordinal) == true)
+        {
+            destination = destination["/en".Length..];
+        }
 
-    public static string GetDestination(string? locale, string? returnTo)
-    {
-        string prefix = $"/{GetLocale(locale)}/";
-        return returnTo is not null && returnTo.StartsWith(prefix, StringComparison.Ordinal)
-            && AccountPages.Contains(returnTo[prefix.Length..])
-            ? returnTo
-            : prefix + "account/";
+        return destination is not null && destination.StartsWith("/", StringComparison.Ordinal)
+            && AccountPages.Contains(destination[1..])
+            ? destination
+            : "/account/";
     }
 
     public static IApplicationBuilder UseWebPortalRedirects(this IApplicationBuilder app)
@@ -41,7 +45,6 @@ public static class WebPortalRoutes
 
             string? page = context.Request.Path.Value?.ToLowerInvariant() switch
             {
-                "/" => string.Empty,
                 "/index.html" => "account/developer-license/",
                 "/redeem.html" => "account/redeem/",
                 "/gacha-export.html" => "account/gacha-export/",
@@ -56,7 +59,7 @@ public static class WebPortalRoutes
             }
 
             context.Response.Headers.CacheControl = "no-store";
-            context.Response.Redirect($"/{GetLocale(context.Request.Cookies["NEXT_LOCALE"])}/{page}");
+            context.Response.Redirect("/" + page);
         });
     }
 }

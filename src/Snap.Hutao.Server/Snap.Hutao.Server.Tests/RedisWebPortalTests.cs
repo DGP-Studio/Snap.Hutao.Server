@@ -37,10 +37,10 @@ public sealed class RedisWebPortalTests
 
         string state = Guid.NewGuid().ToString("N");
         string browser = Guid.NewGuid().ToString("N");
-        await first.StoreGithubChallengeAsync(state, browser, new() { Verifier = "fixture", Destination = "/en/account/" });
+        await first.StoreGithubChallengeAsync(state, browser, new() { Verifier = "fixture", Destination = "/account/" });
         Assert.Null(await second.ConsumeGithubChallengeAsync(state, "wrong-browser"));
         WebGithubChallenge?[] results = await Task.WhenAll(
             first.ConsumeGithubChallengeAsync(state, browser), second.ConsumeGithubChallengeAsync(state, browser));
-        Assert.Equal("/en/account/", Assert.Single(results.OfType<WebGithubChallenge>()).Destination);
+        Assert.Equal("/account/", Assert.Single(results.OfType<WebGithubChallenge>()).Destination);
     }
 }

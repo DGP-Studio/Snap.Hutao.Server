@@ -11,15 +11,16 @@ export const accountPaths = {
   turnstile: 'account/maintenance/turnstile/',
 } as const;
 
-export function localPath(locale: string, page = '') {
-  return '/' + locale + '/' + page;
+export function localPath(page = '') {
+  return page ? '/' + page.replace(/^\/+/, '') : '/';
 }
 
-export function accountDestination(locale: string, value?: string | null) {
-  return Object.values(accountPaths).map((page) => localPath(locale, page))
-    .find((path) => path === value) ?? localPath(locale, accountPaths.overview);
+export function accountDestination(value?: string | null) {
+  const destination = value?.replace(/^\/(?:zh-CN|en)(?=\/|$)/i, '') ?? null;
+  return Object.values(accountPaths).map((page) => localPath(page))
+    .find((path) => path === destination) ?? localPath(accountPaths.overview);
 }
 
-export function loginPath(locale: string, returnTo: string) {
-  return localPath(locale) + '?returnTo=' + encodeURIComponent(accountDestination(locale, returnTo));
+export function loginPath(returnTo: string) {
+  return localPath() + '?returnTo=' + encodeURIComponent(accountDestination(returnTo));
 }

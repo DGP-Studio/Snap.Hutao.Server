@@ -156,9 +156,10 @@ export function UserAgentPanel() {
           {filtered?.length ? <ul className="endpoint-list">
             {filtered.map((endpoint) => {
               const id = 'endpoint-' + encodeURIComponent(endpoint.id);
+              const labelId = id + '-label';
               return <li key={endpoint.id}>
-                <Label htmlFor={id}><code>{endpoint.id}</code>{endpoint.desktopBranchOnly && <Badge variant="secondary">{t('desktopOnly')}</Badge>}</Label>
-                <Switch id={id} disabled={busy} checked={endpoint.enabled} onCheckedChange={(Enabled) => void mutate('/endpoints', 'PUT', {
+                <div className="endpoint-label"><code id={labelId}>{endpoint.id}</code>{endpoint.desktopBranchOnly && <Badge variant="secondary">{t('desktopOnly')}</Badge>}</div>
+                <Switch id={id} aria-labelledby={labelId} disabled={busy} checked={endpoint.enabled} onCheckedChange={(Enabled) => void mutate('/endpoints', 'PUT', {
                   EndpointId: endpoint.id, Enabled, Revision: policy.revision,
                 })} />
               </li>;
@@ -188,7 +189,7 @@ export function UserAgentPanel() {
               </div>
               <Label className="version-check"><Checkbox checked={draft.IncludeMaximum} disabled={busy} onCheckedChange={(checked) => setDraft({ ...draft, IncludeMaximum: checked === true })} />{t('includeMaximum')}</Label>
             </>}
-            <PortalErrorNotice code={modalError} />
+            <PortalErrorNotice code={modalError} persistent />
             <DialogFooter><Button type="button" variant="outline" disabled={busy} onClick={() => setDraft(undefined)}>{common('cancel')}</Button>
               <Button type="submit" disabled={busy}>{busy && <ActionProgress />}{t('save')}</Button></DialogFooter>
           </form>
@@ -198,7 +199,7 @@ export function UserAgentPanel() {
         {deleting && <AlertDialogContent>
           <AlertDialogHeader><AlertDialogTitle>{t('deleteNamed', { name: deleting.ClientName })}</AlertDialogTitle>
             <AlertDialogDescription>{t('deleteDetail')}</AlertDialogDescription></AlertDialogHeader>
-          <PortalErrorNotice code={modalError} />
+          <PortalErrorNotice code={modalError} persistent />
           <AlertDialogFooter><AlertDialogCancel disabled={busy}>{common('cancel')}</AlertDialogCancel>
             <Button type="button" variant="destructive" disabled={busy} onClick={() => void mutate(
               '/rules/' + deleting.Id + '?revision=' + encodeURIComponent(policy.revision), 'DELETE', undefined, true,

@@ -115,7 +115,7 @@ export function TurnstileSettingsPanel() {
           </div>
           <div className="field">
             <Label htmlFor="turnstile-secret">{t('secretKey')}</Label>
-            <Input id="turnstile-secret" type="password" autoComplete="new-password" maxLength={256} value={secretKey} onChange={(event) => setSecretKey(event.target.value)} disabled={busy} required={enabled && !settings.hasSecret} aria-describedby="turnstile-secret-help" />
+            <Input id="turnstile-secret" type="password" autoComplete="new-password" maxLength={256} value={secretKey} placeholder={settings.hasSecret ? '••••••••••••' : undefined} onChange={(event) => setSecretKey(event.target.value)} disabled={busy} required={enabled && !settings.hasSecret} aria-describedby="turnstile-secret-help" />
             <p className="form-help" id="turnstile-secret-help">{t(settings.hasSecret ? 'secretKeep' : 'secretMissing')}</p>
           </div>
           <div className="field">

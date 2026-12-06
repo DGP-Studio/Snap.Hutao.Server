@@ -299,11 +299,7 @@ public static class Program
         {
             OnPrepareResponse = context =>
             {
-                if (context.Context.Request.Path.StartsWithSegments("/zh-CN", StringComparison.OrdinalIgnoreCase)
-                    || context.Context.Request.Path.StartsWithSegments("/en", StringComparison.OrdinalIgnoreCase))
-                {
-                    context.Context.Response.Headers.XFrameOptions = "DENY";
-                }
+                context.Context.Response.Headers.XFrameOptions = "DENY";
             },
         });
 

@@ -12,30 +12,29 @@
     "skip": "Skip to content",
     "loading": "Loading",
     "retry": "Try again",
-    "cancel": "Cancel"
+    "cancel": "Cancel",
+    "notifications": "Notifications",
+    "dismiss": "Dismiss notification"
   },
   "landing": {
     "line1": "Your Passport",
     "line2": "in the cloud.",
-    "description": "Sign in with your Snap Hutao Passport to download wish history, redeem services, or apply for an open-source developer license.",
+    "description": "Manage wish backups, redeem cloud services, or apply for an open-source developer license.",
     "gacha": "Wish history export",
-    "gachaDetail": "Download your backups as a UIGF file",
     "redeem": "Redeem a code",
-    "redeemDetail": "Apply a redemption code to your Passport",
     "license": "Open-source developer license",
     "licenseDetail": "For maintainers of open-source Genshin Impact projects.",
     "apply": "Apply for a license"
   },
   "login": {
     "title": "Sign in to Hutao Cloud",
-    "description": "Use your Snap Hutao Passport.",
     "email": "Email",
     "password": "Password",
     "submit": "Sign in",
     "github": "Continue with GitHub",
     "or": "or",
     "openAccount": "Open account",
-    "help": "GitHub sign-in requires an existing GitHub link. Use the Snap Hutao app to register, recover a password, or manage linking.",
+    "help": "GitHub sign-in is for linked accounts. Register or manage linking in the Snap Hutao app.",
     "captcha": "Human verification",
     "captchaLoading": "Loading human verification…",
     "captchaPending": "Waiting for human verification…"
