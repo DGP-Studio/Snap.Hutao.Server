@@ -587,12 +587,19 @@ public sealed class MailService : IGachaExportMailer, IAccountRecoveryMailer, IW
             },
         };
 
-        using (SmtpClient client = new())
+        bool accepted = false;
+        try
         {
+            using SmtpClient client = new();
             await client.ConnectAsync(smtpOptions.Server, cancellationToken: cancellationToken).ConfigureAwait(false);
             await client.AuthenticateAsync(smtpOptions.UserName, smtpOptions.Password, cancellationToken).ConfigureAwait(false);
             await client.SendAsync(mimeMessage, cancellationToken).ConfigureAwait(false);
+            accepted = true;
             await client.DisconnectAsync(true, cancellationToken).ConfigureAwait(false);
+        }
+        catch (Exception exception) when (accepted && exception is not OutOfMemoryException)
+        {
+            logger.LogWarning("SMTP cleanup failed after message acceptance ({ExceptionType})", exception.GetType().Name);
         }
     }
 

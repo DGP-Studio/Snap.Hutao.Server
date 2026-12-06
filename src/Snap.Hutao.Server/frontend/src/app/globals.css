@@ -167,7 +167,8 @@ html.theme-view-transition::view-transition-new(root) {
 .account-admin { display: grid; gap: 6px; margin-top: 8px; padding-top: 14px; border-top: 1px solid var(--border); }
 .account-admin h2 { padding-inline: 12px; color: var(--muted-foreground); font-size: .82rem; font-weight: 680; }
 .account-nav-user { display: flex; flex: 0 0 auto; align-items: center; gap: 10px; min-width: 0; margin-top: 12px; padding: 14px 4px 0; border-top: 1px solid var(--border); }
-.account-avatar { display: grid; flex: 0 0 38px; width: 38px; height: 38px; place-items: center; border-radius: 12px; background: var(--accent); color: var(--primary); }
+.account-avatar { display: grid; flex: 0 0 38px; width: 38px; height: 38px; place-items: center; overflow: hidden; border-radius: 12px; background: var(--accent); color: var(--primary); }
+.account-avatar img { width: 100%; height: 100%; object-fit: cover; }
 .account-user-details { display: grid; flex: 1; gap: 3px; min-width: 0; }
 .account-user-details strong { overflow: hidden; font-size: .84rem; font-weight: 650; text-overflow: ellipsis; white-space: nowrap; }
 .account-user-details span { overflow: hidden; color: var(--muted-foreground); font-size: .75rem; text-overflow: ellipsis; white-space: nowrap; }

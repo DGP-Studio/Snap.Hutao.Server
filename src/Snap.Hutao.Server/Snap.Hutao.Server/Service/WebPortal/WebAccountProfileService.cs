@@ -57,7 +57,7 @@ public sealed class WebAccountProfileService
         }
 
         string ip = GetClientIp(context);
-        if (await codes.IsRequestRateLimitedAsync(ip).ConfigureAwait(false))
+        if (await codes.IsRequestRateLimitedAsync(WebAccountCodePurpose.ResetPassword, ip).ConfigureAwait(false))
         {
             return RateLimited();
         }
@@ -90,7 +90,7 @@ public sealed class WebAccountProfileService
         }
 
         string ip = GetClientIp(context);
-        if (await codes.IsRequestRateLimitedAsync(ip).ConfigureAwait(false))
+        if (await codes.IsRequestRateLimitedAsync(purpose.Value, ip).ConfigureAwait(false))
         {
             return RateLimited();
         }
@@ -108,7 +108,7 @@ public sealed class WebAccountProfileService
     internal async Task<WebAccountResult> ConfirmEmailAsync(HttpContext context, HutaoUser account, WebEmailCode proof)
     {
         string scope = Scope(WebAccountCodePurpose.VerifyEmail, account, account.NormalizedUserName!);
-        if (await ConsumeAsync(context, (proof, scope)).ConfigureAwait(false) is { } error)
+        if (await ConsumeAsync(context, WebAccountCodePurpose.VerifyEmail, (proof, scope)).ConfigureAwait(false) is { } error)
         {
             return error;
         }
@@ -133,7 +133,7 @@ public sealed class WebAccountProfileService
             return EmailUnavailable();
         }
 
-        if (await ConsumeAsync(context,
+        if (await ConsumeAsync(context, WebAccountCodePurpose.ChangeEmailCurrent,
             (request.CurrentEmail, Scope(WebAccountCodePurpose.ChangeEmailCurrent, account, oldName)),
             (request.NewEmail, Scope(WebAccountCodePurpose.ChangeEmailNew, account, newName))).ConfigureAwait(false) is { } error)
         {
@@ -154,8 +154,11 @@ public sealed class WebAccountProfileService
                 return EmailUnavailable();
             }
 
+            // Legacy codes are address-scoped. Clear them before the new binding is visible,
+            // then finish the transaction even if the browser has disconnected.
+            context.RequestAborted.ThrowIfCancellationRequested();
             await codes.ClearDesktopCodesAsync(oldName, newName).ConfigureAwait(false);
-            await transaction.CommitAsync().ConfigureAwait(false);
+            await transaction.CommitAsync(CancellationToken.None).ConfigureAwait(false);
         }
         catch (DbUpdateException exception) when (exception.InnerException is MySqlException { Number: 1062 })
         {
@@ -175,7 +178,7 @@ public sealed class WebAccountProfileService
             }
 
             string scope = Scope(WebAccountCodePurpose.SetPassword, account, account.NormalizedUserName!);
-            if (await ConsumeAsync(context, (request.Verification, scope)).ConfigureAwait(false) is { } error)
+            if (await ConsumeAsync(context, WebAccountCodePurpose.SetPassword, (request.Verification, scope)).ConfigureAwait(false) is { } error)
             {
                 return error;
             }
@@ -203,7 +206,7 @@ public sealed class WebAccountProfileService
             return InvalidRequest();
         }
 
-        if (await codes.IsRequestRateLimitedAsync(GetClientIp(context)).ConfigureAwait(false))
+        if (await codes.IsRequestRateLimitedAsync(WebAccountCodePurpose.ResetPassword, GetClientIp(context)).ConfigureAwait(false))
         {
             return RateLimited();
         }
@@ -211,7 +214,7 @@ public sealed class WebAccountProfileService
         string normalizedEmail = users.NormalizeName(request.Email);
         HutaoUser? account = await FindByEmailAsync(normalizedEmail).ConfigureAwait(false);
         string scope = Scope(WebAccountCodePurpose.ResetPassword, account, normalizedEmail);
-        if (await ConsumeAsync(context, (request.Verification, scope)).ConfigureAwait(false) is { } error)
+        if (await ConsumeAsync(context, WebAccountCodePurpose.ResetPassword, (request.Verification, scope)).ConfigureAwait(false) is { } error)
         {
             return error;
         }
@@ -294,24 +297,24 @@ public sealed class WebAccountProfileService
     {
         string requestId = Guid.NewGuid().ToString("N");
         string code = RandomNumberGenerator.GetInt32(100_000_000).ToString("D8", CultureInfo.InvariantCulture);
-        int retryAfter = await codes.ReserveAsync(purpose, normalizedEmail, ip, scope, requestId, code).ConfigureAwait(false);
-        if (retryAfter > 0)
+        int? retryAfter = await delivery.QueueAsync(purpose, normalizedEmail, ip, address, code, scope, requestId,
+            locale?.StartsWith("zh", StringComparison.OrdinalIgnoreCase) == true).ConfigureAwait(false);
+        if (retryAfter is null)
         {
-            return RateLimited(retryAfter);
+            return new() { Status = StatusCodes.Status503ServiceUnavailable, Error = "unavailable" };
         }
 
-        if (!delivery.TryQueue(address, code, scope, requestId, purpose, locale?.StartsWith("zh", StringComparison.OrdinalIgnoreCase) == true))
+        if (retryAfter > 0)
         {
-            await codes.CancelAsync(requestId).ConfigureAwait(false);
-            return new() { Status = StatusCodes.Status503ServiceUnavailable, Error = "unavailable" };
+            return RateLimited(retryAfter.Value);
         }
 
         return new() { Status = StatusCodes.Status202Accepted, RequestId = requestId, RetryAfter = WebAccountCodeStore.ResendSeconds };
     }
 
-    private async Task<WebAccountResult?> ConsumeAsync(HttpContext context, params (WebEmailCode Verification, string Scope)[] proofs)
+    private async Task<WebAccountResult?> ConsumeAsync(HttpContext context, WebAccountCodePurpose purpose, params (WebEmailCode Verification, string Scope)[] proofs)
     {
-        return await codes.ConsumeAsync(GetClientIp(context), proofs).ConfigureAwait(false) switch
+        return await codes.ConsumeAsync(purpose, GetClientIp(context), proofs).ConfigureAwait(false) switch
         {
             1 => null,
             -1 => RateLimited(),

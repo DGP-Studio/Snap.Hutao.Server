@@ -15,7 +15,6 @@ public sealed class WebAccountCodeStore
     public const int ResendSeconds = 60;
     public const int LifetimeMinutes = 10;
 
-    private const string Prefix = "{hutao-web-account}:";
     private const string CountScript = """
         local count = redis.call('INCR', KEYS[1])
         if count == 1 then redis.call('EXPIRE', KEYS[1], ARGV[1]) end
@@ -61,10 +60,17 @@ public sealed class WebAccountCodeStore
 
     private readonly RedisWebPortalStore portalStore;
     private readonly byte[] hashKey;
+    private readonly string prefix;
 
     public WebAccountCodeStore(RedisWebPortalStore portalStore, AppOptions options)
+        : this(portalStore, options, "{hutao-web-account}:")
+    {
+    }
+
+    internal WebAccountCodeStore(RedisWebPortalStore portalStore, AppOptions options, string prefix)
     {
         this.portalStore = portalStore;
+        this.prefix = prefix;
         hashKey = HMACSHA256.HashData(options.GetJwtSecurityKey().Key, "hutao-web-account-code"u8);
     }
 
@@ -72,17 +78,18 @@ public sealed class WebAccountCodeStore
     {
         IDatabase redis = await portalStore.GetDatabaseAsync().ConfigureAwait(false);
         string emailHash = Hash(email);
+        string ratePrefix = RatePrefix(purpose);
         RedisResult result = await redis.ScriptEvaluateAsync(ReserveScript,
-            [Prefix + "cooldown:" + purpose + ":" + emailHash, Prefix + "mail:" + emailHash, Prefix + "send:" + Hash(ip), ActiveKey(scope), CodeKey(requestId)],
+            [prefix + "cooldown:" + purpose + ":" + emailHash, ratePrefix + "mail:" + emailHash, ratePrefix + "send:" + Hash(ip), ActiveKey(scope), CodeKey(requestId)],
             [requestId, CodeHash(requestId, code), LifetimeMinutes * 60, ResendSeconds]).ConfigureAwait(false);
         return (int)result;
     }
 
-    internal async Task<int> ConsumeAsync(string ip, params (WebEmailCode Verification, string Scope)[] proofs)
+    internal async Task<int> ConsumeAsync(WebAccountCodePurpose purpose, string ip, params (WebEmailCode Verification, string Scope)[] proofs)
     {
         RedisKey[] keys = new RedisKey[1 + (proofs.Length * 2)];
         RedisValue[] values = new RedisValue[proofs.Length * 2];
-        keys[0] = Prefix + "verify:" + Hash(ip);
+        keys[0] = RatePrefix(purpose) + "verify:" + Hash(ip);
         for (int i = 0; i < proofs.Length; i++)
         {
             (WebEmailCode proof, string scope) = proofs[i];
@@ -110,14 +117,14 @@ public sealed class WebAccountCodeStore
         await redis.KeyDeleteAsync(CodeKey(requestId)).ConfigureAwait(false);
     }
 
-    internal async Task<bool> IsRequestRateLimitedAsync(string ip)
+    internal async Task<bool> IsRequestRateLimitedAsync(WebAccountCodePurpose purpose, string ip)
     {
-        return await CountAsync("request:" + Hash(ip), 60).ConfigureAwait(false) > 30;
+        return await CountAsync(RatePrefix(purpose) + "request:" + Hash(ip), 60).ConfigureAwait(false) > 30;
     }
 
     internal async Task<bool> IsPasswordChangeRateLimitedAsync(int userId)
     {
-        return await CountAsync("password:" + userId.ToString(CultureInfo.InvariantCulture), 900).ConfigureAwait(false) > 10;
+        return await CountAsync(prefix + "password:" + userId.ToString(CultureInfo.InvariantCulture), 900).ConfigureAwait(false) > 10;
     }
 
     internal async Task ClearDesktopCodesAsync(string oldName, string newName)
@@ -126,19 +133,24 @@ public sealed class WebAccountCodeStore
         await redis.KeyDeleteAsync(PassportVerificationService.GetEmailCodeKeys(oldName, newName)).ConfigureAwait(false);
     }
 
-    private static string ActiveKey(string scope)
-    {
-        return Prefix + "active:" + Hash(scope);
-    }
-
-    private static string CodeKey(string requestId)
-    {
-        return Prefix + "code:" + requestId;
-    }
-
     private static string Hash(string value)
     {
         return Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(value)));
+    }
+
+    private string RatePrefix(WebAccountCodePurpose purpose)
+    {
+        return prefix + (purpose == WebAccountCodePurpose.ResetPassword ? "recovery:" : "profile:");
+    }
+
+    private string ActiveKey(string scope)
+    {
+        return prefix + "active:" + Hash(scope);
+    }
+
+    private string CodeKey(string requestId)
+    {
+        return prefix + "code:" + requestId;
     }
 
     private string CodeHash(string requestId, string code)
@@ -149,6 +161,6 @@ public sealed class WebAccountCodeStore
     private async Task<long> CountAsync(string key, int seconds)
     {
         IDatabase redis = await portalStore.GetDatabaseAsync().ConfigureAwait(false);
-        return (long)await redis.ScriptEvaluateAsync(CountScript, [Prefix + key], [seconds]).ConfigureAwait(false);
+        return (long)await redis.ScriptEvaluateAsync(CountScript, [key], [seconds]).ConfigureAwait(false);
     }
 }

@@ -426,8 +426,9 @@ public sealed class WebPortalHttpTests
         const string changedEmail = "new-profile@example.com";
         const string recoveredPassword = "RecoveredPassword!2";
         const string changedPassword = "UpdatedPassword!3";
+        await using WebAccountRedisNamespace redis = new();
         using ExportTestEnvironment environment = new(mysql: true);
-        environment.Options.RedisAddress = Environment.GetEnvironmentVariable("HUTAO_EXPORT_TEST_REDIS")!;
+        environment.Options.RedisAddress = redis.ConnectionString;
         environment.Handler.Payload = LoginCaptcha;
         environment.Context.OAuthBindIdentities.Add(new()
         {
@@ -437,7 +438,7 @@ public sealed class WebPortalHttpTests
         await environment.Context.SaveChangesAsync();
         ProfileMailer mailer = new();
         using GithubHandler github = new();
-        await using WebApplication app = await CreateServerAsync(environment, github, profileMailer: mailer);
+        await using WebApplication app = await CreateServerAsync(environment, github, profile: (mailer, redis));
         using Browser browser = new(app.GetTestServer());
         using Browser anonymous = new(app.GetTestServer());
 
@@ -527,8 +528,9 @@ public sealed class WebPortalHttpTests
     {
         const string profile = "/api/web/account/profile";
         const string email = "other@example.com";
+        await using WebAccountRedisNamespace redis = new();
         using ExportTestEnvironment environment = new();
-        environment.Options.RedisAddress = Environment.GetEnvironmentVariable("HUTAO_EXPORT_TEST_REDIS")!;
+        environment.Options.RedisAddress = redis.ConnectionString;
         environment.Handler.Payload = LoginCaptcha;
         environment.Context.OAuthBindIdentities.Add(new()
         {
@@ -537,7 +539,7 @@ public sealed class WebPortalHttpTests
         await environment.Context.SaveChangesAsync();
         ProfileMailer mailer = new();
         using GithubHandler github = new();
-        await using WebApplication app = await CreateServerAsync(environment, github, profileMailer: mailer);
+        await using WebApplication app = await CreateServerAsync(environment, github, profile: (mailer, redis));
         using Browser browser = new(app.GetTestServer());
 
         using HttpResponseMessage start = await browser.WriteAsync(HttpMethod.Post, Auth + "/github", new { ReturnTo = "/account/profile/" });
@@ -677,7 +679,7 @@ public sealed class WebPortalHttpTests
     }
 
     private static async Task<WebApplication> CreateServerAsync(ExportTestEnvironment environment, GithubHandler? github = null,
-        IAccountRecoveryMailer? recoveryMailer = null, ProfileMailer? profileMailer = null)
+        IAccountRecoveryMailer? recoveryMailer = null, (ProfileMailer Mailer, WebAccountRedisNamespace Redis)? profile = null)
     {
         WebApplicationBuilder builder = WebApplication.CreateBuilder();
         builder.WebHost.UseTestServer();
@@ -712,11 +714,12 @@ public sealed class WebPortalHttpTests
         services.AddSingleton<IAccountRecoveryMailer>(recoveryMailer ?? new RecoveryMailer());
         services.AddScoped<AccountManagementService>();
         services.AddScoped<AccountEmailRecoveryService>();
-        if (profileMailer is not null)
+        if (profile is { } fixture)
         {
             services.AddScoped<WebAccountProfileService>();
-            services.AddSingleton<WebAccountCodeStore>();
-            services.AddSingleton<IWebAccountCodeMailer>(profileMailer);
+            services.AddSingleton(provider => new WebAccountCodeStore(provider.GetRequiredService<RedisWebPortalStore>(),
+                environment.Options, fixture.Redis.Prefix));
+            services.AddSingleton<IWebAccountCodeMailer>(fixture.Mailer);
             services.AddSingleton<WebAccountCodeDelivery>();
             services.AddHostedService(provider => provider.GetRequiredService<WebAccountCodeDelivery>());
         }

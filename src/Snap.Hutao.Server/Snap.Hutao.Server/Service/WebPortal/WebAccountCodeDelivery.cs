@@ -8,7 +8,10 @@ namespace Snap.Hutao.Server.Service.WebPortal;
 
 public sealed class WebAccountCodeDelivery : BackgroundService
 {
-    private readonly Channel<Delivery> queue = Channel.CreateBounded<Delivery>(64);
+    internal const int Capacity = 64;
+
+    private readonly Channel<Delivery> queue = Channel.CreateBounded<Delivery>(Capacity);
+    private readonly SemaphoreSlim slots = new(Capacity, Capacity);
     private readonly WebAccountCodeStore store;
     private readonly IWebAccountCodeMailer mailer;
     private readonly ILogger<WebAccountCodeDelivery> logger;
@@ -20,9 +23,34 @@ public sealed class WebAccountCodeDelivery : BackgroundService
         this.logger = logger;
     }
 
-    internal bool TryQueue(string? address, string code, string scope, string requestId, WebAccountCodePurpose purpose, bool chinese)
+    internal async Task<int?> QueueAsync(WebAccountCodePurpose purpose, string normalizedEmail, string ip,
+        string? address, string code, string scope, string requestId, bool chinese)
     {
-        return queue.Writer.TryWrite(new(address, code, scope, requestId, purpose, chinese));
+        if (!slots.Wait(0))
+        {
+            return null;
+        }
+
+        bool queued = false;
+        try
+        {
+            int retryAfter = await store.ReserveAsync(purpose, normalizedEmail, ip, scope, requestId, code).ConfigureAwait(false);
+            if (retryAfter > 0)
+            {
+                return retryAfter;
+            }
+
+            await queue.Writer.WriteAsync(new(address, code, scope, requestId, purpose, chinese)).ConfigureAwait(false);
+            queued = true;
+            return 0;
+        }
+        finally
+        {
+            if (!queued)
+            {
+                slots.Release();
+            }
+        }
     }
 
     protected override Task ExecuteAsync(CancellationToken stoppingToken)
@@ -36,6 +64,7 @@ public sealed class WebAccountCodeDelivery : BackgroundService
 
     private async ValueTask SendAsync(Delivery delivery, CancellationToken stoppingToken)
     {
+        slots.Release();
         if (delivery.Address is null)
         {
             return;
