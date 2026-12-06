@@ -93,6 +93,12 @@ public sealed class RedisWebPortalStore : IWebPortalStore, IDisposable
         }
     }
 
+    internal async Task<IDatabase> GetDatabaseAsync()
+    {
+        ConnectionMultiplexer redis = await connection.Value.ConfigureAwait(false);
+        return redis.GetDatabase(15);
+    }
+
     private static string GithubKey(string state, string browserSecret)
     {
         return Prefix + "github:" + Hash(state + "/" + browserSecret);
@@ -114,11 +120,5 @@ public sealed class RedisWebPortalStore : IWebPortalStore, IDisposable
     {
         IDatabase database = await GetDatabaseAsync().ConfigureAwait(false);
         return (long)await database.ScriptEvaluateAsync(CountAttempt, [Prefix + key], [seconds]).ConfigureAwait(false);
-    }
-
-    private async Task<IDatabase> GetDatabaseAsync()
-    {
-        ConnectionMultiplexer redis = await connection.Value.ConfigureAwait(false);
-        return redis.GetDatabase(15);
     }
 }

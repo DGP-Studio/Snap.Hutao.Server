@@ -40,6 +40,10 @@ async function main() {
   let failPolicyRefresh = false;
   let failRuleSave = true;
   let ruleWrites = 0;
+  let profileVerified = false;
+  const resetRequest = '1'.repeat(32);
+  const profileRequest = '2'.repeat(32);
+  const emailCode = '12345678';
   const userRows = [
     { id: 1, userName: 'admin@example.com', isMaintainer: true, isLicensedDeveloper: false, gachaLogExpireAt: 0, cdnExpireAt: 0 },
     { id: 2, userName: 'member@example.com', isMaintainer: false, isLicensedDeveloper: false, gachaLogExpireAt: 0, cdnExpireAt: 0 },
@@ -66,10 +70,25 @@ async function main() {
         });
       }
       if (route === auth + '/antiforgery') return json(response, 200, { token: 'fixture-csrf' });
+      if (route === auth + '/password-reset/code') {
+        assert.equal(request.headers['x-hutao-csrf'], 'fixture-csrf');
+        const body = await readBody(request);
+        assert.equal(body.Email, 'recovery@example.com');
+        assert.match(body.TurnstileToken, /^fixture-web_password_reset-\d+$/);
+        return json(response, 202, { requestId: resetRequest, retryAfter: 60 });
+      }
+      if (route === auth + '/password-reset') {
+        assert.equal(request.headers['x-hutao-csrf'], 'fixture-csrf');
+        assert.deepEqual(await readBody(request), {
+          Email: 'recovery@example.com', Password: 'new-fixture-password',
+          Verification: { RequestId: resetRequest, Code: emailCode },
+        });
+        return json(response, 204);
+      }
       if (route === auth + '/login') {
         assert.equal(request.headers['x-hutao-csrf'], 'fixture-csrf');
         const body = await readBody(request);
-        if (turnstile.enabled) assert.match(body.TurnstileToken, /^fixture-turnstile-\d+$/);
+        if (turnstile.enabled) assert.match(body.TurnstileToken, /^fixture-web_login-\d+$/);
         else assert.equal(body.TurnstileToken, undefined);
         if (body.Password !== 'fixture-password') {
           failedPasswordToken = body.TurnstileToken;
@@ -90,6 +109,22 @@ async function main() {
         return json(response, 200, { url: '/?oauth=cancelled&returnTo=%2Faccount%2Fgacha-export%2F' });
       }
       if (route === auth + '/logout') return json(response, 204, undefined, { 'Set-Cookie': 'fixture=; Path=/; Max-Age=0' });
+      if (route.startsWith(account + '/profile')) {
+        if (!signedIn) return json(response, 401);
+        if (request.method !== 'GET') assert.equal(request.headers['x-hutao-csrf'], 'fixture-csrf');
+        if (route === account + '/profile') {
+          return json(response, 200, { email: 'fixture@example.com', emailVerified: profileVerified, hasPassword: true, githubLinked: true });
+        }
+        if (route === account + '/profile/code') {
+          assert.deepEqual(await readBody(request), { Purpose: 'verifyEmail', Locale: 'en' });
+          return json(response, 202, { requestId: profileRequest, retryAfter: 60 });
+        }
+        if (route === account + '/profile/verify-email') {
+          assert.deepEqual(await readBody(request), { RequestId: profileRequest, Code: emailCode });
+          profileVerified = true;
+          return json(response, 204);
+        }
+      }
       if (route === account + '/gacha-export') {
         if (!signedIn) return json(response, 401);
         if (request.method === 'GET') return json(response, 200, [{ Uid: '100000002', ItemCount: 12 }]);
@@ -210,7 +245,7 @@ async function main() {
     languagePage.on('pageerror', (error) => errors.push(error.message));
     await languagePage.goto(local + '/');
     await languagePage.getByRole('heading', { name: /你的胡桃通行证/ }).waitFor();
-    await languagePage.getByLabel('邮箱').waitFor();
+    await languagePage.getByLabel('邮箱', { exact: true }).waitFor();
     await languagePage.screenshot({ path: path.join(artifacts, 'portal-home-zh-desktop.png'), fullPage: true });
     await languagePage.keyboard.press('Tab');
     assert.equal(await languagePage.evaluate(() => document.activeElement.textContent), '跳到主要内容');
@@ -282,8 +317,8 @@ async function main() {
         window.hutaoCompleteTurnstile = () => window.hutaoFixtureTurnstileCallbacks.splice(0).forEach((complete) => complete());
         window.turnstile = {
           render: (_, options) => {
-            if (options.action !== "web_login") { throw Error("Unexpected Turnstile action"); }
-            const token = "fixture-turnstile-" + ++window.hutaoFixtureTurnstileCount;
+            if (!["web_login", "web_password_reset"].includes(options.action)) { throw Error("Unexpected Turnstile action"); }
+            const token = "fixture-" + options.action + "-" + ++window.hutaoFixtureTurnstileCount;
             window.hutaoFixtureTurnstileCallbacks.push(() => options.callback(token));
             return token;
           },
@@ -292,6 +327,28 @@ async function main() {
         window.hutaoTurnstileReady();
       ` });
     };
+    const recoveryPage = await browser.newPage({ locale: 'en-US', viewport: { width: 1280, height: 900 } });
+    recoveryPage.on('pageerror', (error) => errors.push(error.message));
+    await recoveryPage.route(turnstileScript, serveTurnstile);
+    await recoveryPage.goto(local + '/');
+    await recoveryPage.getByLabel('Email', { exact: true }).fill('recovery@example.com');
+    await recoveryPage.getByRole('button', { name: 'Forgot password?' }).press('Enter');
+    await recoveryPage.getByRole('heading', { name: 'Reset password', exact: true }).waitFor();
+    assert.equal(await recoveryPage.getByRole('button', { name: 'Sign in', exact: true }).count(), 0);
+    assert.equal(await recoveryPage.getByLabel('Passport email').inputValue(), 'recovery@example.com');
+    await recoveryPage.waitForFunction(() => document.activeElement?.id === 'reset-email');
+    await recoveryPage.getByText('Waiting for human verification…').waitFor();
+    await recoveryPage.evaluate(() => window.hutaoCompleteTurnstile());
+    await recoveryPage.getByRole('button', { name: 'Send code', exact: true }).click();
+    await recoveryPage.getByLabel('Verification code', { exact: true }).fill(emailCode);
+    await recoveryPage.getByLabel('New password', { exact: true }).fill('new-fixture-password');
+    await recoveryPage.getByLabel('Confirm new password', { exact: true }).fill('new-fixture-password');
+    await recoveryPage.locator('.login-flip').screenshot({ path: path.join(artifacts, 'portal-password-reset-en-desktop.png'), animations: 'disabled' });
+    await recoveryPage.getByRole('button', { name: 'Reset password', exact: true }).click();
+    await recoveryPage.getByText('Your password changed. Sign in with your new password.').waitFor();
+    await recoveryPage.waitForFunction(() => document.activeElement?.id === 'password');
+    assert.equal(await recoveryPage.getByLabel('Email', { exact: true }).inputValue(), 'recovery@example.com');
+    await recoveryPage.close();
     const page = await browser.newPage({ locale: 'en-US', viewport: { width: 1440, height: 930 }, acceptDownloads: true });
     page.on('pageerror', (error) => errors.push(error.message));
     await page.route(turnstileScript, serveTurnstile);
@@ -315,13 +372,13 @@ async function main() {
     await page.getByText('Waiting for human verification…').waitFor();
     await page.evaluate(() => window.hutaoCompleteTurnstile());
     await page.getByRole('button', { name: 'Sign in', exact: true }).waitFor({ state: 'visible' });
-    await page.getByLabel('Email').fill('fixture@example.com');
-    await page.getByLabel('Password').fill('wrong-password');
+    await page.getByLabel('Email', { exact: true }).fill('fixture@example.com');
+    await page.getByLabel('Password', { exact: true }).fill('wrong-password');
     await page.getByRole('button', { name: 'Sign in', exact: true }).click();
     await page.getByRole('alert').getByText('The email or password is incorrect.').waitFor();
     await page.getByText('Waiting for human verification…').waitFor();
     await page.evaluate(() => window.hutaoCompleteTurnstile());
-    await page.getByLabel('Password').fill('fixture-password');
+    await page.getByLabel('Password', { exact: true }).fill('fixture-password');
     await page.getByRole('button', { name: 'Sign in', exact: true }).click();
     await page.waitForURL('**/account/gacha-export/');
     await page.getByRole('heading', { name: 'Export wish history' }).waitFor();
@@ -335,6 +392,16 @@ async function main() {
     assert.equal(downloaded, 1);
     await page.getByRole('button', { name: 'Download UIGF file' }).waitFor();
     await page.screenshot({ path: path.join(artifacts, 'portal-export-en-desktop.png'), fullPage: true, animations: 'disabled' });
+
+    await page.getByRole('link', { name: 'Profile', exact: true }).click();
+    await page.getByRole('heading', { name: 'Profile', exact: true }).waitFor();
+    await page.getByText('Verification pending', { exact: true }).waitFor();
+    const verifyCard = page.locator('[data-slot="card"]').filter({ has: page.getByRole('heading', { name: 'Account security' }) });
+    await verifyCard.getByRole('button', { name: 'Send code', exact: true }).click();
+    await verifyCard.getByLabel('Verification code', { exact: true }).fill(emailCode);
+    await verifyCard.getByRole('button', { name: 'Verify email', exact: true }).click();
+    await verifyCard.getByText('Verified', { exact: true }).waitFor();
+    await page.screenshot({ path: path.join(artifacts, 'portal-profile-en-desktop.png'), fullPage: true });
 
     await page.getByRole('link', { name: 'Redeem a code' }).click();
     await page.getByLabel('Redemption code').fill('FIXTURE-CODE');
@@ -353,8 +420,8 @@ async function main() {
     await page.waitForURL((url) => url.pathname === '/');
     await page.goto(local + '/admin/user-agent.html');
     await page.waitForURL((url) => url.pathname === '/' && url.searchParams.has('returnTo'));
-    await page.getByLabel('Email').fill('admin@example.com');
-    await page.getByLabel('Password').fill('fixture-password');
+    await page.getByLabel('Email', { exact: true }).fill('admin@example.com');
+    await page.getByLabel('Password', { exact: true }).fill('fixture-password');
     await page.getByText('Waiting for human verification…').waitFor();
     await page.evaluate(() => window.hutaoCompleteTurnstile());
     await page.getByRole('button', { name: 'Sign in', exact: true }).click();
@@ -400,16 +467,33 @@ async function main() {
 
     await maintainerTools.getByRole('link', { name: 'User management' }).click();
     await page.getByRole('row').filter({ hasText: 'member@example.com' }).waitFor();
-    await page.getByLabel('Maintainer', { exact: true }).selectOption('true');
+    const dismiss = page.getByRole('button', { name: 'Dismiss notification' });
+    while (await dismiss.count()) await dismiss.first().click();
+    const maintainerFilter = page.getByRole('combobox', { name: 'Maintainer', exact: true });
+    await maintainerFilter.press('Enter');
+    const allOption = page.getByRole('option', { name: 'All', exact: true });
+    await allOption.focus();
+    await page.keyboard.press('ArrowDown');
+    await page.waitForFunction(() => document.activeElement?.getAttribute('role') === 'option' && document.activeElement.textContent.trim() === 'Yes');
+    await page.keyboard.press('Enter');
+    await maintainerFilter.getByText('Yes', { exact: true }).waitFor();
     await page.getByRole('button', { name: 'Search', exact: true }).click();
     await page.getByRole('row').filter({ hasText: 'admin@example.com' }).waitFor();
     assert.equal(await page.getByRole('row').filter({ hasText: 'member@example.com' }).count(), 0);
+    await page.getByRole('button', { name: 'Clear filters', exact: true }).click();
+    await maintainerFilter.getByText('All', { exact: true }).waitFor();
+    await page.getByRole('row').filter({ hasText: 'member@example.com' }).waitFor();
+    await page.getByRole('combobox', { name: 'Licensed developer', exact: true }).click();
+    await page.getByRole('option', { name: 'All', exact: true }).waitFor();
+    await page.screenshot({ path: path.join(artifacts, 'portal-user-filters-en-desktop.png'), animations: 'disabled' });
+    await page.keyboard.press('Escape');
     await page.getByRole('button', { name: 'View user 1' }).click();
     await page.getByRole('heading', { name: 'admin@example.com' }).waitFor();
     assert.equal(await page.getByRole('heading', { name: 'Recover sign-in email' }).count(), 0);
     assert.equal(await page.getByRole('switch').count(), 0);
     await page.getByRole('button', { name: 'Back to users' }).click();
-    await page.getByLabel('Maintainer', { exact: true }).selectOption('false');
+    await maintainerFilter.click();
+    await page.getByRole('option', { name: 'No', exact: true }).click();
     await page.getByRole('button', { name: 'Search', exact: true }).click();
     await page.getByRole('button', { name: 'View user 2' }).click();
     await page.locator('#developer-reason').fill('Reviewed project');
@@ -453,12 +537,12 @@ async function main() {
     await page.waitForURL((url) => url.pathname === '/');
     await page.goto(local + '/index.html');
     await page.waitForURL((url) => url.pathname === '/' && url.searchParams.has('returnTo'));
-    await page.getByLabel('Email').fill('fixture@example.com');
-    await page.getByLabel('Password').fill('fixture-password');
+    await page.getByLabel('Email', { exact: true }).fill('fixture@example.com');
+    await page.getByLabel('Password', { exact: true }).fill('fixture-password');
     await page.getByRole('button', { name: 'Sign in', exact: true }).click();
     await page.waitForURL('**/account/developer-license/');
 
-    const mobile = await browser.newPage({ locale: 'en-US', viewport: { width: 390, height: 844 }, isMobile: true, deviceScaleFactor: 1, reducedMotion: 'reduce' });
+    const mobile = await browser.newPage({ locale: 'en-US', viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true, deviceScaleFactor: 1, reducedMotion: 'reduce' });
     mobile.on('pageerror', (error) => errors.push(error.message));
     await mobile.goto(local + '/');
     await mobile.getByRole('button', { name: 'Toggle color theme' }).click();
@@ -468,6 +552,13 @@ async function main() {
     await mobile.reload();
     assert.match(await mobile.locator('html').getAttribute('class'), /dark/);
     await mobile.screenshot({ path: path.join(artifacts, 'portal-home-en-mobile-dark.png'), fullPage: true });
+    await mobile.getByRole('button', { name: 'Forgot password?' }).tap();
+    await mobile.getByRole('heading', { name: 'Reset password', exact: true }).waitFor();
+    assert.equal(await mobile.locator('.login-flip-track').evaluate((track) => getComputedStyle(track).transitionProperty), 'none');
+    assert.equal(await mobile.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), true);
+    await mobile.screenshot({ path: path.join(artifacts, 'portal-password-reset-en-mobile-dark.png'), fullPage: true });
+    await mobile.getByRole('button', { name: 'Back to sign in', exact: true }).tap();
+    await mobile.getByRole('button', { name: 'Forgot password?' }).waitFor();
     assert.deepEqual(errors, []);
     console.log('Portal Playwright checks passed.');
   } finally {

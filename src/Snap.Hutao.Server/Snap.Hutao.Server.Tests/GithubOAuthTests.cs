@@ -123,15 +123,25 @@ public sealed class GithubOAuthTests : IDisposable
         Assert.NotNull(await passports.RefreshTokenAsync(recovery.Token.RefreshToken));
 
         controller = CreateController(scope.ServiceProvider);
-        Assert.IsType<BadRequestObjectResult>(await CompleteAsync(controller, await StartAsync(controller)));
+        Assert.IsType<RedirectResult>(await CompleteAsync(controller, await StartAsync(controller)));
         Assert.IsType<BadRequestObjectResult>(await CompleteAsync(controller, await StartRegistrationAsync(controller)));
         Assert.IsType<BadRequestObjectResult>(await CompleteAsync(controller, pendingBinding));
         Assert.IsType<UnauthorizedObjectResult>(
             await oldSession.RequestAuthAsync(OAuthProviderKind.Github, "test-device", "", "", Callback));
-        Assert.Empty(await db.OAuthBindIdentities.AsNoTracking().ToArrayAsync());
+        Assert.Equal(user.Id, (await db.OAuthBindIdentities.AsNoTracking().SingleAsync()).UserId);
 
         var currentSession = await CreateAuthenticatedControllerAsync(scope.ServiceProvider, user.Id);
         Assert.IsType<RedirectResult>(await CompleteAsync(currentSession, await StartAsync(currentSession)));
+
+        var legacy = await passports.ResetPasswordAsync(new Passport
+        {
+            UserName = user.UserName!,
+            Password = "LegacyReset!123",
+        }, deviceInfo: null);
+        Assert.True(legacy.Success);
+        Assert.NotEmpty(legacy.Token.AccessToken);
+        Assert.Empty(await db.RefreshTokens.AsNoTracking().ToArrayAsync());
+        Assert.Equal(user.Id, (await db.OAuthBindIdentities.AsNoTracking().SingleAsync()).UserId);
     }
 
     [Fact]

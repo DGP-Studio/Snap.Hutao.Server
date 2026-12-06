@@ -4,6 +4,7 @@ export const defaultLocale: Locale = 'zh-CN';
 
 export const accountPaths = {
   overview: 'account/',
+  profile: 'account/profile/',
   redeem: 'account/redeem/',
   gacha: 'account/gacha-export/',
   license: 'account/developer-license/',

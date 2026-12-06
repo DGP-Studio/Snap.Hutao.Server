@@ -10,6 +10,7 @@ import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import { errorKey, portalJson, web } from '@/lib/portal';
 
@@ -39,6 +40,7 @@ export function UserManagementPanel() {
   const t = useTranslations('users');
   const common = useTranslations('common');
   const [search, setSearch] = useState<Search>({ page: 1 });
+  const [filterValues, setFilterValues] = useState<Partial<Record<typeof flags[number], string>>>({});
   const [page, setPage] = useState<Page>();
   const [error, setError] = useState<string>();
   const [selected, setSelected] = useState<number>();
@@ -66,7 +68,7 @@ export function UserManagementPanel() {
     const email = String(data.get('email') ?? '').trim();
     const next: Search = { page: 1, userId: userId ? Number(userId) : undefined, email: email || undefined };
     for (const flag of flags) {
-      const value = data.get(flag);
+      const value = filterValues[flag];
       if (value === 'true' || value === 'false') next[flag] = value === 'true';
     }
     load(next);
@@ -83,11 +85,14 @@ export function UserManagementPanel() {
               <div className="grid gap-2"><Label htmlFor="users-email">{t('email')}</Label><Input id="users-email" name="email" type="search" maxLength={256} defaultValue={search.email} /></div>
               {flags.map((flag) => <div key={flag} className="grid gap-2">
                 <Label htmlFor={'users-' + flag}>{t(flag)}</Label>
-                <select id={'users-' + flag} name={flag} defaultValue={search[flag]?.toString() ?? ''} className="h-9 w-full rounded-md border border-input bg-background px-3 text-sm">
-                  <option value="">{t('all')}</option>
-                  <option value="true">{t('yes')}</option>
-                  <option value="false">{t('no')}</option>
-                </select>
+                <Select value={filterValues[flag] ?? 'all'} onValueChange={(value) => setFilterValues((previous) => ({ ...previous, [flag]: value }))}>
+                  <SelectTrigger id={'users-' + flag} className="w-full bg-background"><SelectValue /></SelectTrigger>
+                  <SelectContent position="popper" align="start" className="min-w-(--radix-select-trigger-width) rounded-lg">
+                    <SelectItem value="all">{t('all')}</SelectItem>
+                    <SelectItem value="true">{t('yes')}</SelectItem>
+                    <SelectItem value="false">{t('no')}</SelectItem>
+                  </SelectContent>
+                </Select>
               </div>)}
             </div>
             <div className="flex flex-wrap gap-2">
@@ -95,8 +100,9 @@ export function UserManagementPanel() {
               <Button type="button" variant="outline" onClick={(event) => {
                 const form = event.currentTarget.form;
                 for (const element of Array.from(form?.elements ?? [])) {
-                  if (element instanceof HTMLInputElement || element instanceof HTMLSelectElement) element.value = '';
+                  if (element instanceof HTMLInputElement) element.value = '';
                 }
+                setFilterValues({});
                 load({ page: 1 });
               }}>{t('reset')}</Button>
             </div>
@@ -122,8 +128,18 @@ export function UserManagementPanel() {
           </Table>}
           <div className="flex flex-wrap items-center justify-between gap-2">
             <p role="status">{t('pagination', { total: page.total, page: page.page, pages: Math.max(1, Math.ceil(page.total / page.pageSize)) })}</p>
-            <div className="flex gap-2">
+            <div className="flex flex-wrap items-center gap-2">
               <Button variant="outline" disabled={page.page === 1} onClick={() => load({ ...search, page: page.page - 1 })}>{t('previous')}</Button>
+              <form className="flex items-center gap-2" onSubmit={(event) => {
+                event.preventDefault();
+                const form = new FormData(event.currentTarget);
+                const target = Number(form.get('page'));
+                const pages = Math.max(1, Math.ceil(page.total / page.pageSize));
+                if (Number.isInteger(target) && target >= 1 && target <= pages) load({ ...search, page: target });
+              }}>
+                <Input aria-label={t('pageNumber')} className="w-20" type="number" name="page" min={1} max={Math.max(1, Math.ceil(page.total / page.pageSize))} defaultValue={page.page} />
+                <Button type="submit" variant="outline">{t('goToPage')}</Button>
+              </form>
               <Button variant="outline" disabled={page.page * page.pageSize >= page.total} onClick={() => load({ ...search, page: page.page + 1 })}>{t('next')}</Button>
             </div>
           </div>

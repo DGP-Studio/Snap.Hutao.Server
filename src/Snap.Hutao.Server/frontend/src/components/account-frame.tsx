@@ -16,7 +16,7 @@ const SessionContext = createContext<Session | null>(null);
 
 const accountLinks = [
   ['overview', LayoutDashboard], ['redeem', KeyRound], ['gacha', CloudDownload],
-  ['license', FileCheck2],
+  ['license', FileCheck2], ['profile', UserRound],
 ] as const;
 
 const maintainerLinks = [

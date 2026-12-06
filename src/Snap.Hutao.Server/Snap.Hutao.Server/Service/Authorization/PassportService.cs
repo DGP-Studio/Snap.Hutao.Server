@@ -52,7 +52,7 @@ public sealed class PassportService
             return new(false, "邮箱已被注册", ServerKeys.ServerPassportServiceEmailHasRegistered);
         }
 
-        HutaoUser newUser = new() { UserName = passport.UserName };
+        HutaoUser newUser = new() { UserName = passport.UserName, Email = passport.UserName, EmailConfirmed = true };
         IdentityResult result = await userManager.CreateAsync(newUser, passport.Password).ConfigureAwait(false);
 
         if (!result.Succeeded)
@@ -81,37 +81,36 @@ public sealed class PassportService
 
     public async Task<PassportResult> ResetPasswordAsync(Passport passport, DeviceInfo? deviceInfo)
     {
-        if (await userManager.FindByNameAsync(passport.UserName).ConfigureAwait(false) is { } user)
+        string? normalizedName = userManager.NormalizeName(passport.UserName);
+        int? userId = await appDbContext.Users.Where(candidate => candidate.NormalizedUserName == normalizedName)
+            .Select(candidate => (int?)candidate.Id).SingleOrDefaultAsync().ConfigureAwait(false);
+        if (userId is null)
         {
-            if (await userManager.CheckPasswordAsync(user, passport.Password).ConfigureAwait(false))
-            {
-                return new(false, "新密码不能与旧密码相同", ServerKeys.ServerPassportResetPasswordTheSamePassword);
-            }
-
-            using var transaction = await appDbContext.Database.BeginTransactionAsync().ConfigureAwait(false);
-            if (await userManager.HasPasswordAsync(user).ConfigureAwait(false) &&
-                !(await userManager.RemovePasswordAsync(user).ConfigureAwait(false)).Succeeded)
-            {
-                return new(false, "密码更新失败", ServerKeys.ServerPassportServiceInternalException);
-            }
-
-            IdentityResult result = await userManager.AddPasswordAsync(user, passport.Password).ConfigureAwait(false);
-            if (!result.Succeeded)
-            {
-                string message = string.Join(Environment.NewLine, result.Errors.Select(error => error.Description));
-                return new(false, message, ServerKeys.ServerPassportServiceInternalException);
-            }
-
-            await appDbContext.OAuthBindIdentities
-                .Where(binding => binding.UserId == user.Id && binding.ProviderKind == OAuthProviderKind.Github)
-                .ExecuteDeleteAsync().ConfigureAwait(false);
-            await RevokeAllUserTokensAsync(user.Id).ConfigureAwait(false);
-            TokenResponse tokenResponse = await CreateTokenResponseAsync(user, deviceInfo).ConfigureAwait(false);
-            await transaction.CommitAsync().ConfigureAwait(false);
-            return new(true, "新密码设置成功", ServerKeys.ServerPassportResetPasswordSucceed, tokenResponse);
+            return new(false, "该邮箱尚未注册", ServerKeys.ServerPassportServiceEmailHasNotRegistered);
         }
 
-        return new(false, "该邮箱尚未注册", ServerKeys.ServerPassportServiceEmailHasNotRegistered);
+        using var transaction = await appDbContext.Database.BeginTransactionAsync().ConfigureAwait(false);
+        HutaoUser? user = await LoadAccountForUpdateAsync(userId.Value).ConfigureAwait(false);
+        if (user is null || !string.Equals(user.NormalizedUserName, normalizedName, StringComparison.Ordinal))
+        {
+            return new(false, "该邮箱尚未注册", ServerKeys.ServerPassportServiceEmailHasNotRegistered);
+        }
+
+        if (await userManager.CheckPasswordAsync(user, passport.Password).ConfigureAwait(false))
+        {
+            return new(false, "新密码不能与旧密码相同", ServerKeys.ServerPassportResetPasswordTheSamePassword);
+        }
+
+        IdentityResult result = await ChangePasswordAsync(user, passport.Password, currentPassword: null, mailboxVerified: true).ConfigureAwait(false);
+        if (!result.Succeeded)
+        {
+            string message = string.Join(Environment.NewLine, result.Errors.Select(error => error.Description));
+            return new(false, message, ServerKeys.ServerPassportServiceInternalException);
+        }
+
+        TokenResponse tokenResponse = await CreateTokenResponseAsync(user, deviceInfo).ConfigureAwait(false);
+        await transaction.CommitAsync().ConfigureAwait(false);
+        return new(true, "新密码设置成功", ServerKeys.ServerPassportResetPasswordSucceed, tokenResponse);
     }
 
     public async Task<PassportResult> ResetUsernameAsync(Passport passport, DeviceInfo? deviceInfo)
@@ -125,26 +124,20 @@ public sealed class PassportService
         }
 
         using var transaction = await appDbContext.Database.BeginTransactionAsync().ConfigureAwait(false);
-        await appDbContext.LockAccountAsync(userId.Value).ConfigureAwait(false);
+        HutaoUser? user = await LoadAccountForUpdateAsync(userId.Value).ConfigureAwait(false);
         if (await userManager.FindByNameAsync(passport.NewUserName).ConfigureAwait(false) is not null)
         {
             return new(false, "邮箱已被注册", ServerKeys.ServerPassportServiceEmailHasRegistered);
         }
 
-        HutaoUser? user = await appDbContext.Users.SingleOrDefaultAsync(candidate => candidate.Id == userId.Value).ConfigureAwait(false);
         if (user is null || !string.Equals(user.NormalizedUserName, normalizedName, StringComparison.Ordinal))
         {
             return new(false, "该邮箱尚未注册", ServerKeys.ServerPassportServiceEmailHasNotRegistered);
         }
 
-        if (!(await userManager.SetUserNameAsync(user, passport.NewUserName).ConfigureAwait(false)).Succeeded)
+        if (!(await ChangeEmailAsync(user, passport.NewUserName).ConfigureAwait(false)).Succeeded)
         {
             return new(false, "邮箱修改失败", ServerKeys.ServerPassportServiceInternalException);
-        }
-
-        if (!await appDbContext.RegistrationRecords.AnyAsync(record => record.UserName == passport.NewUserName).ConfigureAwait(false))
-        {
-            await appDbContext.RegistrationRecords.AddAndSaveAsync(new() { UserName = passport.NewUserName }).ConfigureAwait(false);
         }
 
         TokenResponse tokenResponse = await CreateTokenResponseAsync(user, deviceInfo).ConfigureAwait(false);
@@ -279,6 +272,76 @@ public sealed class PassportService
         return stamp is null ? null : HashCredentialStamp(stamp);
     }
 
+    internal async Task<HutaoUser?> LoadAccountForUpdateAsync(int userId)
+    {
+        await appDbContext.LockAccountAsync(userId).ConfigureAwait(false);
+        if (appDbContext.Users.Local.FirstOrDefault(user => user.Id == userId) is { } tracked)
+        {
+            var entry = appDbContext.Entry(tracked);
+            await entry.ReloadAsync().ConfigureAwait(false);
+            return entry.State == EntityState.Detached ? null : tracked;
+        }
+
+        return await appDbContext.Users.SingleOrDefaultAsync(user => user.Id == userId).ConfigureAwait(false);
+    }
+
+    internal async Task<IdentityResult> ChangePasswordAsync(HutaoUser user, string newPassword, string? currentPassword, bool mailboxVerified)
+    {
+        if (mailboxVerified)
+        {
+            MarkEmailVerified(user, user.UserName!);
+        }
+
+        IdentityResult result;
+        if (currentPassword is not null)
+        {
+            result = await userManager.ChangePasswordAsync(user, currentPassword, newPassword).ConfigureAwait(false);
+        }
+        else
+        {
+            if (user.PasswordHash is not null)
+            {
+                result = await userManager.RemovePasswordAsync(user).ConfigureAwait(false);
+                if (!result.Succeeded)
+                {
+                    return result;
+                }
+            }
+
+            result = await userManager.AddPasswordAsync(user, newPassword).ConfigureAwait(false);
+        }
+
+        if (result.Succeeded)
+        {
+            await RevokeAllUserTokensAsync(user.Id).ConfigureAwait(false);
+        }
+
+        return result;
+    }
+
+    internal async Task<IdentityResult> ChangeEmailAsync(HutaoUser user, string email)
+    {
+        MarkEmailVerified(user, email);
+        IdentityResult result = await userManager.SetUserNameAsync(user, email).ConfigureAwait(false);
+        if (result.Succeeded)
+        {
+            if (!await appDbContext.RegistrationRecords.AnyAsync(record => record.UserName == email).ConfigureAwait(false))
+            {
+                await appDbContext.RegistrationRecords.AddAndSaveAsync(new() { UserName = email }).ConfigureAwait(false);
+            }
+
+            await RevokeAllUserTokensAsync(user.Id).ConfigureAwait(false);
+        }
+
+        return result;
+    }
+
+    internal Task<IdentityResult> ConfirmEmailAsync(HutaoUser user)
+    {
+        MarkEmailVerified(user, user.UserName!);
+        return userManager.UpdateAsync(user);
+    }
+
     internal async Task<bool> RegisterGithubAsync(string email, OAuthBindIdentity binding)
     {
         using var transaction = await appDbContext.Database.BeginTransactionAsync().ConfigureAwait(false);
@@ -308,6 +371,12 @@ public sealed class PassportService
     private static string HashCredentialStamp(string stamp)
     {
         return Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(stamp)));
+    }
+
+    private static void MarkEmailVerified(HutaoUser user, string email)
+    {
+        user.Email = email;
+        user.EmailConfirmed = true;
     }
 
     private static unsafe string GenerateRefreshToken()

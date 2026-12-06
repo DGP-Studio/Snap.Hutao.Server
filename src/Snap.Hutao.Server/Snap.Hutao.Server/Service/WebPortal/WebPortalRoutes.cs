@@ -8,6 +8,7 @@ public static class WebPortalRoutes
     private static readonly FrozenSet<string> AccountPages = new[]
     {
         "account/",
+        "account/profile/",
         "account/redeem/",
         "account/gacha-export/",
         "account/developer-license/",

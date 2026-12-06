@@ -14,7 +14,7 @@
 - 修改 `.env` 后，执行 `docker compose config --quiet` 验证语法，再执行 `docker compose up -d --no-deps --no-build --force-recreate homa-server` 使配置生效。含有美元符号、反斜杠或换行的值请按 Compose 的 `env_file` 语法引用，并检查实际解析结果，避免把配置值写入日志。
 - 网站要求 HTTPS。由反向代理终止 TLS 时，以 `App__WebPortal__TrustedProxies__0` 等配置入口 IP 或 CIDR，入口覆盖 `X-Forwarded-Proto` 和 `X-Real-IP`。GitHub 网页登录复用同一站点的 `/OAuth/Callback/GitHub` 回调。
 - 网页会话和 GitHub 授权挑战复用 `App__RedisAddress` 的 Redis DB 15，要求 Redis 6.2 或以上版本。设置 `App__GachaWebExport__Enabled=true` 开启登录后的网页导出。旧邮箱验证码导出及开发者许可审批继续使用 SMTP。
-- 维护者可在侧栏的「维护者工具」中打开「Turnstile 验证」，配置 Site Key、Secret Key、允许域名和总开关。验证覆盖网页密码登录、GitHub 登录发起以及旧匿名提交，登录后的账号功能使用会话与 CSRF。部署时应用 `AddTurnstileSettings` 迁移，并保留 Data Protection 密钥卷。
+- 维护者可在侧栏的「维护者工具」中打开「Turnstile 验证」，配置 Site Key、Secret Key、允许域名和总开关。验证覆盖网页密码登录、网页找回密码发码以及旧匿名提交。登录后的账号功能使用会话与 CSRF。部署时应用 `AddTurnstileSettings` 迁移，并保留 Data Protection 密钥卷。
 - 尚未保存后台策略的部署默认开启 Turnstile。首次安装可先注入 Widget 配置，或显式设置 `App__Turnstile__Enabled=false` 后登录后台配置。后台保存的开关优先于部署默认值。
 - 默认使用 Node 24 构建。部署环境可设置 `HUTAO_FRONTEND_NODE_IMAGE`，从可访问的镜像源选择兼容的 Node 镜像。
 
@@ -22,7 +22,14 @@
 
 - 在 `src/Snap.Hutao.Server/frontend` 执行 `npm ci`、`npm run translations`、`npm run lint`、`npm run typecheck` 和 `npm run build`。中英文文案保存在 `messages`，仓库根目录提供 `crowdin.yml`。
 - 前端构建后，在测试项目的 `browser` 目录执行 `npm ci`、`npx playwright install chromium` 和 `npm test`。测试在 Chromium 中运行并模拟网站 API 与 Turnstile，截图保存到 `output/playwright`。
-- 发布前在隔离 HTTPS 站点，用测试 GitHub App、Turnstile 和邮件配置完成登录、许可申请、兑换、导出以及胡桃客户端重新导入。网页支持现有胡桃通行证，注册、找回密码和 GitHub 绑定管理通过胡桃客户端处理。
+- 发布前在隔离 HTTPS 站点，用测试 GitHub App、Turnstile 和邮件配置完成登录、个人中心、找回密码、许可申请、兑换、导出以及胡桃客户端重新导入。注册和 GitHub 绑定管理使用胡桃客户端。
+
+## 个人中心与找回密码
+
+- 登录后在「个人中心」查看当前登录邮箱、验证状态、密码和 GitHub 绑定。历史账号缺少当前邮箱的验证记录时可继续登录和使用服务。可通过验证码验证当前邮箱。已设置密码的用户通过原密码更新密码，仅使用 GitHub 登录的用户可通过邮箱验证码首次设置密码。
+- 自助换绑须验证当前邮箱和新邮箱。无法访问当前邮箱的普通账号可联系维护者协助恢复。换绑保留原通行证 ID、数据、权益和 GitHub 绑定。
+- 首页「忘记密码」通过当前登录邮箱收取验证码。网页和新服务端的旧版桌面接口均保留 GitHub 绑定。更换邮箱或密码后，原网页会话失效，原桌面刷新令牌撤销，已发出的访问令牌按原有效期失效。
+- 网页验证码复用 SMTP 和 Redis DB 15，有效期 10 分钟，重发间隔 60 秒。匿名找回密码发码使用 Turnstile 的 `web_password_reset` action。注册和未注册地址的发码结果一致。此功能无需新增数据库迁移。升级全部实例后，旧版桌面接口的找回行为才会统一保留 GitHub 绑定。
 
 ## 后台用户管理
 

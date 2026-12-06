@@ -76,12 +76,7 @@ public sealed class PassportVerificationService : IPassportRegistrationVerificat
     public Task InvalidateEmailCodesAsync(string oldNormalizedName, string newNormalizedName)
     {
         IDatabase db = redis.GetDatabase(15);
-        string[] purposes = [ResetPassword, CancelRegistration, Registration, ResetUserName, ResetUserNameNew];
-        RedisKey[] keys = [.. from address in new[] { oldNormalizedName, newNormalizedName }
-                           from purpose in purposes
-                           from suffix in new[] { string.Empty, ".regenerate" }
-                           select (RedisKey)$"{address}.{purpose}{suffix}"];
-        return db.KeyDeleteAsync(keys);
+        return db.KeyDeleteAsync(GetEmailCodeKeys(oldNormalizedName, newNormalizedName));
     }
 
     public bool TryValidateVerifyCode(string normalizedUserName, string key, string code)
@@ -92,6 +87,15 @@ public sealed class PassportVerificationService : IPassportRegistrationVerificat
     public Task<bool> TryConsumeRegistrationCodeAsync(string normalizedUserName, string code)
     {
         return ConsumeCode(normalizedUserName, Registration, code).ExecuteAsync();
+    }
+
+    internal static RedisKey[] GetEmailCodeKeys(string oldNormalizedName, string newNormalizedName)
+    {
+        string[] purposes = [ResetPassword, CancelRegistration, Registration, ResetUserName, ResetUserNameNew];
+        return [.. from address in new[] { oldNormalizedName, newNormalizedName }
+                    from purpose in purposes
+                    from suffix in new[] { string.Empty, ".regenerate" }
+                    select (RedisKey)$"{address}.{purpose}{suffix}"];
     }
 
     private ITransaction ConsumeCode(string normalizedUserName, string key, string code)
