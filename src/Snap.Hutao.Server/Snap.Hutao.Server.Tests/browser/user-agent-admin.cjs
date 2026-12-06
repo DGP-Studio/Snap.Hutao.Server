@@ -17,7 +17,14 @@ async function run() {
     const reviewedRevision = '00000000-0000-0000-0000-000000000001';
     const currentRevision = '00000000-0000-0000-0000-000000000002';
     const conflict = '策略已更新，请核对当前规则后重新确认开关。';
-    let policy = { enabled: false, revision: reviewedRevision, rules: [{ Id: 'rule', ClientName: 'Snap Hutao', Mode: 'Any' }] };
+    const backup = 'GET /GachaLog/Entries';
+    const statistics = 'GET /GachaLog/Statistics/CurrentEventStatistics';
+    let policy = {
+        enabled: false,
+        revision: reviewedRevision,
+        rules: [{ Id: 'rule', ClientName: 'Snap Hutao', Mode: 'Any' }],
+        endpoints: [{ id: backup, enabled: true }, { id: statistics, enabled: false }],
+    };
     const writes = [];
     const browser = await chromium.launch();
     try {
@@ -30,18 +37,20 @@ async function run() {
             }
             if (url === api) return route.fulfill({ json: policy });
             if (url === `${api}/antiforgery`) return route.fulfill({ json: { token: 'fixture-form-token' } });
-            if (url === `${api}/settings` && request.method() === 'PUT') {
+            if ([`${api}/settings`, `${api}/endpoints`].includes(url) && request.method() === 'PUT') {
                 const write = request.postDataJSON();
                 writes.push(write);
                 if (write.Revision !== policy.revision) return route.fulfill({ status: 409, json: { message: conflict } });
-                policy = { ...policy, enabled: write.Enabled, revision: '00000000-0000-0000-0000-000000000003' };
+                if (url === `${api}/settings`) policy.enabled = write.Enabled;
+                else policy.endpoints.find(endpoint => endpoint.id === write.EndpointId).enabled = write.Enabled;
+                policy.revision = `00000000-0000-0000-0000-00000000000${writes.length + 1}`;
                 return route.fulfill({ status: 204 });
             }
             return route.fulfill({ status: 404 });
         });
         await page.goto(`${origin}/admin/user-agent.html`);
         await page.getByRole('cell', { name: 'Snap Hutao', exact: true }).waitFor();
-        policy = { enabled: false, revision: currentRevision, rules: [] };
+        policy = { ...policy, enabled: false, revision: currentRevision, rules: [] };
         await page.getByRole('button', { name: '开启校验' }).click();
         await page.getByText(conflict, { exact: true }).waitFor();
         await page.getByText('暂无允许规则。', { exact: true }).waitFor();
@@ -55,12 +64,24 @@ async function run() {
         });
         await page.getByRole('button', { name: '开启校验' }).click();
         assert.match(await confirmation, /允许名单为空/);
-        await page.getByText('已开启', { exact: true }).waitFor();
+        await page.getByRole('button', { name: '关闭校验' }).waitFor();
         assert.deepEqual(writes, [
             { Enabled: true, Revision: reviewedRevision },
             { Enabled: true, Revision: currentRevision },
         ]);
         console.log('PASS user-agent admin refreshes a stale rule list and requires fresh confirmation');
+
+        const backupSwitch = page.getByRole('switch', { name: backup });
+        const statisticsSwitch = page.getByRole('switch', { name: statistics });
+        await page.getByRole('searchbox', { name: '搜索接口' }).fill('/Entries');
+        assert.equal(await statisticsSwitch.count(), 0);
+        await backupSwitch.click();
+        await page.getByRole('switch', { name: backup, checked: false }).waitFor();
+        assert.deepEqual(writes[2], { EndpointId: backup, Enabled: false, Revision: '00000000-0000-0000-0000-000000000003' });
+        await page.getByRole('searchbox', { name: '搜索接口' }).clear();
+        assert.equal(await statisticsSwitch.getAttribute('aria-checked'), 'false');
+        assert.equal(policy.enabled, true);
+        console.log('PASS user-agent admin filters routes and updates one endpoint at a time');
     } finally {
         await browser.close();
     }

@@ -5,6 +5,7 @@ using Microsoft.AspNetCore.Antiforgery;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Cors;
 using Microsoft.AspNetCore.RateLimiting;
+using Microsoft.AspNetCore.Routing;
 using Snap.Hutao.Server.Controller.Filter;
 using Snap.Hutao.Server.Model.ClientUserAgent;
 using Snap.Hutao.Server.Model.Entity;
@@ -25,11 +26,13 @@ public sealed class ClientUserAgentAdminController : ControllerBase
 {
     private readonly ClientUserAgentService policyService;
     private readonly UserManager<HutaoUser> users;
+    private readonly EndpointDataSource endpoints;
 
-    public ClientUserAgentAdminController(ClientUserAgentService policyService, UserManager<HutaoUser> users)
+    public ClientUserAgentAdminController(ClientUserAgentService policyService, UserManager<HutaoUser> users, EndpointDataSource endpoints)
     {
         this.policyService = policyService;
         this.users = users;
+        this.endpoints = endpoints;
     }
 
     [AllowAnonymous]
@@ -72,7 +75,7 @@ public sealed class ClientUserAgentAdminController : ControllerBase
     }
 
     [HttpGet]
-    [SwaggerOperation(Summary = "查看 UA 校验状态与允许规则", Description = "使用后台会话 Cookie 查询校验开关和现有规则。")]
+    [SwaggerOperation(Summary = "查看 UA 校验状态与允许规则", Description = "使用后台会话 Cookie 查询总开关、每个受管接口的 ID 和开关、当前修订号及现有规则。")]
     public async Task<IActionResult> GetPolicyAsync(CancellationToken cancellationToken)
     {
         if (await policyService.ReadPolicyAsync(cancellationToken).ConfigureAwait(false) is not { } policy)
@@ -80,11 +83,14 @@ public sealed class ClientUserAgentAdminController : ControllerBase
             return ClientUserAgentService.PolicyUnavailable(HttpContext);
         }
 
-        return Ok(new { enabled = policy.Enabled, revision = policy.Revision, rules = ClientUserAgentService.ReadRules(policy) });
+        HashSet<string>? enabledEndpoints = ClientUserAgentService.ReadEnabledEndpoints(policy);
+        var endpointSettings = ClientUserAgentEndpoints.List(endpoints).OrderBy(endpoint => endpoint.Id[(endpoint.Id.IndexOf(' ') + 1)..], StringComparer.OrdinalIgnoreCase)
+            .Select(endpoint => new { id = endpoint.Id, enabled = enabledEndpoints?.Contains(endpoint.Id) != false, desktopBranchOnly = endpoint.DesktopBranchOnly });
+        return Ok(new { enabled = policy.Enabled, revision = policy.Revision, endpoints = endpointSettings, rules = ClientUserAgentService.ReadRules(policy) });
     }
 
     [HttpPut("settings")]
-    [SwaggerOperation(Summary = "设置桌面 UA 校验开关", Description = "提交 Enabled 和查询策略时收到的 Revision，附上后台会话和 X-Hutao-CSRF。如果策略已更新，服务器返回 409，请重新查询并核对规则。开启后空名单会拒绝所有受管桌面请求。")]
+    [SwaggerOperation(Summary = "设置桌面 UA 校验总开关", Description = "提交 Enabled 和查询策略时收到的 Revision，附上后台会话和 X-Hutao-CSRF。如果策略已更新，服务器返回 409，请重新查询并核对规则。总开关开启时，仅开启了校验的接口会检查 UA。")]
     public async Task<IActionResult> SetEnabledAsync([FromBody] ClientUserAgentSettings settings, CancellationToken cancellationToken)
     {
         if (await policyService.ReadPolicyAsync(cancellationToken).ConfigureAwait(false) is not { } policy)
@@ -98,6 +104,41 @@ public sealed class ClientUserAgentAdminController : ControllerBase
         }
 
         policy.Enabled = settings.Enabled.GetValueOrDefault();
+        return await SaveAsync(policy, ClientUserAgentService.ReadRules(policy), cancellationToken).ConfigureAwait(false);
+    }
+
+    [HttpPut("endpoints")]
+    [SwaggerOperation(Summary = "设置单个桌面接口的 UA 校验开关", Description = "提交查询策略时返回的 EndpointId 和 Revision，以及该接口的 Enabled 状态。使用后台会话和 X-Hutao-CSRF。收到 409 时重新查询并核对策略后提交。")]
+    public async Task<IActionResult> SetEndpointAsync([FromBody] ClientUserAgentEndpointSettings settings, CancellationToken cancellationToken)
+    {
+        if (await policyService.ReadPolicyAsync(cancellationToken).ConfigureAwait(false) is not { } policy)
+        {
+            return ClientUserAgentService.PolicyUnavailable(HttpContext);
+        }
+
+        if (settings.Revision != policy.Revision)
+        {
+            return Conflict(new { message = "策略已更新，请核对当前规则后重新确认开关。" });
+        }
+
+        string[] ids = ClientUserAgentEndpoints.List(endpoints).Select(endpoint => endpoint.Id).ToArray();
+        string? id = ids.FirstOrDefault(id => string.Equals(id, settings.EndpointId, StringComparison.OrdinalIgnoreCase));
+        if (id is null)
+        {
+            return BadRequest(new { message = "该接口无法配置桌面 UA 校验。" });
+        }
+
+        HashSet<string> enabledEndpoints = ClientUserAgentService.ReadEnabledEndpoints(policy) ?? new(ids, StringComparer.OrdinalIgnoreCase);
+        if (settings.Enabled == true)
+        {
+            enabledEndpoints.Add(id);
+        }
+        else
+        {
+            enabledEndpoints.Remove(id);
+        }
+
+        policy.EnabledEndpointsJson = JsonSerializer.Serialize(enabledEndpoints.Order(StringComparer.OrdinalIgnoreCase));
         return await SaveAsync(policy, ClientUserAgentService.ReadRules(policy), cancellationToken).ConfigureAwait(false);
     }
 

@@ -35,7 +35,7 @@
         <div id="workspace" hidden>
             <section class="panel policy" aria-labelledby="policy-title">
                 <div>
-                    <h2 id="policy-title">桌面 UA 校验</h2>
+                    <h2 id="policy-title">桌面 UA 校验总开关</h2>
                     <p id="policy-detail"></p>
                 </div>
                 <div class="policy-actions">
@@ -53,6 +53,19 @@
                     <table>
                         <thead><tr><th scope="col">客户端名称</th><th scope="col">允许版本</th><th scope="col">操作</th></tr></thead>
                         <tbody id="rules-body"></tbody>
+                    </table>
+                </div>
+            </section>
+            <section class="panel rules endpoint-panel" aria-labelledby="endpoints-title">
+                <header class="section-header">
+                    <h2 id="endpoints-title">接口校验</h2>
+                    <input type="search" id="endpoint-search" aria-label="搜索接口" placeholder="按方法或路径搜索">
+                </header>
+                <p id="endpoints-empty" class="empty" hidden>没有匹配的接口。</p>
+                <div id="endpoint-table" class="table-wrap">
+                    <table>
+                        <thead><tr><th scope="col">接口</th><th scope="col">校验开关</th></tr></thead>
+                        <tbody id="endpoints-body"></tbody>
                     </table>
                 </div>
             </section>

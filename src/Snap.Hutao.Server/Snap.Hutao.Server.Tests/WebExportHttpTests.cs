@@ -48,6 +48,7 @@ public sealed class WebExportHttpTests
         using TestServer server = CreateServer(environment);
         using HttpClient client = server.CreateClient();
         client.DefaultRequestHeaders.Authorization = new("Bearer", PassportToken(1));
+        client.DefaultRequestHeaders.TryAddWithoutValidation("User-Agent", "Snap Hutao/1.17.1.0");
         using HttpResponseMessage entries = await client.GetAsync("/GachaLog/Entries");
         Assert.Equal(HttpStatusCode.OK, entries.StatusCode);
         JsonElement list = (await ReadAsync(entries)).GetProperty("data");
@@ -77,6 +78,7 @@ public sealed class WebExportHttpTests
         using TestServer server = CreateServer(environment);
         using HttpClient client = server.CreateClient();
         client.DefaultRequestHeaders.Authorization = new("Bearer", PassportToken(1));
+        client.DefaultRequestHeaders.TryAddWithoutValidation("User-Agent", "Snap Hutao/1.17.1.0");
         const long newId = 9007199254741001L;
         using HttpResponseMessage upload = await client.PostAsJsonAsync("/GachaLog/Upload", new
         {
@@ -101,6 +103,7 @@ public sealed class WebExportHttpTests
         string webToken = ExportSecurity.CreateToken();
         await environment.Store.SaveSessionAsync(ExportSecurity.Hash(webToken), environment.Identity);
         client.DefaultRequestHeaders.Add(ExportSecurity.TokenHeader, webToken);
+        client.DefaultRequestHeaders.TryAddWithoutValidation("User-Agent", "Snap Hutao/1.17.1.0");
         using HttpResponseMessage anonymousEntries = await client.GetAsync("/GachaLog/Entries");
         using HttpResponseMessage anonymousDownload = await client.PostAsJsonAsync("/GachaLog/Retrieve", RetrieveAll("100000001"));
         Assert.Equal((int)ReturnCode.LoginFail, (await ReadAsync(anonymousEntries)).GetProperty("retcode").GetInt32());

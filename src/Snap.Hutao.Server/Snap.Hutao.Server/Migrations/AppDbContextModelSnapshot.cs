@@ -13,7 +13,7 @@ namespace Snap.Hutao.Server.Migrations
     [DbContext(typeof(AppDbContext))]
     partial class AppDbContextModelSnapshot : ModelSnapshot
     {
-        public override string LastMigrationId => "20261205184242_AddClientUserAgentPolicy";
+        public override string LastMigrationId => "20261206045204_ConfigureClientUserAgentEndpoints";
 
         protected override void BuildModel(ModelBuilder modelBuilder)
         {
@@ -263,6 +263,9 @@ namespace Snap.Hutao.Server.Migrations
                     b.Property<bool>("Enabled")
                         .HasColumnType("tinyint(1)");
 
+                    b.Property<string>("EnabledEndpointsJson")
+                        .HasColumnType("longtext");
+
                     b.Property<Guid>("Revision")
                         .IsConcurrencyToken()
                         .HasColumnType("char(36)");
@@ -279,9 +282,10 @@ namespace Snap.Hutao.Server.Migrations
                         new
                         {
                             Id = 1,
-                            Enabled = false,
-                            Revision = new Guid("00000000-0000-0000-0000-000000000000"),
-                            RulesJson = "[]"
+                            Enabled = true,
+                            EnabledEndpointsJson = "[\"GET /GachaLog/Delete\",\"GET /GachaLog/EndIds\",\"GET /GachaLog/Entries\",\"GET /GachaLog/LimitedRetrieve\",\"POST /GachaLog/Retrieve\",\"POST /GachaLog/Upload\"]",
+                            Revision = new Guid("a5c6929a-2115-4649-86d4-c2007ac03f2e"),
+                            RulesJson = "[{\"Id\":\"298a7384-79dc-40ab-a707-90b825101df8\",\"ClientName\":\"Snap Hutao\",\"Mode\":\"Any\"}]"
                         });
                 });
 

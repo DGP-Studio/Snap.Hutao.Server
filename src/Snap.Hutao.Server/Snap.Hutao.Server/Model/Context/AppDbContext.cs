@@ -99,6 +99,13 @@ public sealed class AppDbContext : IdentityDbContext<HutaoUser, IdentityRole<int
     {
         base.OnModelCreating(modelBuilder);
         modelBuilder.ApplyConfiguration(new EntityFloorConfiguration());
-        modelBuilder.Entity<ClientUserAgentPolicy>().HasData(new ClientUserAgentPolicy { Id = ClientUserAgentPolicy.PolicyId });
+        modelBuilder.Entity<ClientUserAgentPolicy>().HasData(new ClientUserAgentPolicy
+        {
+            Id = ClientUserAgentPolicy.PolicyId,
+            Enabled = true,
+            RulesJson = ClientUserAgentPolicy.InitialRules,
+            EnabledEndpointsJson = ClientUserAgentPolicy.InitialBackupEndpoints,
+            Revision = ClientUserAgentPolicy.InitialRevision,
+        });
     }
 }

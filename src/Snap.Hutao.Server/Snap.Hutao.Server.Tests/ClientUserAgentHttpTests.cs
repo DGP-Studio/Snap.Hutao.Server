@@ -12,6 +12,7 @@ using Microsoft.AspNetCore.Mvc.Infrastructure;
 using Microsoft.AspNetCore.TestHost;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.IdentityModel.Tokens;
 using Snap.Hutao.Server.Controller;
 using Snap.Hutao.Server.Controller.Filter;
 using Snap.Hutao.Server.Core;
@@ -24,8 +25,11 @@ using Snap.Hutao.Server.Service.Authorization;
 using Snap.Hutao.Server.Service.ClientUserAgent;
 using Snap.Hutao.Server.Service.GachaLog;
 using System.Data.Common;
+using System.IdentityModel.Tokens.Jwt;
 using System.Net;
 using System.Net.Http.Json;
+using System.Security.Claims;
+using System.Text;
 using System.Text.Json;
 using Xunit;
 
@@ -37,11 +41,13 @@ public sealed class ClientUserAgentHttpTests
     private const string Password = "FixturePassword1!";
     private const string Api = ClientUserAgentAdminAuthentication.ApiPath;
     private const string GachaStatistics = "/GachaLog/Statistics/CurrentEventStatistics";
+    private static readonly SymmetricSecurityKey SigningKey = new(Encoding.UTF8.GetBytes("Synthetic UA endpoint policy signing fixture"));
 
     [Fact]
     public async Task MaintainerCanManageRulesAndRecoverFromAnEnabledEmptyList()
     {
         using ExportTestEnvironment environment = new();
+        SetUpLegacyDisabledPolicy(environment);
         await using WebApplication app = await CreateServerAsync(environment);
         TestServer server = app.GetTestServer();
         using (IServiceScope scope = app.Services.CreateScope())
@@ -122,6 +128,7 @@ public sealed class ClientUserAgentHttpTests
     public async Task EnablingRequiresTheRevisionOfTheReviewedRules()
     {
         using ExportTestEnvironment environment = new();
+        SetUpLegacyDisabledPolicy(environment);
         await using WebApplication app = await CreateServerAsync(environment);
         using AdminSession editor = await SignInMaintainerAsync(app);
         using AdminSession reviewer = new(app.GetTestServer());
@@ -145,6 +152,51 @@ public sealed class ClientUserAgentHttpTests
         using HttpResponseMessage confirmed = await reviewer.WriteAsync(HttpMethod.Put, "/settings", new { Enabled = true, Revision = current.GetProperty("revision").GetGuid() });
         Assert.Equal(HttpStatusCode.NoContent, confirmed.StatusCode);
         Assert.True((await ReadPolicyAsync(reviewer)).GetProperty("enabled").GetBoolean());
+    }
+
+    [Fact]
+    public async Task OnlyBackupEndpointsAreEnabledByDefaultAndCanBeToggledIndependently()
+    {
+        using ExportTestEnvironment environment = new();
+        await using WebApplication app = await CreateServerAsync(environment);
+        using AdminSession admin = await SignInMaintainerAsync(app);
+        JsonElement current = await ReadPolicyAsync(admin);
+        Assert.True(current.GetProperty("enabled").GetBoolean());
+        Assert.Equal("Snap Hutao", current.GetProperty("rules")[0].GetProperty("ClientName").GetString());
+        JsonElement[] endpoints = current.GetProperty("endpoints").EnumerateArray().ToArray();
+        string[] enabled = endpoints.Where(endpoint => endpoint.GetProperty("enabled").GetBoolean()).Select(endpoint => endpoint.GetProperty("id").GetString()!).Order().ToArray();
+        Assert.Equal(new[] { "GET /GachaLog/Delete", "GET /GachaLog/EndIds", "GET /GachaLog/Entries", "GET /GachaLog/LimitedRetrieve", "POST /GachaLog/Retrieve", "POST /GachaLog/Upload" }, enabled);
+        Assert.True(Assert.Single(endpoints, endpoint => endpoint.GetProperty("id").GetString() == "POST /Redeem/Use").GetProperty("desktopBranchOnly").GetBoolean());
+        Assert.DoesNotContain(endpoints, endpoint => endpoint.GetProperty("id").GetString() is "GET /GachaLog/WebExport/Config" or "POST /Passport/v2/RevokeAllTokens");
+
+        using HttpClient desktop = app.GetTestClient();
+        JwtSecurityToken credential = new(claims: [new Claim(PassportClaimTypes.UserId, "1")], expires: DateTime.UtcNow.AddMinutes(5), signingCredentials: new(SigningKey, SecurityAlgorithms.HmacSha256));
+        desktop.DefaultRequestHeaders.Authorization = new("Bearer", new JwtSecurityTokenHandler().WriteToken(credential));
+        using HttpResponseMessage guarded = await desktop.GetAsync("/GachaLog/Entries");
+        Assert.Equal(ReturnCode.ClientUserAgentNotAllowed, await ReadCodeAsync(guarded));
+        using HttpResponseMessage allowed = await DesktopRequestAsync(desktop, HttpMethod.Get, "/GachaLog/Entries", "Snap Hutao/1.17.1.0");
+        Assert.Equal(ReturnCode.Success, await ReadCodeAsync(allowed));
+        using HttpResponseMessage statistics = await desktop.GetAsync(GachaStatistics);
+        Assert.Equal(ReturnCode.Success, await ReadCodeAsync(statistics));
+
+        Guid revision = current.GetProperty("revision").GetGuid();
+        using HttpResponseMessage invalid = await admin.WriteAsync(HttpMethod.Put, "/endpoints", new { EndpointId = "POST /Passport/v2/RevokeAllTokens", Enabled = true, Revision = revision });
+        Assert.Equal(HttpStatusCode.BadRequest, invalid.StatusCode);
+        using HttpResponseMessage disabled = await admin.WriteAsync(HttpMethod.Put, "/endpoints", new { EndpointId = "GET /GachaLog/Entries", Enabled = false, Revision = revision });
+        Assert.Equal(HttpStatusCode.NoContent, disabled.StatusCode);
+        using HttpResponseMessage disabledEntries = await desktop.GetAsync("/GachaLog/Entries");
+        Assert.Equal(ReturnCode.Success, await ReadCodeAsync(disabledEntries));
+        using HttpResponseMessage retrieve = await desktop.PostAsJsonAsync("/GachaLog/Retrieve", new { });
+        Assert.Equal(ReturnCode.ClientUserAgentNotAllowed, await ReadCodeAsync(retrieve));
+
+        const string statsId = "GET " + GachaStatistics;
+        using HttpResponseMessage stale = await admin.WriteAsync(HttpMethod.Put, "/endpoints", new { EndpointId = statsId, Enabled = true, Revision = revision });
+        Assert.Equal(HttpStatusCode.Conflict, stale.StatusCode);
+        revision = (await ReadPolicyAsync(admin)).GetProperty("revision").GetGuid();
+        using HttpResponseMessage enabledStatistics = await admin.WriteAsync(HttpMethod.Put, "/endpoints", new { EndpointId = statsId, Enabled = true, Revision = revision });
+        Assert.Equal(HttpStatusCode.NoContent, enabledStatistics.StatusCode);
+        using HttpResponseMessage guardedStatistics = await desktop.GetAsync(GachaStatistics);
+        Assert.Equal(ReturnCode.ClientUserAgentNotAllowed, await ReadCodeAsync(guardedStatistics));
     }
 
     [Theory]
@@ -223,7 +275,7 @@ public sealed class ClientUserAgentHttpTests
     }
 
     [ExportIntegrationFact("HUTAO_EXPORT_TEST_MYSQL")]
-    public async Task MySqlMigrationAddsDisabledPolicyToExistingSchema()
+    public async Task MySqlMigrationSeedsBackupDefaultsAndPreservesConfiguredPolicies()
     {
         MySqlConnector.MySqlConnectionStringBuilder connection = new(Environment.GetEnvironmentVariable("HUTAO_EXPORT_TEST_MYSQL")!)
         {
@@ -237,9 +289,23 @@ public sealed class ClientUserAgentHttpTests
             await db.Database.MigrateAsync("20250714120810_FlattenRefreshTokenDeviceInfo");
             await db.Database.MigrateAsync();
             Assert.False(db.Database.HasPendingModelChanges());
-            ClientUserAgentPolicy policy = await db.ClientUserAgentPolicies.SingleAsync();
-            Assert.False(policy.Enabled);
-            Assert.Empty(ClientUserAgentService.ReadRules(policy));
+            ClientUserAgentPolicy policy = await db.ClientUserAgentPolicies.AsNoTracking().SingleAsync();
+            Assert.True(policy.Enabled);
+            Assert.Equal(6, ClientUserAgentService.ReadEnabledEndpoints(policy)!.Count);
+            Assert.Equal("Snap Hutao", Assert.Single(ClientUserAgentService.ReadRules(policy)).ClientName);
+
+            await db.Database.MigrateAsync("20261205184242_AddClientUserAgentPolicy");
+            Assert.Equal(0, await db.Database.SqlQueryRaw<int>("SELECT Enabled AS Value FROM client_user_agent_policy WHERE Id = 1").SingleAsync());
+            Assert.Equal(policy.RulesJson, await db.Database.SqlQueryRaw<string>("SELECT RulesJson AS Value FROM client_user_agent_policy WHERE Id = 1").SingleAsync());
+            Guid configuredRevision = Guid.NewGuid();
+            string configuredRules = """[{"Id":"298a7384-79dc-40ab-a707-90b825101df8","ClientName":"OtherClient","Mode":"Any"}]""";
+            await db.Database.ExecuteSqlAsync($"UPDATE client_user_agent_policy SET Enabled = 1, Revision = {configuredRevision}, RulesJson = {configuredRules} WHERE Id = 1");
+            await db.Database.MigrateAsync();
+            ClientUserAgentPolicy configured = await db.ClientUserAgentPolicies.AsNoTracking().SingleAsync();
+            Assert.True(configured.Enabled);
+            Assert.Null(configured.EnabledEndpointsJson);
+            Assert.Equal(configuredRevision, configured.Revision);
+            Assert.Equal("OtherClient", Assert.Single(ClientUserAgentService.ReadRules(configured)).ClientName);
         }
         finally
         {
@@ -251,6 +317,7 @@ public sealed class ClientUserAgentHttpTests
     public async Task StalePolicyWriteCannotUndoAnotherManagersChange()
     {
         using ExportTestEnvironment environment = new();
+        SetUpLegacyDisabledPolicy(environment);
         DbContextOptionsBuilder<AppDbContext> builder = new();
         builder.UseSqlite(environment.Context.Database.GetDbConnection());
         await using AppDbContext firstContext = new(builder.Options);
@@ -287,7 +354,7 @@ public sealed class ClientUserAgentHttpTests
         }], default);
         DefaultHttpContext context = new();
         context.Request.Headers.UserAgent = userAgent;
-        IActionResult? actual = await service.CheckAsync(context);
+        IActionResult? actual = await service.CheckAsync(context, "GET /GachaLog/Entries");
         if (expected is null)
         {
             Assert.Null(actual);
@@ -308,7 +375,10 @@ public sealed class ClientUserAgentHttpTests
         services.AddSingleton(environment.Context.Database.GetDbConnection());
         services.AddDbContext<AppDbContext>((provider, options) => options.UseSqlite(provider.GetRequiredService<DbConnection>()));
         services.AddIdentityCore<HutaoUser>().AddEntityFrameworkStores<AppDbContext>();
-        services.AddAuthentication("Bearer").AddJwtBearer();
+        services.AddAuthentication("Bearer").AddJwtBearer(options =>
+        {
+            options.TokenValidationParameters = new() { IssuerSigningKey = SigningKey, ValidateIssuerSigningKey = true, ValidateIssuer = false, ValidateAudience = false };
+        });
         services.AddAuthorization();
         services.AddClientUserAgentManagement(environment.Options.ClientUserAgentAdmin);
         services.AddMemoryCache();
@@ -334,6 +404,16 @@ public sealed class ClientUserAgentHttpTests
         JsonElement policy = await ReadPolicyAsync(session);
         Assert.False(policy.GetProperty("enabled").GetBoolean());
         return policy.GetProperty("rules")[0].GetProperty("Id").GetGuid();
+    }
+
+    private static void SetUpLegacyDisabledPolicy(ExportTestEnvironment environment)
+    {
+        ClientUserAgentPolicy policy = environment.Context.ClientUserAgentPolicies.Single();
+        policy.Enabled = false;
+        policy.EnabledEndpointsJson = null;
+        policy.RulesJson = "[]";
+        environment.Context.SaveChanges();
+        environment.Context.ChangeTracker.Clear();
     }
 
     private static async Task<JsonElement> ReadPolicyAsync(AdminSession session)

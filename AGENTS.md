@@ -105,13 +105,14 @@
 
 ## 胡桃云桌面 User-Agent 校验
 
-- 管理页位于 `/admin/user-agent.html`，API 位于 `/admin/user-agent/api`。先部署并应用 `AddClientUserAgentPolicy` 迁移，通过 HTTPS 使用现有维护者账号登录。若由反向代理终止 TLS，确保应用通过受信任的代理识别请求协议为 HTTPS。后台通过短期 Cookie 验证会话和维护者权限。管理 API 的写操作需先请求 `/admin/user-agent/api/antiforgery` 并携带 `X-Hutao-CSRF`，登录后重新获取令牌。
-- 新策略默认关闭。管理员先添加客户端规则，再手动开启。校验开启时可删除最后一条规则，此时所有受管请求被拒绝，后台登录与规则管理仍可恢复访问。规则和启用状态保存在 MySQL，同一次修改用并发令牌防止相互覆盖。崩溃上报继续使用原有 `allowed_versions`。
-- 后台查询策略会返回 `revision`。切换开关时把该值作为 `Revision` 随 `Enabled` 提交。收到 HTTP 409 时重新读取规则并核对后提交，网页会刷新规则并等待再次确认。
+- 管理页位于 `/admin/user-agent.html`，API 位于 `/admin/user-agent/api`。应用 `AddClientUserAgentPolicy` 和 `ConfigureClientUserAgentEndpoints` 迁移后，通过 HTTPS 使用现有维护者账号登录。若由反向代理终止 TLS，确保应用通过受信任的代理识别请求协议为 HTTPS。后台通过短期 Cookie 验证会话和维护者权限。管理 API 的写操作需先请求 `/admin/user-agent/api/antiforgery` 并携带 `X-Hutao-CSRF`，登录后重新获取令牌。
+- 初始策略只校验祈愿备份的 `GET /GachaLog/Entries`、`EndIds`、`LimitedRetrieve`、`Delete` 和 `POST /GachaLog/Retrieve`、`Upload`，预置不限版本的 `Snap Hutao` 规则。祈愿统计和其他受管接口默认关闭。升级会保留管理员已保存的规则和总开关。迁移前将运行旧版全局校验逻辑的实例移出流量，避免它们按新初始策略全局执行校验。
+- 维护者可在后台单独开关每个受管接口，也可用总开关暂停全部校验。空名单只拒绝已开启校验的接口请求，后台登录与规则管理仍可恢复访问。规则和开关保存在 MySQL，同一次修改用并发令牌防止相互覆盖。崩溃上报继续使用原有 `allowed_versions`。
+- 后台查询策略会返回 `revision` 和接口列表。切换总开关时向 `PUT /settings` 提交 `Enabled` 和 `Revision`。切换单个接口时向 `PUT /endpoints` 提交 `EndpointId`、`Enabled` 和 `Revision`。收到 HTTP 409 时重新读取策略并核对，网页会刷新并等待再次确认。
 - 后台登录在反向代理后按 `App:ClientUserAgentAdmin:TrustedProxies` 信任指定的入口 IP 或 CIDR。设置示例为 `App__ClientUserAgentAdmin__TrustedProxies__0=<实际入口代理 IP 或 CIDR>`。入口必须覆盖 `X-Real-IP` 并提供单个有效客户端 IP。未配置可信入口或头值无效时使用连接来源地址。
 - 规则按完整客户端名称匹配，忽略名称大小写。版本条件支持不限版本、严格大于、区间三种。区间默认包含两端，可分别切换。上下限填写标准 SemVer。旧版 Snap Hutao 的 `Snap Hutao/x.y.z.0` 按 `x.y.z` 比较。
-- 校验覆盖胡桃通行证旧版和 v2、祈愿云、CDN 授权、桌面兑换、云权益维护动作和所有 `POST /Record/Upload` 请求。`/Redeem/Use` 仅在已登录且省略 username 的桌面分支校验。网页祈愿导出、公开兑换及 OAuth 浏览器跳转和回调沿用各自的验证。通过 UA 校验后仍须满足原有账号与权益要求。
+- 可配置接口来自带 `ValidateClientUserAgent` 标记的路由，以 HTTP 方法和路由模板标识，涵盖通行证、祈愿云、CDN 授权、桌面兑换、云权益维护动作和 `POST /Record/Upload`。`/Redeem/Use` 只在已登录且省略 username 的桌面分支应用该开关。网页祈愿导出、公开兑换及 OAuth 浏览器跳转和回调沿用各自的验证。通过 UA 校验后仍须满足原有账号与权益要求。
 - `/Passport/v2/RevokeToken` 和 `/Passport/v2/RevokeAllTokens` 按账号鉴权撤销刷新令牌，即使 UA 校验开启也能操作当前账号的设备。已发出的访问令牌按原有效期失效。
-- 受管请求及后台规则操作在 UA 策略表或初始行不可读时返回 HTTP 503。恢复时先核对迁移记录，再从备份恢复策略表或策略行。要回滚删除策略表，先将依赖该表的新版实例移出流量，并备份现有策略。
+- 受管请求及后台规则操作在 UA 策略表或初始行不可读时返回 HTTP 503。恢复时先核对迁移记录，再从备份恢复策略表或策略行。回滚接口开关迁移前先备份并将依赖新列的实例移出流量，回滚会保留允许规则，并关闭已按接口配置的校验以免旧版全局执行。继续回滚初始迁移会删除整张策略表。
 - 客户端不受支持和版本不符合条件分别使用现有响应格式的 `511004`、`511005`。后台登录和管理请求从 Sentry 事件及事务过滤，不得记录密码、会话或表单令牌。
-- `ClientUserAgentHttpTests` 覆盖规则管理、权限撤销、CSRF、过期修订号、版本边界、策略存储缺失及空名单恢复。`browser/user-agent-admin.cjs` 验证网页遇到过期修订号时刷新规则并等待再次确认。设置 `HUTAO_EXPORT_TEST_MYSQL` 时可在隔离 MySQL 8 验证旧库升级，测试使用唯一的 `hutao_ua_` 数据库。
+- `ClientUserAgentHttpTests` 覆盖初始接口范围、逐接口开关、规则管理、权限撤销、CSRF、过期修订号、版本边界、策略存储缺失及空名单恢复。`browser/user-agent-admin.cjs` 验证接口搜索、独立切换和过期修订号处理。设置 `HUTAO_EXPORT_TEST_MYSQL` 可在隔离 MySQL 8 验证初始默认值、升级保留现有策略和回滚，测试使用唯一的 `hutao_ua_` 数据库。

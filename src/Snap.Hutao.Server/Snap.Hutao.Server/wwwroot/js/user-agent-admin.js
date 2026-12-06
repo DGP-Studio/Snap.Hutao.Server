@@ -54,6 +54,16 @@ async function write(path, method, body) {
     return request(path, method, body, token);
 }
 
+async function updateSwitch(path, settings) {
+    try {
+        await write(path, "PUT", settings);
+    } catch (error) {
+        if (error.status === 409) await refresh();
+        throw error;
+    }
+    await refresh();
+}
+
 function showLogin() {
     policy = undefined;
     if (dialog.open) dialog.close();
@@ -76,13 +86,15 @@ async function refresh() {
     byId("logout").hidden = false;
     byId("policy-state").textContent = policy.enabled ? "已开启" : "已关闭";
     byId("policy-state").classList.toggle("active", policy.enabled);
+    const enabledCount = policy.endpoints.filter(endpoint => endpoint.enabled).length;
     byId("policy-detail").textContent = policy.enabled
-        ? (policy.rules.length ? "受管桌面请求须匹配允许规则。" : "允许名单为空，受管桌面请求均会被拒绝。")
-        : "配置允许规则后，即可手动开启校验。";
+        ? (!policy.rules.length && enabledCount ? "允许名单为空，已开启校验的接口会拒绝桌面请求。" : `${enabledCount} 个接口正在校验 UA。`)
+        : `已选择 ${enabledCount} 个接口，开启总开关后生效。`;
     byId("toggle-policy").textContent = policy.enabled ? "关闭校验" : "开启校验";
     byId("empty").hidden = policy.rules.length > 0;
     byId("rule-list").hidden = policy.rules.length === 0;
     byId("rules-body").replaceChildren(...policy.rules.map(renderRule));
+    renderEndpoints();
 }
 
 function renderRule(rule) {
@@ -108,8 +120,8 @@ function renderRule(rule) {
     remove.textContent = "删除";
     remove.setAttribute("aria-label", `删除 ${rule.ClientName}`);
     remove.addEventListener("click", () => {
-        const last = policy.enabled && policy.rules.length === 1;
-        const message = last ? "删除最后一条规则后，受管桌面请求均会被拒绝。继续删除？" : `删除 ${rule.ClientName} 的允许规则？`;
+        const last = policy.enabled && policy.rules.length === 1 && policy.endpoints.some(endpoint => endpoint.enabled);
+        const message = last ? "删除最后一条规则后，已开启校验的接口会拒绝桌面请求。继续删除？" : `删除 ${rule.ClientName} 的允许规则？`;
         if (window.confirm(message)) {
             run(remove, async () => {
                 await write(`/rules/${rule.Id}`, "DELETE");
@@ -120,6 +132,49 @@ function renderRule(rule) {
         }
     });
     actions.append(edit, remove);
+    return row;
+}
+
+function renderEndpoints() {
+    const query = byId("endpoint-search").value.trim().toLowerCase();
+    const matches = policy.endpoints.filter(endpoint => endpoint.id.toLowerCase().includes(query));
+    byId("endpoints-empty").hidden = matches.length > 0;
+    byId("endpoint-table").hidden = matches.length === 0;
+    byId("endpoints-body").replaceChildren(...matches.map(renderEndpoint));
+}
+
+function renderEndpoint(endpoint) {
+    const row = document.createElement("tr");
+    const endpointCell = row.insertCell();
+    const path = document.createElement("code");
+    path.className = "endpoint-path";
+    path.textContent = endpoint.id;
+    endpointCell.append(path);
+    if (endpoint.desktopBranchOnly) {
+        const scope = document.createElement("span");
+        scope.className = "endpoint-scope";
+        scope.textContent = "仅桌面请求";
+        endpointCell.append(scope);
+    }
+
+    const toggle = document.createElement("button");
+    toggle.type = "button";
+    toggle.className = "endpoint-toggle";
+    toggle.textContent = endpoint.enabled ? "已开启" : "已关闭";
+    toggle.setAttribute("role", "switch");
+    toggle.setAttribute("aria-label", endpoint.id);
+    toggle.setAttribute("aria-checked", String(endpoint.enabled));
+    toggle.addEventListener("click", () => {
+        const enabled = !endpoint.enabled;
+        const { revision } = policy;
+        if (enabled && policy.enabled && !policy.rules.length && !window.confirm("允许名单为空。开启后，此接口会拒绝桌面请求。继续开启？")) return;
+        run(toggle, async () => {
+            await updateSwitch("/endpoints", { EndpointId: endpoint.id, Enabled: enabled, Revision: revision });
+            announce(`${endpoint.id} 的 UA 校验已${enabled ? "开启" : "关闭"}。`);
+            byId("endpoint-search").focus();
+        });
+    });
+    row.insertCell().append(toggle);
     return row;
 }
 
@@ -190,19 +245,15 @@ byId("logout").addEventListener("click", (event) => {
 byId("toggle-policy").addEventListener("click", (event) => {
     const { enabled: wasEnabled, revision } = policy;
     const enabled = !wasEnabled;
-    if (enabled && !policy.rules.length && !window.confirm("允许名单为空。开启后，所有受管桌面请求均会被拒绝。继续开启？")) return;
+    if (enabled && !policy.rules.length && policy.endpoints.some(endpoint => endpoint.enabled)
+        && !window.confirm("允许名单为空。开启后，已开启校验的接口会拒绝桌面请求。继续开启？")) return;
     run(event.currentTarget, async () => {
-        try {
-            await write("/settings", "PUT", { Enabled: enabled, Revision: revision });
-        } catch (error) {
-            if (error.status === 409) await refresh();
-            throw error;
-        }
-        await refresh();
+        await updateSwitch("/settings", { Enabled: enabled, Revision: revision });
         announce(enabled ? "已开启校验。" : "已关闭校验。");
     });
 });
 
+byId("endpoint-search").addEventListener("input", renderEndpoints);
 byId("add-rule").addEventListener("click", () => openEditor());
 byId("cancel-rule").addEventListener("click", () => { if (!busy) dialog.close(); });
 dialog.addEventListener("cancel", (event) => { if (busy) event.preventDefault(); });

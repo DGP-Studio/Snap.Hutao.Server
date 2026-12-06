@@ -54,6 +54,12 @@ button:hover:enabled { background: #f4eff9; }
 .state.active { background: #e1f2e9; color: #22593b; }
 .rules { padding: 0; overflow: hidden; }
 .section-header { padding: 20px 24px; }
+.endpoint-panel { margin-top: 16px; }
+.endpoint-panel .section-header { flex-wrap: wrap; }
+#endpoint-search { width: min(100%, 250px); margin: 0; }
+.endpoint-path { overflow-wrap: anywhere; }
+.endpoint-scope { display: block; margin-top: 4px; color: var(--muted); font-size: .8rem; font-weight: 400; }
+.endpoint-toggle { white-space: nowrap; }
 .table-wrap { overflow: auto; }
 table { width: 100%; border-collapse: collapse; text-align: left; }
 th, td { padding: 13px 24px; border-top: 1px solid var(--line); }

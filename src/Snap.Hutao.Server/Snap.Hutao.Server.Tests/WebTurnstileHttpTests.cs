@@ -76,7 +76,7 @@ public sealed class WebTurnstileHttpTests
     public async Task AnonymousRedemptionRequiresRedeemActionBeforeUsingCode(string action, ReturnCode expected)
     {
         using ExportTestEnvironment environment = new();
-        environment.Context.ClientUserAgentPolicies.Single().Enabled = true;
+        environment.Context.ClientUserAgentPolicies.Single().EnabledEndpointsJson = """["POST /Redeem/Use"]""";
         environment.Context.SaveChanges();
         environment.Handler.Payload = JsonSerializer.Serialize(new { success = true, hostname = "export.example.com", action });
         using TestServer server = CreateServer(environment);
@@ -119,7 +119,9 @@ public sealed class WebTurnstileHttpTests
     public async Task EnabledPolicyRejectsAuthenticatedDesktopRedemptionWithoutAnAllowedUserAgent()
     {
         using ExportTestEnvironment environment = new();
-        environment.Context.ClientUserAgentPolicies.Single().Enabled = true;
+        var policy = environment.Context.ClientUserAgentPolicies.Single();
+        policy.EnabledEndpointsJson = """["POST /Redeem/Use"]""";
+        policy.RulesJson = "[]";
         environment.Context.SaveChanges();
         using TestServer server = CreateServer(environment);
         using HttpClient client = server.CreateClient();

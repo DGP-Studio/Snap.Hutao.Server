@@ -60,6 +60,13 @@ public sealed class ClientUserAgentService
         return JsonSerializer.Deserialize<List<ClientUserAgentRule>>(policy.RulesJson)!;
     }
 
+    public static HashSet<string>? ReadEnabledEndpoints(ClientUserAgentPolicy policy)
+    {
+        return policy.EnabledEndpointsJson is { } json
+            ? new(JsonSerializer.Deserialize<string[]>(json)!, StringComparer.OrdinalIgnoreCase)
+            : null;
+    }
+
     public static JsonResult PolicyUnavailable(HttpContext context)
     {
         context.Response.Headers.CacheControl = "no-store";
@@ -88,14 +95,14 @@ public sealed class ClientUserAgentService
         await dbContext.SaveChangesAsync(cancellationToken).ConfigureAwait(false);
     }
 
-    public async Task<IActionResult?> CheckAsync(HttpContext context)
+    public async Task<IActionResult?> CheckAsync(HttpContext context, string endpointId)
     {
         if (await ReadPolicyAsync(context.RequestAborted).ConfigureAwait(false) is not { } policy)
         {
             return PolicyUnavailable(context);
         }
 
-        if (!policy.Enabled)
+        if (!policy.Enabled || ReadEnabledEndpoints(policy)?.Contains(endpointId) == false)
         {
             return null;
         }

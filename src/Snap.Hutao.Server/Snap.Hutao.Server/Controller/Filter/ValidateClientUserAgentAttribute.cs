@@ -8,13 +8,18 @@ namespace Snap.Hutao.Server.Controller.Filter;
 [AttributeUsage(AttributeTargets.Class | AttributeTargets.Method)]
 public sealed class ValidateClientUserAgentAttribute : Attribute, IAsyncResourceFilter
 {
+    public bool DesktopBranchOnly { get; init; }
+
     public async Task OnResourceExecutionAsync(ResourceExecutingContext context, ResourceExecutionDelegate next)
     {
-        ClientUserAgentService service = context.HttpContext.RequestServices.GetRequiredService<ClientUserAgentService>();
-        if (await service.CheckAsync(context.HttpContext).ConfigureAwait(false) is { } rejection)
+        if (!DesktopBranchOnly)
         {
-            context.Result = rejection;
-            return;
+            ClientUserAgentService service = context.HttpContext.RequestServices.GetRequiredService<ClientUserAgentService>();
+            if (await service.CheckAsync(context.HttpContext, ClientUserAgentEndpoints.GetId(context.HttpContext)).ConfigureAwait(false) is { } rejection)
+            {
+                context.Result = rejection;
+                return;
+            }
         }
 
         await next().ConfigureAwait(false);
