@@ -7,6 +7,7 @@ using Snap.Hutao.Server.Model.Entity.Passport;
 using Snap.Hutao.Server.Model.GachaLog.WebExport;
 using Snap.Hutao.Server.Model.Metadata;
 using Snap.Hutao.Server.Model.Response;
+using Snap.Hutao.Server.Model.WebPortal;
 using Snap.Hutao.Server.Option;
 using Snap.Hutao.Server.Service.Turnstile;
 using System.Globalization;
@@ -16,6 +17,7 @@ namespace Snap.Hutao.Server.Service.GachaLog.WebExport;
 
 public sealed class GachaWebExportService
 {
+    private const int RecordsPageSize = 1000;
     private readonly AppDbContext context;
     private readonly ILookupNormalizer normalizer;
     private readonly IExportVerificationStore store;
@@ -31,6 +33,11 @@ public sealed class GachaWebExportService
         this.mailer = mailer;
         this.turnstile = turnstile;
         this.options = options;
+    }
+
+    public static bool IsValidUid(string? uid)
+    {
+        return uid is { Length: 9 or 10 } && uid.All(character => character is >= '0' and <= '9');
     }
 
     public async Task<string> SendCodeAsync(string email, string? turnstileToken, string ip, CancellationToken cancellationToken)
@@ -125,9 +132,38 @@ public sealed class GachaWebExportService
             .ToListAsync(cancellationToken);
     }
 
+    public async Task<WebGachaRecordPage?> GetRecordsAsync(ExportIdentity identity, string uid, long? beforeId, CancellationToken cancellationToken)
+    {
+        IQueryable<EntityGachaItem> archive = QueryItems(identity).Where(item => item.Uid == uid);
+        IQueryable<EntityGachaItem> page = beforeId is long cursor ? archive.Where(item => item.Id < cursor) : archive;
+        var items = await page
+            .OrderByDescending(item => item.Id)
+            .Select(item => new { item.Id, item.ItemId, item.GachaType, item.QueryType, item.Time })
+            .Take(RecordsPageSize + 1)
+            .ToListAsync(cancellationToken)
+            .ConfigureAwait(false);
+        if (items.Count == 0 && (beforeId is null || !await archive.AnyAsync(cancellationToken).ConfigureAwait(false)))
+        {
+            return null;
+        }
+
+        return new()
+        {
+            Items = items.Take(RecordsPageSize).Select(item => new WebGachaRecord
+            {
+                Id = item.Id.ToString(CultureInfo.InvariantCulture),
+                ItemId = item.ItemId,
+                GachaType = (int)item.GachaType,
+                QueryType = (int)item.QueryType,
+                Time = item.Time.ToUniversalTime(),
+            }).ToList(),
+            NextBeforeId = items.Count > RecordsPageSize ? items[RecordsPageSize - 1].Id.ToString(CultureInfo.InvariantCulture) : null,
+        };
+    }
+
     public async Task<UigfExport> ExportAsync(ExportIdentity identity, string[] uids, CancellationToken cancellationToken)
     {
-        if (uids.Length is 0 or > 100 || uids.Any(uid => uid is null || uid.Length is < 9 or > 10 || !uid.All(character => character is >= '0' and <= '9')))
+        if (uids.Length is 0 or > 100 || uids.Any(uid => !IsValidUid(uid)))
         {
             throw new WebExportException(400, ReturnCode.InvalidRequestBody, "请选择有效的原神 UID。");
         }

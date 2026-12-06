@@ -132,7 +132,7 @@ export function PortalShell({ children }: { children: React.ReactNode }) {
   const locale = useLocale();
   const account = useTranslations('account');
   const redeem = useTranslations('redeem');
-  const exportMessages = useTranslations('export');
+  const wish = useTranslations('wish');
   const license = useTranslations('license');
   const maintenance = useTranslations('maintenance');
   const turnstile = useTranslations('turnstileSettings');
@@ -142,14 +142,14 @@ export function PortalShell({ children }: { children: React.ReactNode }) {
     const path = pathname.replace(/\/+$/, '') || '/';
     const title = path === '/account' ? account('overview')
       : path === '/account/redeem' ? redeem('title')
-      : path === '/account/gacha-export' ? exportMessages('title')
+      : path === '/account/gacha-export' ? wish('title')
       : path === '/account/developer-license' ? license('title')
       : path === '/account/maintenance/user-agent' ? maintenance('title')
       : path === '/account/maintenance/turnstile' ? turnstile('title')
       : common('brand');
     document.title = title === common('brand') ? title : `${title} · ${common('brand')}`;
     document.querySelector('meta[name="description"]')?.setAttribute('content', common('siteDescription'));
-  }, [account, common, exportMessages, license, locale, maintenance, pathname, redeem, turnstile]);
+  }, [account, common, wish, license, locale, maintenance, pathname, redeem, turnstile]);
 
   return <>
     <a className="skip-link" href="#main">{common('skip')}</a>

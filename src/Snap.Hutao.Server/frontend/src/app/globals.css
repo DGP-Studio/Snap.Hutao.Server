@@ -185,6 +185,63 @@ html.theme-view-transition::view-transition-new(root) {
 .service-list > div { min-height: 46px; padding-block: 8px; border-top: 1px solid var(--border); }
 .service-list dd { color: var(--muted-foreground); text-align: end; }
 .stack { display: flex; flex-direction: column; gap: 15px; }
+.wish-toolbar, .wish-toolbar-actions, .wish-filters, .wish-caption, .wish-pages {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 12px;
+}
+.wish-toolbar { justify-content: space-between; align-items: end; }
+.wish-toolbar-actions { gap: 8px; }
+.wish-field { display: grid; gap: 5px; min-width: 0; font-weight: 600; font-size: .875rem; }
+.wish-select {
+  width: 100%; min-height: 36px; padding: 5px 12px; border: 1px solid var(--border);
+  border-radius: var(--radius-md); color: var(--foreground); background: var(--card); font: inherit;
+}
+.wish-tabs { display: flex; flex-wrap: wrap; gap: 4px; border-bottom: 1px solid var(--border); }
+.wish-tabs button { padding: 9px 12px; border-bottom: 2px solid transparent; color: var(--muted-foreground); font-size: .875rem; }
+.wish-tabs button:hover { color: var(--foreground); }
+.wish-tabs button[data-state="active"] { border-bottom-color: var(--primary); color: var(--foreground); font-weight: 700; }
+.wish-caption, .wish-time-note { color: var(--muted-foreground); font-size: .875rem; }
+.wish-caption strong { color: var(--foreground); }
+.wish-overview:not([hidden]) { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: start; gap: 14px; }
+.wish-pool-heading { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 6px 12px; }
+.wish-pool-heading h2 { font-size: 1.12rem; font-weight: 700; }
+.wish-pool-heading > span { color: var(--muted-foreground); font-size: .875rem; }
+.wish-metrics { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 9px 12px; }
+.wish-metrics dt { color: var(--muted-foreground); font-size: .8rem; }
+.wish-metrics dd { font-size: 1.2rem; font-weight: 700; font-variant-numeric: tabular-nums; }
+.wish-metrics progress { display: block; width: 100%; height: 5px; margin-top: 4px; accent-color: var(--primary); }
+.wish-rarities, .wish-featured { display: flex; flex-wrap: wrap; gap: 8px; }
+.wish-rarities span, .wish-tag {
+  padding: 2px 8px; border-radius: var(--radius-md); background: var(--muted);
+  color: var(--foreground); font-size: .78rem; font-variant-numeric: tabular-nums;
+}
+.wish-rarities [data-rarity="5"], .wish-item[data-rarity="5"] .wish-item-icon { background: color-mix(in srgb, #e7a34a 34%, var(--card)); }
+.wish-rarities [data-rarity="4"], .wish-item[data-rarity="4"] .wish-item-icon { background: color-mix(in srgb, #a382df 34%, var(--card)); }
+.wish-rarities [data-rarity="3"], .wish-item[data-rarity="3"] .wish-item-icon { background: color-mix(in srgb, #6798d5 34%, var(--card)); }
+.wish-five summary { padding-block: 6px; cursor: pointer; font-weight: 600; }
+.wish-list > li, .wish-inventory > li {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 5px 10px; padding: 7px 0; border-top: 1px solid var(--border);
+}
+.wish-list > li > span:not(.wish-item), .wish-list time { font-size: .8rem; }
+.wish-list time { color: var(--muted-foreground); }
+.wish-item { display: inline-flex; gap: 8px; align-items: center; flex: 1; min-width: min(130px, 100%); }
+.wish-item-icon {
+  position: relative; display: grid; place-items: center; width: 36px; height: 36px; flex: 0 0 36px;
+  overflow: hidden; border-radius: var(--radius-md); background: var(--muted); color: var(--muted-foreground);
+}
+.wish-item strong, .wish-item small { display: block; overflow-wrap: anywhere; }
+.wish-item strong { font-size: .875rem; }
+.wish-item small { color: var(--muted-foreground); }
+.wish-icon-image { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; }
+.wish-featured li { flex: 0 1 auto; min-width: 0; padding: 5px 8px; border-radius: var(--radius-md); background: var(--muted); }
+.wish-featured .wish-item { min-width: 0; }
+.wish-inventory { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 195px), 1fr)); gap: 0 14px; }
+.wish-item-count { margin-left: auto; font-size: .875rem; font-variant-numeric: tabular-nums; }
+.wish-banner { width: 100%; max-height: 260px; height: auto; object-fit: contain; border-radius: var(--radius-md); background: var(--muted); }
+.wish-empty { padding: 14px 0; color: var(--muted-foreground); font-size: .9rem; }
+.wish-pages { justify-content: flex-end; font-size: .875rem; }
+@media (max-width: 660px) {
+  .wish-overview:not([hidden]) { grid-template-columns: minmax(0, 1fr); }
+}
 .field { display: grid; gap: 7px; }
 .form-help, .setting-row p, .empty-state p { font-size: .88rem; color: var(--muted-foreground); line-height: 1.55; }
 .setting-row p { margin-top: 6px; }

@@ -1,50 +1,37 @@
 'use client';
 
 import { useFormatter, useTranslations } from 'next-intl';
-import { useEffect, useRef, useState } from 'react';
-import { CloudDownload, Download } from 'lucide-react';
+import { useRef, useState } from 'react';
+import { Download } from 'lucide-react';
 import { Button } from '@/components/ui/button';
-import { Card, CardContent } from '@/components/ui/card';
 import { Checkbox } from '@/components/ui/checkbox';
+import { Dialog, DialogClose, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, DialogTrigger } from '@/components/ui/dialog';
 import { Label } from '@/components/ui/label';
-import { Skeleton } from '@/components/ui/skeleton';
-import { errorKey, portalJson, portalResponse, web } from '@/lib/portal';
-import { PageHeading } from './account-frame';
-import { ActionProgress, PortalErrorNotice, SuccessNotice } from './portal-feedback';
+import { errorKey, portalResponse, web } from '@/lib/portal';
+import { ActionProgress, PortalErrorNotice } from './portal-feedback';
 
-type Entry = { Uid: string; ItemCount: number };
-const endpoint = web + '/account/gacha-export';
+export type ExportEntry = { Uid: string; ItemCount: number };
+export const exportEndpoint = web + '/account/gacha-export';
 const limit = 100;
 
-export function ExportPanel() {
+export function ExportPanel({ rows, activeUid }: { rows: ExportEntry[]; activeUid: string }) {
   const t = useTranslations('export');
   const common = useTranslations('common');
   const format = useFormatter();
-  const [rows, setRows] = useState<Entry[]>();
+  const [open, setOpen] = useState(false);
   const [selection, setSelection] = useState<string[]>([]);
-  const [readError, setReadError] = useState<string>();
   const [downloadError, setDownloadError] = useState<string>();
-  const [attempt, setAttempt] = useState(0);
   const [busy, setBusy] = useState(false);
   const [downloaded, setDownloaded] = useState(false);
   const locked = useRef(false);
 
-  useEffect(() => {
-    let current = true;
-    portalJson<Entry[]>(endpoint).then(
-      (value) => { if (current) setRows(value); },
-      (failure) => { if (current) setReadError(errorKey(failure)); },
-    );
-    return () => { current = false; };
-  }, [attempt]);
-
-  function refresh() {
-    setRows(undefined);
-    setReadError(undefined);
+  function changeOpen(next: boolean) {
+    if (locked.current) return;
+    setOpen(next);
+    if (!next) return;
     setDownloadError(undefined);
-    setSelection([]);
     setDownloaded(false);
-    setAttempt(attempt + 1);
+    setSelection([activeUid]);
   }
 
   function toggle(uid: string, checked: boolean) {
@@ -60,7 +47,7 @@ export function ExportPanel() {
     setDownloadError(undefined);
     setDownloaded(false);
     try {
-      const response = await portalResponse(endpoint, 'POST', { Uids: selection });
+      const response = await portalResponse(exportEndpoint, 'POST', { Uids: selection });
       const file = await response.blob();
       const name = response.headers.get('content-disposition')?.match(/SnapHutao-UIGF-[\d-]+\.json/i)?.[0] ?? 'SnapHutao-UIGF.json';
       const url = URL.createObjectURL(file);
@@ -80,36 +67,36 @@ export function ExportPanel() {
     }
   }
 
-  return <>
-    <PageHeading title={t('title')} description={t('description')} />
-    <Card className="form-card export-card"><CardContent className="stack">
-      {readError ? <><PortalErrorNotice code={readError} persistent /><Button className="self-start" variant="outline" onClick={refresh}>{common('retry')}</Button></>
-        : !rows ? <div role="status" aria-label={common('loading')} className="stack"><Skeleton className="h-12" /><Skeleton className="h-12" /></div>
-        : !rows.length ? <div className="empty-state"><CloudDownload /><h2>{t('empty')}</h2><p>{t('emptyDetail')}</p></div>
-        : <>
-          <div className="list-heading"><h2>{t('select')}</h2><span role="status">{t('selected', { count: selection.length, limit })}</span></div>
-          <ul className="uid-list">
-            {rows.map(({ Uid, ItemCount }) => (
-              <li key={Uid}>
-                <Label htmlFor={'uid-' + Uid}>
-                  <Checkbox id={'uid-' + Uid} checked={selection.includes(Uid)} onCheckedChange={(value) => toggle(Uid, value === true)}
-                    disabled={busy || (selection.length >= limit && !selection.includes(Uid))} />
-                  <span className="tabular-nums">{Uid}</span>
-                  <span className="uid-count">{t('records', { count: ItemCount, number: format.number(ItemCount) })}</span>
-                </Label>
-              </li>
-            ))}
-          </ul>
-          <PortalErrorNotice code={downloadError} />
-          {downloaded && <SuccessNotice>{t('downloadStarted')}</SuccessNotice>}
-          <div className="actions">
-            <Button type="button" disabled={busy || !selection.length} onClick={() => void download()}>
-              {busy ? <ActionProgress /> : <Download />} {t('download')}
-            </Button>
-            <Button variant="ghost" type="button" onClick={refresh} disabled={busy}>{t('refresh')}</Button>
-          </div>
-        </>}
-      <a className="external-link" href="https://uigf.org/">{t('about')}</a>
-    </CardContent></Card>
-  </>;
+  return <Dialog open={open} onOpenChange={changeOpen}>
+    <DialogTrigger asChild><Button type="button" variant="outline"><Download />{t('downloadAction')}</Button></DialogTrigger>
+    <DialogContent showCloseButton={false}>
+      <DialogHeader>
+        <DialogTitle>{t('download')}</DialogTitle>
+        <DialogDescription>{t('description')}</DialogDescription>
+      </DialogHeader>
+      <div className="list-heading"><span>{t('select')}</span><span role="status">{t('selected', { count: selection.length, limit })}</span></div>
+      <ul className="uid-list">
+        {rows.map(({ Uid, ItemCount }) => (
+          <li key={Uid}>
+            <Label htmlFor={'uid-' + Uid}>
+              <Checkbox id={'uid-' + Uid} checked={selection.includes(Uid)} onCheckedChange={(value) => toggle(Uid, value === true)}
+                disabled={busy || (selection.length >= limit && !selection.includes(Uid))} />
+              <span className="tabular-nums">{Uid}</span>
+              <span className="uid-count">{t('records', { count: ItemCount, number: format.number(ItemCount) })}</span>
+            </Label>
+          </li>
+        ))}
+      </ul>
+      <PortalErrorNotice code={downloadError} persistent toast={false} />
+      <p role="status" className={downloaded ? 'text-sm font-medium' : 'sr-only'}>
+        {downloaded ? t('downloadStarted') : null}
+      </p>
+      <DialogFooter>
+        <DialogClose asChild><Button type="button" variant="outline" disabled={busy}>{common('cancel')}</Button></DialogClose>
+        <Button type="button" disabled={busy || !selection.length} onClick={() => void download()}>
+          {busy ? <ActionProgress /> : <Download />} {t('download')}
+        </Button>
+      </DialogFooter>
+    </DialogContent>
+  </Dialog>;
 }
