@@ -13,6 +13,7 @@ using Microsoft.Extensions.Primitives;
 using Snap.Hutao.Server.Controller;
 using Snap.Hutao.Server.Model.Context;
 using Snap.Hutao.Server.Model.Entity.Passport;
+using Snap.Hutao.Server.Model.Github;
 using Snap.Hutao.Server.Model.Passport;
 using Snap.Hutao.Server.Option;
 using Snap.Hutao.Server.Service.Authorization;
@@ -34,6 +35,7 @@ public sealed class GithubOAuthTests : IDisposable
 
     private readonly SqliteConnection connection = new("Data Source=:memory:");
     private readonly GithubHandler github = new();
+    private readonly RegistrationVerification registrationVerification = new();
     private readonly BindingWriteRace bindingWriteRace = new();
     private readonly AppOptions options = new()
     {
@@ -50,6 +52,7 @@ public sealed class GithubOAuthTests : IDisposable
         ServiceCollection registrations = new();
         registrations.AddLogging();
         registrations.AddSingleton(options);
+        registrations.AddSingleton<IPassportRegistrationVerification>(registrationVerification);
         registrations.AddSingleton(_ => new HttpClient(github));
         registrations.AddDbContext<AppDbContext>(db => db.UseSqlite(connection).AddInterceptors(bindingWriteRace));
         registrations.AddIdentityCore<HutaoUser>().AddEntityFrameworkStores<AppDbContext>();
@@ -74,7 +77,7 @@ public sealed class GithubOAuthTests : IDisposable
     {
         using IServiceScope scope = services.CreateScope();
         OAuthController controller = CreateController(scope.ServiceProvider);
-        Dictionary<string, StringValues> authorization = await StartAsync(controller, register: true);
+        Dictionary<string, StringValues> authorization = await StartRegistrationAsync(controller);
 
         Assert.Equal("S256", authorization["code_challenge_method"]);
         Assert.False(authorization.ContainsKey("scope"));
@@ -121,7 +124,7 @@ public sealed class GithubOAuthTests : IDisposable
 
         controller = CreateController(scope.ServiceProvider);
         Assert.IsType<BadRequestObjectResult>(await CompleteAsync(controller, await StartAsync(controller)));
-        Assert.IsType<BadRequestObjectResult>(await CompleteAsync(controller, await StartAsync(controller, register: true)));
+        Assert.IsType<BadRequestObjectResult>(await CompleteAsync(controller, await StartRegistrationAsync(controller)));
         Assert.IsType<BadRequestObjectResult>(await CompleteAsync(controller, pendingBinding));
         Assert.IsType<UnauthorizedObjectResult>(
             await oldSession.RequestAuthAsync(OAuthProviderKind.Github, "test-device", "", "", Callback));
@@ -167,7 +170,7 @@ public sealed class GithubOAuthTests : IDisposable
         Assert.True((await users.CreateAsync(user, "Existing!123")).Succeeded);
 
         OAuthController controller = CreateController(scope.ServiceProvider);
-        Assert.IsType<BadRequestObjectResult>(await CompleteAsync(controller, await StartAsync(controller, register: true)));
+        Assert.IsType<BadRequestObjectResult>(await CompleteAsync(controller, await StartRegistrationAsync(controller)));
         AppDbContext db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
         Assert.Empty(await db.OAuthBindIdentities.ToArrayAsync());
         Assert.Empty(await db.RefreshTokens.ToArrayAsync());
@@ -242,7 +245,7 @@ public sealed class GithubOAuthTests : IDisposable
 
         github.PrimaryVerified = false;
         options.Github.RequestEmailScope = true;
-        var authorization = await StartAsync(controller, register: true);
+        var authorization = await StartRegistrationAsync(controller);
         Assert.Equal("user:email", authorization["scope"]);
         Assert.IsType<BadRequestObjectResult>(await CompleteAsync(controller, authorization));
         AppDbContext db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
@@ -256,11 +259,30 @@ public sealed class GithubOAuthTests : IDisposable
         using IServiceScope scope = services.CreateScope();
         OAuthController controller = CreateController(scope.ServiceProvider);
         options.Github.RegistrationEnabled = false;
-        Assert.IsType<BadRequestObjectResult>(await controller.RequestAuthAsync(OAuthProviderKind.Github, "test-device", "", "", Callback, true));
+        Assert.IsType<BadRequestObjectResult>(await controller.RequestRegistrationAsync(RegistrationRequest()));
         options.Github.RegistrationEnabled = true;
-        Assert.IsType<BadRequestObjectResult>(await controller.RequestAuthAsync(OAuthProviderKind.Github, "test-device", "", "", "https://example.com", true));
+        Assert.IsType<BadRequestObjectResult>(await controller.RequestRegistrationAsync(RegistrationRequest("https://example.com")));
+        Assert.IsType<BadRequestObjectResult>(await controller.RequestAuthAsync(OAuthProviderKind.Github, "test-device", "", "", Callback, true));
         Assert.IsType<BadRequestObjectResult>(await controller.BindGitHubCallbackAsync("test-code", "invalid-state"));
         Assert.Equal(0, github.TokenRequests);
+    }
+
+    [Fact]
+    public async Task RegistrationRequiresSingleUseHutaoCodeForGithubPrimaryEmail()
+    {
+        using IServiceScope scope = services.CreateScope();
+        OAuthController controller = CreateController(scope.ServiceProvider);
+        Assert.IsType<BadRequestObjectResult>(await controller.RequestRegistrationAsync(RegistrationRequest()));
+
+        registrationVerification.Email = "OTHER@EXAMPLE.COM";
+        IActionResult started = await controller.RequestRegistrationAsync(RegistrationRequest(email: "other@example.com"));
+        var query = QueryHelpers.ParseQuery(new Uri(Assert.IsType<RedirectResult>(started).Url).Query);
+        Assert.IsType<BadRequestObjectResult>(await controller.RequestRegistrationAsync(RegistrationRequest(email: "other@example.com")));
+        Assert.IsType<BadRequestObjectResult>(await CompleteAsync(controller, query));
+
+        AppDbContext db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+        Assert.Empty(await db.Users.ToArrayAsync());
+        Assert.Empty(await db.OAuthBindIdentities.ToArrayAsync());
     }
 
     [Fact]
@@ -274,7 +296,7 @@ public sealed class GithubOAuthTests : IDisposable
             """);
 
         OAuthController controller = CreateController(scope.ServiceProvider);
-        var authorization = await StartAsync(controller, register: true);
+        var authorization = await StartRegistrationAsync(controller);
         await Assert.ThrowsAsync<DbUpdateException>(async () => await CompleteAsync(controller, authorization));
         Assert.Empty(await db.Users.AsNoTracking().ToArrayAsync());
         Assert.Empty(await db.RegistrationRecords.AsNoTracking().ToArrayAsync());
@@ -284,7 +306,7 @@ public sealed class GithubOAuthTests : IDisposable
         await db.Database.ExecuteSqlRawAsync("DROP TRIGGER test_reject_binding");
         using IServiceScope retry = services.CreateScope();
         controller = CreateController(retry.ServiceProvider);
-        Assert.IsType<RedirectResult>(await CompleteAsync(controller, await StartAsync(controller, register: true)));
+        Assert.IsType<RedirectResult>(await CompleteAsync(controller, await StartRegistrationAsync(controller)));
     }
 
     private static OAuthController CreateController(IServiceProvider services)
@@ -302,15 +324,51 @@ public sealed class GithubOAuthTests : IDisposable
         return controller;
     }
 
-    private static async Task<Dictionary<string, StringValues>> StartAsync(OAuthController controller, bool register = false)
+    private static async Task<Dictionary<string, StringValues>> StartAsync(OAuthController controller)
     {
-        IActionResult action = await controller.RequestAuthAsync(OAuthProviderKind.Github, "test-device", "Hutao", "Windows", Callback, register);
+        IActionResult action = await controller.RequestAuthAsync(OAuthProviderKind.Github, "test-device", "Hutao", "Windows", Callback);
+        return QueryHelpers.ParseQuery(new Uri(Assert.IsType<RedirectResult>(action).Url).Query);
+    }
+
+    private static GithubRegistrationRequest RegistrationRequest(string callback = Callback, string email = "new@example.com")
+    {
+        return new()
+        {
+            Email = email,
+            VerifyCode = "TEST9ABC",
+            DeviceId = "test-device",
+            DeviceName = "Hutao",
+            DeviceOs = "Windows",
+            Callback = callback,
+        };
+    }
+
+    private async Task<Dictionary<string, StringValues>> StartRegistrationAsync(OAuthController controller)
+    {
+        registrationVerification.Email = "NEW@EXAMPLE.COM";
+        IActionResult action = await controller.RequestRegistrationAsync(RegistrationRequest());
         return QueryHelpers.ParseQuery(new Uri(Assert.IsType<RedirectResult>(action).Url).Query);
     }
 
     private static Task<IActionResult> CompleteAsync(OAuthController controller, Dictionary<string, StringValues> authorization)
     {
         return controller.BindGitHubCallbackAsync("test-code", authorization["state"].ToString());
+    }
+
+    private sealed class RegistrationVerification : IPassportRegistrationVerification
+    {
+        public string? Email { get; set; }
+
+        public Task<bool> TryConsumeRegistrationCodeAsync(string normalizedUserName, string code)
+        {
+            if (Email == normalizedUserName && code == "TEST9ABC")
+            {
+                Email = null;
+                return Task.FromResult(true);
+            }
+
+            return Task.FromResult(false);
+        }
     }
 
     private sealed class BindingWriteRace : SaveChangesInterceptor

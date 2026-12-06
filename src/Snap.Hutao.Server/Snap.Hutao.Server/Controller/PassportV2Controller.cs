@@ -81,7 +81,7 @@ public class PassportV2Controller : ControllerBase
         请求体字段：
         - UserName：待注册的邮箱账号。
         - Password：新密码，至少 8 位。
-        - VerifyCode：通过“申请验证码”接口获取的 6 位纯数字验证码。
+        - VerifyCode：通过“申请验证码”接口获取的 8 位字母或数字验证码。
 
         注意事项：
         - 请在客户端妥善保存返回的访问令牌与刷新令牌，以便后续调用需要鉴权的接口。

@@ -139,16 +139,28 @@ public sealed class PassportService
 
     public async Task<PassportResult> LoginAsync(Passport passport, DeviceInfo? deviceInfo)
     {
-        if (await userManager.FindByNameAsync(passport.UserName).ConfigureAwait(false) is { } user)
+        string? normalizedUserName = userManager.NormalizeName(passport.UserName);
+        int? userId = await appDbContext.Users.Where(user => user.NormalizedUserName == normalizedUserName)
+            .Select(user => (int?)user.Id).SingleOrDefaultAsync().ConfigureAwait(false);
+        if (userId is null)
         {
-            if (await userManager.CheckPasswordAsync(user, passport.Password).ConfigureAwait(false))
-            {
-                TokenResponse tokenResponse = await CreateTokenResponseAsync(user, deviceInfo).ConfigureAwait(false);
-                return new(true, "登录成功", ServerKeys.ServerPassportLoginSucceed, tokenResponse);
-            }
+            return new(false, "邮箱或密码不正确", ServerKeys.ServerPassportUserNameOrPasswordIncorrect);
         }
 
-        return new(false, "邮箱或密码不正确", ServerKeys.ServerPassportUserNameOrPasswordIncorrect);
+        using var transaction = await appDbContext.Database.BeginTransactionAsync().ConfigureAwait(false);
+        await LockAccountAsync(userId.Value).ConfigureAwait(false);
+        HutaoUser? user = await appDbContext.Users
+            .SingleOrDefaultAsync(account => account.Id == userId.Value && account.NormalizedUserName == normalizedUserName)
+            .ConfigureAwait(false);
+        if (user is null ||
+            !await userManager.CheckPasswordAsync(user, passport.Password).ConfigureAwait(false))
+        {
+            return new(false, "邮箱或密码不正确", ServerKeys.ServerPassportUserNameOrPasswordIncorrect);
+        }
+
+        TokenResponse tokenResponse = await CreateTokenResponseAsync(user, deviceInfo).ConfigureAwait(false);
+        await transaction.CommitAsync().ConfigureAwait(false);
+        return new(true, "登录成功", ServerKeys.ServerPassportLoginSucceed, tokenResponse);
     }
 
     public async Task<PassportResult> CancelAsync(Passport passport)

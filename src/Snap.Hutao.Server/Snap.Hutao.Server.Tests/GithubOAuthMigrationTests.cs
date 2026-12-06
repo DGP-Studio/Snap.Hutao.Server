@@ -5,6 +5,8 @@ using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Diagnostics;
+using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.DependencyInjection;
 using MySqlConnector;
 using Snap.Hutao.Server.Controller;
@@ -14,6 +16,7 @@ using Snap.Hutao.Server.Model.Passport;
 using Snap.Hutao.Server.Option;
 using Snap.Hutao.Server.Service.Authorization;
 using Snap.Hutao.Server.Service.OAuth;
+using System.Data.Common;
 using System.Security.Claims;
 using Xunit;
 
@@ -130,6 +133,74 @@ public sealed class GithubOAuthMigrationTests
         }
     }
 
+    [ExportIntegrationFact("HUTAO_EXPORT_TEST_MYSQL")]
+    public async Task MysqlPasswordLoginWaitingForAccountLockMustCheckRecoveredPassword()
+    {
+        DbContextOptions<AppDbContext> options = CreateMySqlOptions();
+        var gate = new AccountLockGate();
+        var registrations = new ServiceCollection();
+        registrations.AddLogging();
+        registrations.AddScoped<AppDbContext>(_ => new(new DbContextOptionsBuilder<AppDbContext>(options).AddInterceptors(gate).Options));
+        registrations.AddIdentityCore<HutaoUser>().AddEntityFrameworkStores<AppDbContext>();
+        registrations.AddSingleton(new AppOptions { JwtRaw = new string('T', 64) });
+        registrations.AddScoped<PassportService>();
+        using ServiceProvider provider = registrations.BuildServiceProvider();
+        using IServiceScope recoveryScope = provider.CreateScope();
+        using IServiceScope loginScope = provider.CreateScope();
+        AppDbContext db = recoveryScope.ServiceProvider.GetRequiredService<AppDbContext>();
+        try
+        {
+            await db.Database.MigrateAsync();
+            UserManager<HutaoUser> users = recoveryScope.ServiceProvider.GetRequiredService<UserManager<HutaoUser>>();
+            const string Email = "owner@example.com";
+            Assert.True((await users.CreateAsync(new() { UserName = Email }, "OldPass!123")).Succeeded);
+
+            PassportService login = loginScope.ServiceProvider.GetRequiredService<PassportService>();
+            PassportService recovery = recoveryScope.ServiceProvider.GetRequiredService<PassportService>();
+            var device = new DeviceInfo("password-device", "Hutao", "Windows");
+            gate.Arm();
+            var pending = login.LoginAsync(new Passport { UserName = Email, Password = "OldPass!123" }, device);
+            PassportResult recovered;
+            try
+            {
+                await gate.WaitUntilBlockedAsync();
+                recovered = await recovery.ResetPasswordAsync(new Passport { UserName = Email, Password = "NewPass!123" },
+                    new("recovery-device", "Hutao", "Windows"));
+            }
+            finally
+            {
+                gate.Release();
+                await pending;
+            }
+
+            Assert.True(recovered.Success);
+            Assert.False((await pending).Success);
+            Assert.Equal(recovered.Token.RefreshToken, await db.RefreshTokens.Select(token => token.Token).SingleAsync());
+            Assert.True((await login.LoginAsync(new Passport { UserName = Email, Password = "NewPass!123" }, device)).Success);
+        }
+        finally
+        {
+            await db.Database.EnsureDeletedAsync();
+        }
+    }
+
+    [ExportIntegrationFact("HUTAO_EXPORT_TEST_REDIS")]
+    public async Task RegistrationCodeCanBeConsumedByOnlyOneRegistrationPath()
+    {
+        using PassportVerificationService verification = new(
+            new AppOptions { RedisAddress = Environment.GetEnvironmentVariable("HUTAO_EXPORT_TEST_REDIS")! },
+            NullLogger<PassportVerificationService>.Instance);
+        string email = $"TEST-{Guid.NewGuid():N}@EXAMPLE.COM";
+        string code = verification.GenerateVerifyCode(email, PassportVerificationService.Registration);
+        Assert.False(await verification.TryConsumeRegistrationCodeAsync(email, code + "Z"));
+
+        bool[] consumed = await Task.WhenAll(
+            Task.Run(() => verification.TryValidateVerifyCode(email, PassportVerificationService.Registration, code)),
+            verification.TryConsumeRegistrationCodeAsync(email, code.ToLowerInvariant()));
+        Assert.Single(consumed, result => result);
+        Assert.False(await verification.TryConsumeRegistrationCodeAsync(email, code));
+    }
+
     private static DbContextOptions<AppDbContext> CreateMySqlOptions()
     {
         string isolatedServer = Environment.GetEnvironmentVariable("HUTAO_EXPORT_TEST_MYSQL")
@@ -154,4 +225,39 @@ public sealed class GithubOAuthMigrationTests
             RefreshToken = string.Empty,
         };
     }
+    private sealed class AccountLockGate : DbCommandInterceptor
+    {
+        private readonly TaskCompletionSource reached = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        private readonly TaskCompletionSource resume = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        private int armed;
+
+        public void Arm()
+        {
+            Volatile.Write(ref armed, 1);
+        }
+
+        public Task WaitUntilBlockedAsync()
+        {
+            return reached.Task.WaitAsync(TimeSpan.FromSeconds(10));
+        }
+
+        public void Release()
+        {
+            resume.TrySetResult();
+        }
+
+        public override async ValueTask<InterceptionResult<int>> NonQueryExecutingAsync(
+            DbCommand command, CommandEventData eventData, InterceptionResult<int> result, CancellationToken cancellationToken = default)
+        {
+            if (command.CommandText.StartsWith("UPDATE `AspNetUsers`", StringComparison.Ordinal) &&
+                Interlocked.Exchange(ref armed, 0) == 1)
+            {
+                reached.TrySetResult();
+                await resume.Task.WaitAsync(cancellationToken);
+            }
+
+            return result;
+        }
+    }
+
 }

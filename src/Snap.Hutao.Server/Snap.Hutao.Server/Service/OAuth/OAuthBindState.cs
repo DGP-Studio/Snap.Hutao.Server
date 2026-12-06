@@ -20,4 +20,6 @@ public sealed class OAuthBindState
     public required long ExpiresAt { get; init; }
 
     public bool Register { get; init; }
+
+    public string? RegistrationEmail { get; init; }
 }

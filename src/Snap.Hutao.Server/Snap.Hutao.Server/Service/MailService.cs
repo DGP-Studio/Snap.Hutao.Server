@@ -26,7 +26,6 @@ public sealed class MailService : IGachaExportMailer
 
     public Task SendRegistrationVerifyCodeAsync(string emailAddress, string code, string language = "CHS")
     {
-        logger.LogInformation("Send Registration Mail to [{Email}] with [{Code}] in [{language}]", emailAddress, code, language);
         MailOptions options = new()
         {
             Subject = language == "CHS"
@@ -76,7 +75,6 @@ public sealed class MailService : IGachaExportMailer
 
     public Task SendResetPasswordVerifyCodeAsync(string emailAddress, string code, string language = "CHS")
     {
-        logger.LogInformation("Send ResetPassword Mail to [{Email}] with [{Code}]", emailAddress, code);
         MailOptions options = new()
         {
             Subject = language == "CHS"
@@ -109,7 +107,6 @@ public sealed class MailService : IGachaExportMailer
 
     public Task SendResetUsernameVerifyCodeAsync(string emailAddress, string code, string language = "CHS")
     {
-        logger.LogInformation("Send ResetPassword Mail to [{Email}] with [{Code}]", emailAddress, code);
         MailOptions options = new()
         {
             Subject = language == "CHS"
@@ -142,7 +139,6 @@ public sealed class MailService : IGachaExportMailer
 
     public Task SendCancelRegistrationVerifyCodeAsync(string emailAddress, string code, string language = "CHS")
     {
-        logger.LogInformation("Send CancelRegistration Mail to [{Email}] with [{Code}]", emailAddress, code);
         MailOptions options = new()
         {
             Subject = language == "CHS"

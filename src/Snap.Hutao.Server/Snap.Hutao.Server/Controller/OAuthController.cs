@@ -4,6 +4,8 @@
 using Microsoft.AspNetCore.WebUtilities;
 using Snap.Hutao.Server.Model.Context;
 using Snap.Hutao.Server.Model.Entity.Passport;
+using Snap.Hutao.Server.Model.Github;
+using Snap.Hutao.Server.Model.Passport;
 using Snap.Hutao.Server.Model.Response;
 using Snap.Hutao.Server.Option;
 using Snap.Hutao.Server.Service.Authorization;
@@ -35,10 +37,10 @@ public class OAuthController : ControllerBase
     }
 
     [HttpGet("Auth")]
-    [SwaggerOperation(Summary = "开始 GitHub 登录、绑定或注册", Description = """
+    [SwaggerOperation(Summary = "开始 GitHub 登录或绑定", Description = """
         提供 provider、device_id、device_name、device_os 和桌面回调地址。
-        注册时传入 register=true，回调使用 HTTP 环回 IP 地址。服务端须启用注册。
-        绑定已有通行证时，先提供该账号的有效 Bearer 凭证并省略 register。升级前签发的凭证须先刷新或重新登录。
+        注册使用 POST /OAuth/Register。
+        绑定已有通行证时，先提供该账号的有效 Bearer 凭证。升级前签发的凭证须先刷新或重新登录。
         """)]
     public async Task<IActionResult> RequestAuthAsync(
         [FromQuery(Name = "provider")] OAuthProviderKind kind,
@@ -53,13 +55,12 @@ public class OAuthController : ControllerBase
             return BadRequest("不支持该登录提供方 | Unsupported sign-in provider");
         }
 
-        bool signedIn = this.TryGetUserId(out int userId);
-        string? registrationCallback = register ? GetRegistrationCallback(callbackUri) : null;
-        if (register && (!appOptions.Github.RegistrationEnabled || signedIn || registrationCallback is null))
+        if (register)
         {
-            return BadRequest("无法开始 GitHub 注册 | GitHub registration is not available for this request");
+            return BadRequest("请先验证邮箱，再使用 POST /OAuth/Register | Verify your email and use POST /OAuth/Register");
         }
 
+        bool signedIn = this.TryGetUserId(out int userId);
         string? credentialVersion = null;
         if (signedIn)
         {
@@ -72,22 +73,35 @@ public class OAuthController : ControllerBase
             }
         }
 
-        string codeVerifier = WebEncoders.Base64UrlEncode(RandomNumberGenerator.GetBytes(32));
-        OAuthBindState state = new()
-        {
-            UserId = signedIn ? userId : -1,
-            CredentialVersion = credentialVersion,
-            DeviceInfo = new(deviceId, deviceName, deviceOs),
-            CallbackUri = registrationCallback ?? callbackUri,
-            CodeVerifier = codeVerifier,
-            ExpiresAt = DateTimeOffset.UtcNow.AddMinutes(10).ToUnixTimeSeconds(),
-            Register = register,
-        };
+        DeviceInfo deviceInfo = new(deviceId, deviceName, deviceOs);
+        return await StartAuthorizationAsync(kind, deviceInfo, callbackUri, signedIn ? userId : -1, credentialVersion)
+            .ConfigureAwait(false);
+    }
 
-        string codeChallenge = WebEncoders.Base64UrlEncode(SHA256.HashData(Encoding.ASCII.GetBytes(codeVerifier)));
-        IOAuthProvider provider = this.serviceProvider.GetRequiredKeyedService<IOAuthProvider>(kind);
+    [HttpPost("Register")]
+    [SwaggerOperation(Summary = "验证胡桃邮箱并开始 GitHub 注册", Description = """
+        先使用 POST /Passport/v2/Verify 申请普通注册验证码。
+        提供 Email、VerifyCode、DeviceId 和 Callback。可提供 DeviceName 和 DeviceOs。
+        使用 HTTP 环回 IP 回调，并在浏览器打开响应 Location 中的 GitHub 授权地址。GitHub 已验证主邮箱必须与提交的邮箱一致。
+        """)]
+    public async Task<IActionResult> RequestRegistrationAsync([FromBody] GithubRegistrationRequest request)
+    {
         HttpContext.Response.Headers.CacheControl = "no-store";
-        return Redirect(await provider.RequestAuthUrlAsync(ProtectState(state), codeChallenge, register).ConfigureAwait(false));
+        if (!appOptions.Github.RegistrationEnabled || this.TryGetUserId(out _) ||
+            GetRegistrationCallback(request.Callback) is not { } callbackUri)
+        {
+            return BadRequest("无法开始 GitHub 注册 | GitHub registration is not available for this request");
+        }
+
+        string normalizedEmail = request.Email.ToUpperInvariant();
+        var verification = serviceProvider.GetRequiredService<IPassportRegistrationVerification>();
+        if (!await verification.TryConsumeRegistrationCodeAsync(normalizedEmail, request.VerifyCode).ConfigureAwait(false))
+        {
+            return BadRequest("胡桃注册验证码无效或已过期 | The Snap Hutao registration code is invalid or expired");
+        }
+
+        return await StartAuthorizationAsync(OAuthProviderKind.Github, new(request.DeviceId, request.DeviceName, request.DeviceOs),
+            callbackUri, registrationEmail: normalizedEmail).ConfigureAwait(false);
     }
 
     [Authorize]
@@ -131,7 +145,8 @@ public class OAuthController : ControllerBase
 
         OAuthBindState? decryptedState = UnprotectState(state);
         if (decryptedState is null || decryptedState.ExpiresAt <= DateTimeOffset.UtcNow.ToUnixTimeSeconds() ||
-            (decryptedState.Register && (!appOptions.Github.RegistrationEnabled || GetRegistrationCallback(decryptedState.CallbackUri) is null)))
+            (decryptedState.Register && (!appOptions.Github.RegistrationEnabled || string.IsNullOrEmpty(decryptedState.RegistrationEmail) ||
+                GetRegistrationCallback(decryptedState.CallbackUri) is null)))
         {
             return BadRequest("授权已失效，请重新发起 GitHub 登录 | Authorization expired or invalid. Start a new GitHub sign-in.");
         }
@@ -168,6 +183,33 @@ public class OAuthController : ControllerBase
         }
 
         return null;
+    }
+
+    private async Task<IActionResult> StartAuthorizationAsync(
+        OAuthProviderKind kind,
+        DeviceInfo deviceInfo,
+        string callbackUri,
+        int userId = -1,
+        string? credentialVersion = null,
+        string? registrationEmail = null)
+    {
+        string codeVerifier = WebEncoders.Base64UrlEncode(RandomNumberGenerator.GetBytes(32));
+        OAuthBindState state = new()
+        {
+            UserId = userId,
+            CredentialVersion = credentialVersion,
+            DeviceInfo = deviceInfo,
+            CallbackUri = callbackUri,
+            CodeVerifier = codeVerifier,
+            ExpiresAt = DateTimeOffset.UtcNow.AddMinutes(10).ToUnixTimeSeconds(),
+            Register = registrationEmail is not null,
+            RegistrationEmail = registrationEmail,
+        };
+
+        string codeChallenge = WebEncoders.Base64UrlEncode(SHA256.HashData(Encoding.ASCII.GetBytes(codeVerifier)));
+        IOAuthProvider provider = this.serviceProvider.GetRequiredKeyedService<IOAuthProvider>(kind);
+        HttpContext.Response.Headers.CacheControl = "no-store";
+        return Redirect(await provider.RequestAuthUrlAsync(ProtectState(state), codeChallenge, state.Register).ConfigureAwait(false));
     }
 
     private string ProtectState(OAuthBindState state)

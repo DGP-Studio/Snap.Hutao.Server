@@ -93,14 +93,19 @@ public class GithubService : IOAuthProvider
         if (state.UserId is -1)
         {
             OAuthBindIdentity? identity = await identities.AsNoTracking().SingleOrDefaultAsync().ConfigureAwait(false);
+            if (state.Register && state.RegistrationEmail is { } registrationEmail && githubOptions.RegistrationEnabled)
+            {
+                if (identity is not null)
+                {
+                    return OAuthResult.Fail("该 GitHub 账号已绑定胡桃通行证，请使用登录功能 | The GitHub account is already linked. Use sign-in instead.");
+                }
+
+                return await RegisterAsync(userResponse, accessTokenResponse, state.DeviceInfo, identities, registrationEmail).ConfigureAwait(false);
+            }
+
             if (identity is not null)
             {
                 return await CompleteGithubSignInAsync(identity, state.DeviceInfo).ConfigureAwait(false);
-            }
-
-            if (state.Register && githubOptions.RegistrationEnabled)
-            {
-                return await RegisterAsync(userResponse, accessTokenResponse, state.DeviceInfo, identities).ConfigureAwait(false);
             }
 
             return OAuthResult.Fail("当前 GitHub 账号未绑定胡桃通行证 | The current GitHub account is not bound to Snap Hutao Passport");
@@ -264,7 +269,8 @@ public class GithubService : IOAuthProvider
         GithubUserResponse user,
         GithubAccessTokenResponse accessToken,
         DeviceInfo deviceInfo,
-        IQueryable<OAuthBindIdentity> identities)
+        IQueryable<OAuthBindIdentity> identities,
+        string registrationEmail)
     {
         const string AlreadyRegistered = "该邮箱已有胡桃通行证，请先登录胡桃通行证再绑定 GitHub | Sign in to the existing Snap Hutao Passport to link GitHub";
         string? email = await githubApiService.GetVerifiedPrimaryEmailAsync(accessToken.AccessToken).ConfigureAwait(false);
@@ -272,6 +278,11 @@ public class GithubService : IOAuthProvider
             email.EndsWith("@users.noreply.github.com", StringComparison.OrdinalIgnoreCase))
         {
             return OAuthResult.Fail("请在 GitHub 中设置并验证可接收邮件的主邮箱 | Set and verify a primary email address that can receive mail on GitHub");
+        }
+
+        if (!string.Equals(email, registrationEmail, StringComparison.OrdinalIgnoreCase))
+        {
+            return OAuthResult.Fail("GitHub 主邮箱与胡桃验证的邮箱不一致 | The GitHub primary email must match the email verified by Snap Hutao");
         }
 
         if (await userManager.FindByNameAsync(email).ConfigureAwait(false) is not null)
