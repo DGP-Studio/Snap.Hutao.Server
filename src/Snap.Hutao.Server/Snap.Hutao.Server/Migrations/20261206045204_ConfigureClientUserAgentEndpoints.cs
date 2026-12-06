@@ -20,18 +20,16 @@ public partial class ConfigureClientUserAgentEndpoints : Migration
     /// <inheritdoc />
     protected override void Up(MigrationBuilder migrationBuilder)
     {
-        migrationBuilder.AddColumn<string>(
-            name: "EnabledEndpointsJson",
-            table: "client_user_agent_policy",
-            type: "longtext",
-            nullable: true)
-            .Annotation("MySql:CharSet", "utf8mb4");
+        ExecuteForEndpointColumn(migrationBuilder, """
+            ALTER TABLE `client_user_agent_policy` ADD COLUMN `EnabledEndpointsJson` longtext CHARACTER SET utf8mb4 NULL
+            """, columnExists: false, suppressTransaction: true);
 
-        migrationBuilder.Sql(CreateRollbackTable);
+        migrationBuilder.Sql(CreateRollbackTable, suppressTransaction: true);
         migrationBuilder.Sql("""
             UPDATE `client_user_agent_policy` AS policy
             INNER JOIN `client_user_agent_endpoint_rollback` AS backup ON backup.`Id` = policy.`Id`
-            SET policy.`EnabledEndpointsJson` = backup.`EnabledEndpointsJson`, policy.`Revision` = UUID();
+            SET policy.`EnabledEndpointsJson` = backup.`EnabledEndpointsJson`, policy.`Revision` = UUID()
+            WHERE NOT (CAST(policy.`EnabledEndpointsJson` AS BINARY) <=> CAST(backup.`EnabledEndpointsJson` AS BINARY));
             """);
 
         // A null endpoint list preserves the original global behavior on configured databases.
@@ -44,28 +42,44 @@ public partial class ConfigureClientUserAgentEndpoints : Migration
             WHERE `Id` = 1 AND `Enabled` = 0 AND `Revision` = '00000000-0000-0000-0000-000000000000' AND `RulesJson` = '[]'
                 AND `EnabledEndpointsJson` IS NULL;
             """);
-        migrationBuilder.Sql("DROP TABLE `client_user_agent_endpoint_rollback`;");
+        migrationBuilder.Sql("DROP TABLE IF EXISTS `client_user_agent_endpoint_rollback`;", suppressTransaction: true);
     }
 
     /// <inheritdoc />
     protected override void Down(MigrationBuilder migrationBuilder)
     {
-        migrationBuilder.Sql(CreateRollbackTable);
-        migrationBuilder.Sql("""
+        migrationBuilder.Sql(CreateRollbackTable, suppressTransaction: true);
+        ExecuteForEndpointColumn(migrationBuilder, """
             REPLACE INTO `client_user_agent_endpoint_rollback` (`Id`, `EnabledEndpointsJson`)
             SELECT `Id`, `EnabledEndpointsJson` FROM `client_user_agent_policy`
-            WHERE `Id` = 1 AND `EnabledEndpointsJson` IS NOT NULL;
-            """);
+            WHERE `Id` = 1 AND `EnabledEndpointsJson` IS NOT NULL
+            """, columnExists: true);
 
         // Older servers cannot represent an enabled policy scoped to specific endpoints.
-        migrationBuilder.Sql("""
+        ExecuteForEndpointColumn(migrationBuilder, """
             UPDATE `client_user_agent_policy`
             SET `Enabled` = 0, `Revision` = UUID()
-            WHERE `Id` = 1 AND `EnabledEndpointsJson` IS NOT NULL;
-            """);
+            WHERE `Id` = 1 AND `EnabledEndpointsJson` IS NOT NULL
+            """, columnExists: true);
 
-        migrationBuilder.DropColumn(
-            name: "EnabledEndpointsJson",
-            table: "client_user_agent_policy");
+        ExecuteForEndpointColumn(migrationBuilder, """
+            ALTER TABLE `client_user_agent_policy` DROP COLUMN `EnabledEndpointsJson`
+            """, columnExists: true, suppressTransaction: true);
+    }
+
+    private static void ExecuteForEndpointColumn(MigrationBuilder migrationBuilder, string sql, bool columnExists, bool suppressTransaction = false)
+    {
+        // MySQL commits DDL before EF records the migration. Check the actual schema when retrying.
+        string condition = columnExists ? "EXISTS" : "NOT EXISTS";
+        string escapedSql = sql.Replace("'", "''", StringComparison.Ordinal);
+        migrationBuilder.Sql($"""
+            SET @hutao_ua_endpoint_sql = IF({condition} (
+                SELECT 1 FROM `information_schema`.`COLUMNS`
+                WHERE `TABLE_SCHEMA` = DATABASE() AND `TABLE_NAME` = 'client_user_agent_policy' AND `COLUMN_NAME` = 'EnabledEndpointsJson'
+            ), '{escapedSql}', 'SELECT 1');
+            PREPARE hutao_ua_endpoint_stmt FROM @hutao_ua_endpoint_sql;
+            EXECUTE hutao_ua_endpoint_stmt;
+            DEALLOCATE PREPARE hutao_ua_endpoint_stmt;
+            """, suppressTransaction);
     }
 }

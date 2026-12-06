@@ -342,6 +342,12 @@ public sealed class ClientUserAgentHttpTests
     [ExportIntegrationFact("HUTAO_EXPORT_TEST_MYSQL")]
     public async Task MySqlMigrationSeedsBackupDefaultsAndPreservesConfiguredPolicies()
     {
+        const string beforeUaMigration = "20250714120810_FlattenRefreshTokenDeviceInfo";
+        const string initialUaMigration = "20261205184242_AddClientUserAgentPolicy";
+        const string endpointMigration = "20261206045204_ConfigureClientUserAgentEndpoints";
+        const string chosenEndpoints = """["GET /GachaLog/Entries","POST /Redeem/Use"]""";
+        const string addEndpointColumn = "ALTER TABLE `client_user_agent_policy` ADD COLUMN `EnabledEndpointsJson` longtext CHARACTER SET utf8mb4 NULL;";
+
         MySqlConnector.MySqlConnectionStringBuilder connection = new(Environment.GetEnvironmentVariable("HUTAO_EXPORT_TEST_MYSQL")!)
         {
             Database = $"hutao_ua_{Guid.NewGuid():N}",
@@ -351,7 +357,12 @@ public sealed class ClientUserAgentHttpTests
         await using AppDbContext db = new(builder.Options);
         try
         {
-            await db.Database.MigrateAsync("20250714120810_FlattenRefreshTokenDeviceInfo");
+            await db.Database.MigrateAsync(beforeUaMigration);
+            await db.Database.MigrateAsync(initialUaMigration);
+
+            // MySQL committed the column addition before EF could record the migration.
+            await db.Database.ExecuteSqlRawAsync(addEndpointColumn);
+            Assert.Contains(endpointMigration, await db.Database.GetPendingMigrationsAsync());
             await db.Database.MigrateAsync();
             Assert.False(db.Database.HasPendingModelChanges());
             ClientUserAgentPolicy policy = await db.ClientUserAgentPolicies.AsNoTracking().SingleAsync();
@@ -359,21 +370,35 @@ public sealed class ClientUserAgentHttpTests
             Assert.Equal(6, ClientUserAgentService.ReadEnabledEndpoints(policy)!.Count);
             Assert.Equal("Snap Hutao", Assert.Single(ClientUserAgentService.ReadRules(policy)).ClientName);
 
-            const string initialUaMigration = "20261205184242_AddClientUserAgentPolicy";
-            const string beforeUaMigration = "20250714120810_FlattenRefreshTokenDeviceInfo";
-            const string chosenEndpoints = """["GET /GachaLog/Entries","POST /Redeem/Use"]""";
             await db.ClientUserAgentPolicies.ExecuteUpdateAsync(setters => setters.SetProperty(p => p.EnabledEndpointsJson, chosenEndpoints));
+            await db.Database.MigrateAsync(initialUaMigration);
+
+            // MySQL committed the column removal before EF could delete the history entry.
+            await db.Database.ExecuteSqlAsync($"""
+                INSERT INTO `__EFMigrationsHistory` (`MigrationId`, `ProductVersion`)
+                SELECT {endpointMigration}, `ProductVersion` FROM `__EFMigrationsHistory` WHERE `MigrationId` = {initialUaMigration};
+                """);
             await db.Database.MigrateAsync(initialUaMigration);
             Assert.Equal(0, await db.Database.SqlQueryRaw<int>("SELECT Enabled AS Value FROM client_user_agent_policy WHERE Id = 1").SingleAsync());
             Assert.Equal(policy.RulesJson, await db.Database.SqlQueryRaw<string>("SELECT RulesJson AS Value FROM client_user_agent_policy WHERE Id = 1").SingleAsync());
             Guid configuredRevision = Guid.NewGuid();
             string configuredRules = """[{"Id":"298a7384-79dc-40ab-a707-90b825101df8","ClientName":"OtherClient","Mode":"Any"}]""";
             await db.Database.ExecuteSqlAsync($"UPDATE client_user_agent_policy SET Revision = {configuredRevision}, RulesJson = {configuredRules} WHERE Id = 1");
+            await db.Database.ExecuteSqlRawAsync(addEndpointColumn);
             await db.Database.MigrateAsync();
             ClientUserAgentPolicy restored = await db.ClientUserAgentPolicies.AsNoTracking().SingleAsync();
             Assert.False(restored.Enabled);
             Assert.Equal(chosenEndpoints, restored.EnabledEndpointsJson);
             Assert.Equal(configuredRules, restored.RulesJson);
+
+            // The data changes and cleanup can also commit before EF records the upgrade.
+            await db.Database.ExecuteSqlAsync($"DELETE FROM `__EFMigrationsHistory` WHERE `MigrationId` = {endpointMigration};");
+            await db.Database.MigrateAsync();
+            ClientUserAgentPolicy replayed = await db.ClientUserAgentPolicies.AsNoTracking().SingleAsync();
+            Assert.False(replayed.Enabled);
+            Assert.Equal(chosenEndpoints, replayed.EnabledEndpointsJson);
+            Assert.Equal(configuredRules, replayed.RulesJson);
+            Assert.Equal(restored.Revision, replayed.Revision);
 
             await db.Database.MigrateAsync(beforeUaMigration);
             await db.Database.MigrateAsync(initialUaMigration);

@@ -114,5 +114,6 @@
 - 可配置接口来自带 `ValidateClientUserAgent` 标记的路由，以 HTTP 方法和路由模板标识，涵盖通行证、祈愿云、CDN 授权、桌面兑换、云权益维护动作和 `POST /Record/Upload`。`/Redeem/Use` 只在已登录且省略 username 的桌面分支应用该开关。网页祈愿导出、公开兑换及 OAuth 浏览器跳转和回调沿用各自的验证。通过 UA 校验后仍须满足原有账号与权益要求。
 - `/Passport/v2/LoggedInDevices`、`/Passport/v2/RevokeToken`、`/Passport/v2/RevokeAllTokens`、`/OAuth/Status` 和 `/OAuth/Unbind` 按账号鉴权，即使 UA 校验开启也能查看和处理当前账号的设备、刷新令牌或第三方登录绑定。已发出的访问令牌按原有效期失效。
 - 受管请求及后台规则操作在 UA 策略表或初始行不可读时返回 HTTP 503。恢复时先核对迁移记录，再从备份恢复策略表或策略行。回滚接口开关迁移前先备份并将依赖新列的实例移出流量。回滚会保留允许规则、在回滚表保存接口选择，并暂停已按接口配置的校验。重新升级会恢复接口选择，保留升级时的规则和总开关状态。继续回滚初始迁移会删除策略表和回滚表。
+- `ConfigureClientUserAgentEndpoints` 可从 MySQL 已提交表结构变更、EF 尚未更新迁移记录的状态继续执行。升级中断后重新运行迁移即可完成默认策略初始化或恢复回滚前的接口选择。回滚中断后重新执行相同的目标迁移。
 - 客户端不受支持和版本不符合条件分别使用现有响应格式的 `511004`、`511005`。后台登录和管理请求从 Sentry 事件及事务过滤，不得记录密码、会话或表单令牌。
-- `ClientUserAgentHttpTests` 覆盖初始接口范围、逐接口开关、规则管理、权限撤销、CSRF、过期修订号、版本边界、策略存储缺失及空名单恢复。`browser/user-agent-admin.cjs` 验证接口搜索、独立切换和过期修订号处理。设置 `HUTAO_EXPORT_TEST_MYSQL` 可在隔离 MySQL 8 验证初始默认值、升级保留现有策略和回滚，测试使用唯一的 `hutao_ua_` 数据库。
+- `ClientUserAgentHttpTests` 覆盖初始接口范围、逐接口开关、规则管理、权限撤销、CSRF、过期修订号、版本边界、策略存储缺失及空名单恢复。`browser/user-agent-admin.cjs` 验证接口搜索、独立切换和过期修订号处理。设置 `HUTAO_EXPORT_TEST_MYSQL` 可在隔离 MySQL 8 验证初始默认值、升级保留现有策略、回滚以及迁移中断后重试，测试使用唯一的 `hutao_ua_` 数据库。
