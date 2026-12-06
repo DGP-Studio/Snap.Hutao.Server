@@ -207,7 +207,7 @@ public static class Program
                 };
             });
 
-        services.AddClientUserAgentManagement();
+        services.AddClientUserAgentManagement(appOptions.ClientUserAgentAdmin);
 
         // Identity
         services
@@ -329,6 +329,7 @@ public static class Program
             option.SwaggerEndpoint("/swagger/Distribution/swagger.json", "分发管理");
             option.SwaggerEndpoint("/swagger/Redeem/swagger.json", "兑换码");
             option.SwaggerEndpoint("/swagger/OAuth/swagger.json", "OAuth");
+            option.SwaggerEndpoint("/swagger/Services/swagger.json", "服务管理");
             option.SwaggerEndpoint("/swagger/ClientUserAgentAdmin/swagger.json", "UA 管理");
 
             option.DefaultModelExpandDepth(-1);

@@ -75,15 +75,28 @@ public sealed class ClientUserAgentAdminController : ControllerBase
     [SwaggerOperation(Summary = "查看 UA 校验状态与允许规则", Description = "使用后台会话 Cookie 查询校验开关和现有规则。")]
     public async Task<IActionResult> GetPolicyAsync(CancellationToken cancellationToken)
     {
-        ClientUserAgentPolicy policy = await policyService.ReadPolicyAsync(cancellationToken).ConfigureAwait(false);
-        return Ok(new { enabled = policy.Enabled, rules = ClientUserAgentService.ReadRules(policy) });
+        if (await policyService.ReadPolicyAsync(cancellationToken).ConfigureAwait(false) is not { } policy)
+        {
+            return ClientUserAgentService.PolicyUnavailable(HttpContext);
+        }
+
+        return Ok(new { enabled = policy.Enabled, revision = policy.Revision, rules = ClientUserAgentService.ReadRules(policy) });
     }
 
     [HttpPut("settings")]
-    [SwaggerOperation(Summary = "设置桌面 UA 校验开关", Description = "提交 Enabled，附上后台会话和 X-Hutao-CSRF。开启后空名单会拒绝所有受管桌面请求。")]
+    [SwaggerOperation(Summary = "设置桌面 UA 校验开关", Description = "提交 Enabled 和查询策略时收到的 Revision，附上后台会话和 X-Hutao-CSRF。如果策略已更新，服务器返回 409，请重新查询并核对规则。开启后空名单会拒绝所有受管桌面请求。")]
     public async Task<IActionResult> SetEnabledAsync([FromBody] ClientUserAgentSettings settings, CancellationToken cancellationToken)
     {
-        ClientUserAgentPolicy policy = await policyService.ReadPolicyAsync(cancellationToken).ConfigureAwait(false);
+        if (await policyService.ReadPolicyAsync(cancellationToken).ConfigureAwait(false) is not { } policy)
+        {
+            return ClientUserAgentService.PolicyUnavailable(HttpContext);
+        }
+
+        if (settings.Revision != policy.Revision)
+        {
+            return Conflict(new { message = "策略已更新，请核对当前规则后重新确认开关。" });
+        }
+
         policy.Enabled = settings.Enabled.GetValueOrDefault();
         return await SaveAsync(policy, ClientUserAgentService.ReadRules(policy), cancellationToken).ConfigureAwait(false);
     }
@@ -106,7 +119,11 @@ public sealed class ClientUserAgentAdminController : ControllerBase
     [SwaggerOperation(Summary = "删除允许的客户端", Description = "指定规则 id，使用后台会话和 X-Hutao-CSRF。删除最后一条规则时，校验开关保持原状态。")]
     public async Task<IActionResult> DeleteRuleAsync(Guid id, CancellationToken cancellationToken)
     {
-        ClientUserAgentPolicy policy = await policyService.ReadPolicyAsync(cancellationToken).ConfigureAwait(false);
+        if (await policyService.ReadPolicyAsync(cancellationToken).ConfigureAwait(false) is not { } policy)
+        {
+            return ClientUserAgentService.PolicyUnavailable(HttpContext);
+        }
+
         List<ClientUserAgentRule> rules = ClientUserAgentService.ReadRules(policy);
         if (rules.RemoveAll(rule => rule.Id == id) == 0)
         {
@@ -123,7 +140,11 @@ public sealed class ClientUserAgentAdminController : ControllerBase
             return BadRequest(new { message = error });
         }
 
-        ClientUserAgentPolicy policy = await policyService.ReadPolicyAsync(cancellationToken).ConfigureAwait(false);
+        if (await policyService.ReadPolicyAsync(cancellationToken).ConfigureAwait(false) is not { } policy)
+        {
+            return ClientUserAgentService.PolicyUnavailable(HttpContext);
+        }
+
         List<ClientUserAgentRule> rules = ClientUserAgentService.ReadRules(policy);
         int existing = id.HasValue ? rules.FindIndex(candidate => candidate.Id == id.Value) : -1;
         if (id.HasValue && existing < 0)
@@ -165,6 +186,10 @@ public sealed class ClientUserAgentAdminController : ControllerBase
         catch (DbUpdateConcurrencyException)
         {
             return Conflict(new { message = "其他管理员已更新规则，请刷新后重试。" });
+        }
+        catch (DbUpdateException)
+        {
+            return ClientUserAgentService.PolicyUnavailable(HttpContext);
         }
     }
 }

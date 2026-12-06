@@ -188,10 +188,16 @@ byId("logout").addEventListener("click", (event) => {
 });
 
 byId("toggle-policy").addEventListener("click", (event) => {
-    const enabled = !policy.enabled;
+    const { enabled: wasEnabled, revision } = policy;
+    const enabled = !wasEnabled;
     if (enabled && !policy.rules.length && !window.confirm("允许名单为空。开启后，所有受管桌面请求均会被拒绝。继续开启？")) return;
     run(event.currentTarget, async () => {
-        await write("/settings", "PUT", { Enabled: enabled });
+        try {
+            await write("/settings", "PUT", { Enabled: enabled, Revision: revision });
+        } catch (error) {
+            if (error.status === 409) await refresh();
+            throw error;
+        }
         await refresh();
         announce(enabled ? "已开启校验。" : "已关闭校验。");
     });

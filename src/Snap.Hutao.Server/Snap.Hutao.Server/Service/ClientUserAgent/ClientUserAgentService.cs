@@ -7,6 +7,7 @@ using Snap.Hutao.Server.Model.ClientUserAgent;
 using Snap.Hutao.Server.Model.Context;
 using Snap.Hutao.Server.Model.Entity;
 using Snap.Hutao.Server.Model.Response;
+using System.Data.Common;
 
 namespace Snap.Hutao.Server.Service.ClientUserAgent;
 
@@ -59,9 +60,25 @@ public sealed class ClientUserAgentService
         return JsonSerializer.Deserialize<List<ClientUserAgentRule>>(policy.RulesJson)!;
     }
 
-    public Task<ClientUserAgentPolicy> ReadPolicyAsync(CancellationToken cancellationToken)
+    public static JsonResult PolicyUnavailable(HttpContext context)
     {
-        return dbContext.ClientUserAgentPolicies.SingleAsync(policy => policy.Id == ClientUserAgentPolicy.PolicyId, cancellationToken);
+        context.Response.Headers.CacheControl = "no-store";
+        return new(new Response(ReturnCode.InternalStateException, "暂时无法读取或保存 UA 策略，请联系运维检查策略存储。"))
+        {
+            StatusCode = StatusCodes.Status503ServiceUnavailable,
+        };
+    }
+
+    public async Task<ClientUserAgentPolicy?> ReadPolicyAsync(CancellationToken cancellationToken)
+    {
+        try
+        {
+            return await dbContext.ClientUserAgentPolicies.SingleOrDefaultAsync(policy => policy.Id == ClientUserAgentPolicy.PolicyId, cancellationToken).ConfigureAwait(false);
+        }
+        catch (DbException)
+        {
+            return null;
+        }
     }
 
     public async Task SaveAsync(ClientUserAgentPolicy policy, List<ClientUserAgentRule> rules, CancellationToken cancellationToken)
@@ -73,7 +90,11 @@ public sealed class ClientUserAgentService
 
     public async Task<IActionResult?> CheckAsync(HttpContext context)
     {
-        ClientUserAgentPolicy policy = await ReadPolicyAsync(context.RequestAborted).ConfigureAwait(false);
+        if (await ReadPolicyAsync(context.RequestAborted).ConfigureAwait(false) is not { } policy)
+        {
+            return PolicyUnavailable(context);
+        }
+
         if (!policy.Enabled)
         {
             return null;

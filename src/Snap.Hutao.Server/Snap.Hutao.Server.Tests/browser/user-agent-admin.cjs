@@ -1,0 +1,72 @@
+/* Copyright (c) DGP Studio. All rights reserved. Licensed under the MIT license. */
+'use strict';
+const assert = require('node:assert/strict');
+const path = require('node:path');
+const { chromium } = require('playwright');
+
+async function run() {
+    const origin = 'http://127.0.0.1';
+    const api = '/admin/user-agent/api';
+    const root = path.resolve(__dirname, '../../Snap.Hutao.Server/wwwroot');
+    const files = new Map([
+        ['/admin/user-agent.html', 'text/html; charset=utf-8'],
+        ['/css/user-agent-admin.css', 'text/css; charset=utf-8'],
+        ['/js/user-agent-admin.js', 'application/javascript; charset=utf-8'],
+        ['/favicon.ico', 'image/x-icon'],
+    ]);
+    const reviewedRevision = '00000000-0000-0000-0000-000000000001';
+    const currentRevision = '00000000-0000-0000-0000-000000000002';
+    const conflict = '策略已更新，请核对当前规则后重新确认开关。';
+    let policy = { enabled: false, revision: reviewedRevision, rules: [{ Id: 'rule', ClientName: 'Snap Hutao', Mode: 'Any' }] };
+    const writes = [];
+    const browser = await chromium.launch();
+    try {
+        const page = await browser.newPage();
+        await page.route(`${origin}/**`, async route => {
+            const request = route.request();
+            const url = new URL(request.url()).pathname;
+            if (files.has(url)) {
+                return route.fulfill({ path: path.join(root, url.slice(1)), contentType: files.get(url) });
+            }
+            if (url === api) return route.fulfill({ json: policy });
+            if (url === `${api}/antiforgery`) return route.fulfill({ json: { token: 'fixture-form-token' } });
+            if (url === `${api}/settings` && request.method() === 'PUT') {
+                const write = request.postDataJSON();
+                writes.push(write);
+                if (write.Revision !== policy.revision) return route.fulfill({ status: 409, json: { message: conflict } });
+                policy = { ...policy, enabled: write.Enabled, revision: '00000000-0000-0000-0000-000000000003' };
+                return route.fulfill({ status: 204 });
+            }
+            return route.fulfill({ status: 404 });
+        });
+        await page.goto(`${origin}/admin/user-agent.html`);
+        await page.getByRole('cell', { name: 'Snap Hutao', exact: true }).waitFor();
+        policy = { enabled: false, revision: currentRevision, rules: [] };
+        await page.getByRole('button', { name: '开启校验' }).click();
+        await page.getByText(conflict, { exact: true }).waitFor();
+        await page.getByText('暂无允许规则。', { exact: true }).waitFor();
+        assert.deepEqual(writes, [{ Enabled: true, Revision: reviewedRevision }]);
+        assert.equal(policy.enabled, false);
+
+        const confirmation = page.waitForEvent('dialog').then(async dialog => {
+            const message = dialog.message();
+            await dialog.accept();
+            return message;
+        });
+        await page.getByRole('button', { name: '开启校验' }).click();
+        assert.match(await confirmation, /允许名单为空/);
+        await page.getByText('已开启', { exact: true }).waitFor();
+        assert.deepEqual(writes, [
+            { Enabled: true, Revision: reviewedRevision },
+            { Enabled: true, Revision: currentRevision },
+        ]);
+        console.log('PASS user-agent admin refreshes a stale rule list and requires fresh confirmation');
+    } finally {
+        await browser.close();
+    }
+}
+
+run().catch(error => {
+    console.error(error);
+    process.exitCode = 1;
+});

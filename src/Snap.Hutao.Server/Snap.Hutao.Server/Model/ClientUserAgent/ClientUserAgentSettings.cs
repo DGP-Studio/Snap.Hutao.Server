@@ -7,4 +7,7 @@ public sealed record ClientUserAgentSettings
 {
     [Required]
     public bool? Enabled { get; init; }
+
+    [Required]
+    public Guid? Revision { get; init; }
 }

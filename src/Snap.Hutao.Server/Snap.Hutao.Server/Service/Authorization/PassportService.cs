@@ -186,20 +186,13 @@ public sealed class PassportService
         return await CreateTokenResponseAsync(refreshToken);
     }
 
-    public async Task<bool> RevokeRefreshTokenAsync(string deviceId)
+    public async Task<bool> RevokeRefreshTokenAsync(int userId, string deviceId)
     {
-        RefreshToken? refreshToken = await appDbContext.RefreshTokens
-            .FirstOrDefaultAsync(rt => rt.DeviceId == deviceId)
+        int removed = await appDbContext.RefreshTokens
+            .Where(rt => rt.UserId == userId && rt.DeviceId == deviceId)
+            .ExecuteDeleteAsync()
             .ConfigureAwait(false);
-
-        if (refreshToken == null)
-        {
-            return false;
-        }
-
-        await appDbContext.RefreshTokens.RemoveAndSaveAsync(refreshToken).ConfigureAwait(false);
-
-        return true;
+        return removed > 0;
     }
 
     public async Task RevokeAllUserTokensAsync(int userId)

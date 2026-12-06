@@ -2,7 +2,9 @@
 // Licensed under the MIT license.
 
 using Microsoft.AspNetCore.Authentication.Cookies;
+using Snap.Hutao.Server.Core;
 using Snap.Hutao.Server.Model.Entity.Passport;
+using Snap.Hutao.Server.Option;
 using System.Security.Claims;
 using System.Threading.RateLimiting;
 
@@ -16,7 +18,7 @@ public static class ClientUserAgentAdminAuthentication
     public const string LoginRateLimit = "HutaoUserAgentAdminLogin";
     public const string SecurityStampClaim = "hutao:admin:security_stamp";
 
-    public static IServiceCollection AddClientUserAgentManagement(this IServiceCollection services)
+    public static IServiceCollection AddClientUserAgentManagement(this IServiceCollection services, ClientUserAgentAdminOptions adminOptions)
     {
         services.AddScoped<ClientUserAgentService>();
         services.AddAuthentication().AddCookie(Scheme, options =>
@@ -55,7 +57,7 @@ public static class ClientUserAgentAdminAuthentication
         {
             options.RejectionStatusCode = StatusCodes.Status429TooManyRequests;
             options.AddPolicy(LoginRateLimit, context => RateLimitPartition.GetFixedWindowLimiter(
-                context.Connection.RemoteIpAddress?.ToString() ?? string.Empty,
+                ClientIpAddress.Resolve(context, adminOptions.TrustedProxies),
                 _ => new FixedWindowRateLimiterOptions { PermitLimit = 15, Window = TimeSpan.FromMinutes(1) }));
         });
 

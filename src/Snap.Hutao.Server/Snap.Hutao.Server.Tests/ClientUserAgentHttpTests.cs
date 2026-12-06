@@ -7,10 +7,14 @@ using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.Mvc.Controllers;
+using Microsoft.AspNetCore.Mvc.Infrastructure;
 using Microsoft.AspNetCore.TestHost;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Snap.Hutao.Server.Controller;
+using Snap.Hutao.Server.Controller.Filter;
+using Snap.Hutao.Server.Core;
 using Snap.Hutao.Server.Model.ClientUserAgent;
 using Snap.Hutao.Server.Model.Context;
 using Snap.Hutao.Server.Model.Entity;
@@ -63,7 +67,7 @@ public sealed class ClientUserAgentHttpTests
         Assert.Contains("secure", adminCookie, StringComparison.OrdinalIgnoreCase);
         Assert.Contains("samesite=strict", adminCookie, StringComparison.OrdinalIgnoreCase);
 
-        using HttpResponseMessage unprotected = await session.SendAsync(HttpMethod.Put, "/settings", new { Enabled = true });
+        using HttpResponseMessage unprotected = await session.SendAsync(HttpMethod.Put, "/settings", new { Enabled = true, Revision = Guid.Empty });
         Assert.Equal(HttpStatusCode.BadRequest, unprotected.StatusCode);
         using HttpResponseMessage add = await session.WriteAsync(HttpMethod.Post, "/rules", new ClientUserAgentRule { ClientName = "Snap Hutao" });
         Assert.Equal(HttpStatusCode.NoContent, add.StatusCode);
@@ -81,7 +85,8 @@ public sealed class ClientUserAgentHttpTests
             ClientName = "Snap Hutao", Mode = ClientVersionMode.Range, MinimumVersion = "1.17.1", MaximumVersion = "2.0.0", IncludeMaximum = false,
         });
         Assert.Equal(HttpStatusCode.NoContent, edited.StatusCode);
-        using HttpResponseMessage enabled = await session.WriteAsync(HttpMethod.Put, "/settings", new { Enabled = true });
+        Guid revision = (await ReadPolicyAsync(session)).GetProperty("revision").GetGuid();
+        using HttpResponseMessage enabled = await session.WriteAsync(HttpMethod.Put, "/settings", new { Enabled = true, Revision = revision });
         Assert.Equal(HttpStatusCode.NoContent, enabled.StatusCode);
 
         using HttpResponseMessage missing = await desktop.PostAsJsonAsync("/Passport/v2/RefreshToken", new { });
@@ -111,6 +116,110 @@ public sealed class ClientUserAgentHttpTests
         environment.Context.SaveChanges();
         using HttpResponseMessage revoked = await fresh.SendAsync(HttpMethod.Get);
         Assert.Equal(HttpStatusCode.Unauthorized, revoked.StatusCode);
+    }
+
+    [Fact]
+    public async Task EnablingRequiresTheRevisionOfTheReviewedRules()
+    {
+        using ExportTestEnvironment environment = new();
+        await using WebApplication app = await CreateServerAsync(environment);
+        using AdminSession editor = await SignInMaintainerAsync(app);
+        using AdminSession reviewer = new(app.GetTestServer());
+        using HttpResponseMessage secondLogin = await reviewer.WriteAsync(HttpMethod.Post, "/login", new { UserName = Maintainer, Password });
+        Assert.Equal(HttpStatusCode.NoContent, secondLogin.StatusCode);
+        using HttpResponseMessage added = await editor.WriteAsync(HttpMethod.Post, "/rules", new ClientUserAgentRule { ClientName = "Snap Hutao" });
+        Assert.Equal(HttpStatusCode.NoContent, added.StatusCode);
+        JsonElement reviewed = await ReadPolicyAsync(reviewer);
+        Guid id = reviewed.GetProperty("rules")[0].GetProperty("Id").GetGuid();
+        Guid revision = reviewed.GetProperty("revision").GetGuid();
+        using HttpResponseMessage deleted = await editor.WriteAsync(HttpMethod.Delete, $"/rules/{id}");
+        Assert.Equal(HttpStatusCode.NoContent, deleted.StatusCode);
+
+        using HttpResponseMessage missingRevision = await reviewer.WriteAsync(HttpMethod.Put, "/settings", new { Enabled = true });
+        Assert.Equal(HttpStatusCode.BadRequest, missingRevision.StatusCode);
+        using HttpResponseMessage stale = await reviewer.WriteAsync(HttpMethod.Put, "/settings", new { Enabled = true, Revision = revision });
+        Assert.Equal(HttpStatusCode.Conflict, stale.StatusCode);
+        JsonElement current = await ReadPolicyAsync(reviewer);
+        Assert.False(current.GetProperty("enabled").GetBoolean());
+        Assert.Empty(current.GetProperty("rules").EnumerateArray());
+        using HttpResponseMessage confirmed = await reviewer.WriteAsync(HttpMethod.Put, "/settings", new { Enabled = true, Revision = current.GetProperty("revision").GetGuid() });
+        Assert.Equal(HttpStatusCode.NoContent, confirmed.StatusCode);
+        Assert.True((await ReadPolicyAsync(reviewer)).GetProperty("enabled").GetBoolean());
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task UnavailablePolicyReturnsServiceUnavailableWithoutAllowingDesktopAccess(bool missingTable)
+    {
+        using ExportTestEnvironment environment = new();
+        if (missingTable)
+        {
+            await environment.Context.Database.ExecuteSqlRawAsync("DROP TABLE client_user_agent_policy");
+        }
+        else
+        {
+            await environment.Context.ClientUserAgentPolicies.ExecuteDeleteAsync();
+        }
+
+        await using WebApplication app = await CreateServerAsync(environment);
+        using AdminSession session = await SignInMaintainerAsync(app);
+        using HttpResponseMessage adminPolicy = await session.SendAsync(HttpMethod.Get);
+        Assert.Equal(HttpStatusCode.ServiceUnavailable, adminPolicy.StatusCode);
+        using HttpResponseMessage adminWrite = await session.WriteAsync(HttpMethod.Put, "/settings", new { Enabled = false, Revision = Guid.Empty });
+        Assert.Equal(HttpStatusCode.ServiceUnavailable, adminWrite.StatusCode);
+        using HttpClient desktop = app.GetTestClient();
+        using HttpResponseMessage guarded = await desktop.GetAsync(GachaStatistics);
+        Assert.Equal(HttpStatusCode.ServiceUnavailable, guarded.StatusCode);
+        Assert.Equal(ReturnCode.InternalStateException, await ReadCodeAsync(guarded));
+        Assert.True(guarded.Headers.CacheControl?.NoStore);
+    }
+
+    [Fact]
+    public async Task TokenRevocationDoesNotDependOnUserAgentAndStaysAccountScoped()
+    {
+        using ExportTestEnvironment environment = new();
+        await using WebApplication app = await CreateServerAsync(environment);
+        var actions = app.Services.GetRequiredService<IActionDescriptorCollectionProvider>().ActionDescriptors.Items
+            .OfType<ControllerActionDescriptor>().Where(action => action.ControllerTypeInfo.AsType() == typeof(PassportV2Controller));
+        foreach (string actionName in new[] { nameof(PassportV2Controller.RevokeTokenAsync), nameof(PassportV2Controller.RevokeAllTokensAsync) })
+        {
+            ControllerActionDescriptor action = Assert.Single(actions, item => item.MethodInfo.Name == actionName);
+            Assert.Contains(action.EndpointMetadata, item => item is AuthorizeAttribute);
+            Assert.DoesNotContain(action.FilterDescriptors, descriptor => descriptor.Filter is ValidateClientUserAgentAttribute);
+        }
+
+        environment.Context.RefreshTokens.AddRange(
+            new RefreshToken { UserId = 1, DeviceId = "shared-device", Token = "synthetic-account-one" },
+            new RefreshToken { UserId = 1, DeviceId = "shared-device", Token = "synthetic-account-one-second" },
+            new RefreshToken { UserId = 1, DeviceId = "another-device", Token = "synthetic-account-one-another-device" },
+            new RefreshToken { UserId = 2, DeviceId = "shared-device", Token = "synthetic-account-two" });
+        await environment.Context.SaveChangesAsync();
+        environment.Options.JwtRaw = "Synthetic token revocation fixture only";
+        using IServiceScope scope = app.Services.CreateScope();
+        PassportService service = new(scope.ServiceProvider.GetRequiredService<UserManager<HutaoUser>>(), environment.Context, environment.Options);
+        Assert.True(await service.RevokeRefreshTokenAsync(1, "shared-device"));
+        Assert.Equal(new[] { "synthetic-account-one-another-device", "synthetic-account-two" },
+            await environment.Context.RefreshTokens.OrderBy(token => token.UserId).Select(token => token.Token).ToArrayAsync());
+        Assert.False(await service.RevokeRefreshTokenAsync(1, "shared-device"));
+        await service.RevokeAllUserTokensAsync(1);
+        Assert.Equal("synthetic-account-two", await environment.Context.RefreshTokens.Select(token => token.Token).SingleAsync());
+    }
+
+    [Fact]
+    public void TrustedIngressKeepsAdminLoginClientAddressesSeparate()
+    {
+        DefaultHttpContext context = new();
+        context.Connection.RemoteIpAddress = IPAddress.Parse("192.0.2.10");
+        context.Request.Headers["X-Forwarded-For"] = "198.51.100.99";
+        context.Request.Headers["X-Real-IP"] = "198.51.100.11";
+        Assert.Equal("192.0.2.10", ClientIpAddress.Resolve(context, []));
+        string[] trusted = ["192.0.2.0/24"];
+        Assert.Equal("198.51.100.11", ClientIpAddress.Resolve(context, trusted));
+        context.Request.Headers["X-Real-IP"] = "198.51.100.12";
+        Assert.Equal("198.51.100.12", ClientIpAddress.Resolve(context, trusted));
+        context.Request.Headers.Remove("X-Real-IP");
+        Assert.Equal("192.0.2.10", ClientIpAddress.Resolve(context, trusted));
     }
 
     [ExportIntegrationFact("HUTAO_EXPORT_TEST_MYSQL")]
@@ -148,8 +257,8 @@ public sealed class ClientUserAgentHttpTests
         await using AppDbContext secondContext = new(builder.Options);
         ClientUserAgentService first = new(firstContext);
         ClientUserAgentService second = new(secondContext);
-        ClientUserAgentPolicy current = await first.ReadPolicyAsync(default);
-        ClientUserAgentPolicy stale = await second.ReadPolicyAsync(default);
+        ClientUserAgentPolicy current = Assert.IsType<ClientUserAgentPolicy>(await first.ReadPolicyAsync(default));
+        ClientUserAgentPolicy stale = Assert.IsType<ClientUserAgentPolicy>(await second.ReadPolicyAsync(default));
         current.Enabled = true;
         await first.SaveAsync(current, [new() { ClientName = "Snap Hutao" }], default);
         await Assert.ThrowsAsync<DbUpdateConcurrencyException>(() => second.SaveAsync(stale, [], default));
@@ -170,7 +279,7 @@ public sealed class ClientUserAgentHttpTests
     {
         using ExportTestEnvironment environment = new();
         ClientUserAgentService service = new(environment.Context);
-        ClientUserAgentPolicy policy = await service.ReadPolicyAsync(default);
+        ClientUserAgentPolicy policy = Assert.IsType<ClientUserAgentPolicy>(await service.ReadPolicyAsync(default));
         policy.Enabled = true;
         await service.SaveAsync(policy, [new()
         {
@@ -201,7 +310,7 @@ public sealed class ClientUserAgentHttpTests
         services.AddIdentityCore<HutaoUser>().AddEntityFrameworkStores<AppDbContext>();
         services.AddAuthentication("Bearer").AddJwtBearer();
         services.AddAuthorization();
-        services.AddClientUserAgentManagement();
+        services.AddClientUserAgentManagement(environment.Options.ClientUserAgentAdmin);
         services.AddMemoryCache();
         services.AddScoped<GachaLogService>();
         services.AddSingleton<IAuthorizationMiddlewareResultHandler, ResponseAuthorizationMiddlewareResultHandler>();
@@ -222,11 +331,28 @@ public sealed class ClientUserAgentHttpTests
 
     private static async Task<Guid> GetRuleIdAsync(AdminSession session)
     {
+        JsonElement policy = await ReadPolicyAsync(session);
+        Assert.False(policy.GetProperty("enabled").GetBoolean());
+        return policy.GetProperty("rules")[0].GetProperty("Id").GetGuid();
+    }
+
+    private static async Task<JsonElement> ReadPolicyAsync(AdminSession session)
+    {
         using HttpResponseMessage response = await session.SendAsync(HttpMethod.Get);
         response.EnsureSuccessStatusCode();
         using JsonDocument body = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
-        Assert.False(body.RootElement.GetProperty("enabled").GetBoolean());
-        return body.RootElement.GetProperty("rules")[0].GetProperty("Id").GetGuid();
+        return body.RootElement.Clone();
+    }
+
+    private static async Task<AdminSession> SignInMaintainerAsync(WebApplication app)
+    {
+        using IServiceScope scope = app.Services.CreateScope();
+        UserManager<HutaoUser> users = scope.ServiceProvider.GetRequiredService<UserManager<HutaoUser>>();
+        Assert.True((await users.CreateAsync(new() { UserName = Maintainer, IsMaintainer = true }, Password)).Succeeded);
+        AdminSession session = new(app.GetTestServer());
+        using HttpResponseMessage response = await session.WriteAsync(HttpMethod.Post, "/login", new { UserName = Maintainer, Password });
+        Assert.Equal(HttpStatusCode.NoContent, response.StatusCode);
+        return session;
     }
 
     private static async Task<ReturnCode?> ReadCodeAsync(HttpResponseMessage response)

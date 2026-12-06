@@ -7,6 +7,8 @@ public sealed class AppOptions
 {
     public GachaWebExportOptions GachaWebExport { get; set; } = new();
 
+    public ClientUserAgentAdminOptions ClientUserAgentAdmin { get; set; } = new();
+
     public TurnstileOptions Turnstile { get; set; } = new();
 
     public bool IsGachaWebExportAvailable => GachaWebExport.Enabled && GetTurnstileOptions().IsAvailable;
