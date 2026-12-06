@@ -212,6 +212,11 @@ public static class Program
         services.AddWebPortal();
         services.AddScoped<AccountManagementService>();
         services.AddScoped<AccountEmailRecoveryService>();
+        services.AddScoped<WebAccountProfileService>();
+        services.AddSingleton<WebAccountCodeStore>();
+        services.AddSingleton<IWebAccountCodeMailer>(provider => provider.GetRequiredService<MailService>());
+        services.AddSingleton<WebAccountCodeDelivery>();
+        services.AddHostedService(provider => provider.GetRequiredService<WebAccountCodeDelivery>());
         services.ConfigureWebPortalHosting(appOptions);
 
         // Identity

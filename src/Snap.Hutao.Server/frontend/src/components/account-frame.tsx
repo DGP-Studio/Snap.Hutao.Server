@@ -1,6 +1,7 @@
 'use client';
 
 import Link from 'next/link';
+import Image from 'next/image';
 import { usePathname } from 'next/navigation';
 import { useFormatter, useTranslations } from 'next-intl';
 import { ArrowUpRight, CloudDownload, FileCheck2, KeyRound, LayoutDashboard, LogOut, ShieldCheck, ShieldHalf, UserRound, UsersRound } from 'lucide-react';
@@ -16,7 +17,7 @@ const SessionContext = createContext<Session | null>(null);
 
 const accountLinks = [
   ['overview', LayoutDashboard], ['redeem', KeyRound], ['gacha', CloudDownload],
-  ['license', FileCheck2],
+  ['license', FileCheck2], ['profile', UserRound],
 ] as const;
 
 const maintainerLinks = [
@@ -96,7 +97,7 @@ export function AccountFrame({ children }: { children: React.ReactNode }) {
             </div>}
           </div>
           <div className="account-nav-user">
-            <div className="account-avatar" aria-hidden="true"><UserRound size={18} /></div>
+            <AccountAvatar key={session.userName} email={session.userName} />
             <div className="account-user-details">
               <strong>{session.userName}</strong>
               <span>{session.isMaintainer ? t('adminTools') : t('workspace')}</span>
@@ -115,6 +116,32 @@ export function AccountFrame({ children }: { children: React.ReactNode }) {
       </div>
     </SessionContext.Provider>
   );
+}
+
+function AccountAvatar({ email }: { email: string }) {
+  const [gravatar, setGravatar] = useState<string>();
+  const [failed, setFailed] = useState(false);
+  const normalizedEmail = email.trim().toLowerCase();
+  const qqId = /^([1-9]\d{4,10})@qq\.com$/.exec(normalizedEmail)?.[1];
+  const src = qqId ? `https://q1.qlogo.cn/g?b=qq&nk=${qqId}&s=640` : gravatar;
+
+  useEffect(() => {
+    if (qqId) return;
+    let current = true;
+    void Promise.resolve()
+      .then(() => crypto.subtle.digest('SHA-256', new TextEncoder().encode(normalizedEmail)))
+      .then((digest) => {
+        if (!current) return;
+        const hash = Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, '0')).join('');
+        setGravatar(`https://www.gravatar.com/avatar/${hash}?d=identicon&s=128`);
+      }).catch(() => { if (current) setFailed(true); });
+
+    return () => { current = false; };
+  }, [normalizedEmail, qqId]);
+
+  return <div className="account-avatar" aria-hidden="true">
+    {src && !failed ? <Image src={src} alt="" width={128} height={128} unoptimized onError={() => setFailed(true)} /> : <UserRound size={18} />}
+  </div>;
 }
 
 export function PageHeading({ title, description }: { title: string; description?: string }) {

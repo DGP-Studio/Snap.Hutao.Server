@@ -31,7 +31,8 @@ public static class WebPortalAuthentication
 
     public static IServiceCollection AddWebPortal(this IServiceCollection services)
     {
-        services.AddSingleton<IWebPortalStore, RedisWebPortalStore>();
+        services.AddSingleton<RedisWebPortalStore>();
+        services.AddSingleton<IWebPortalStore>(provider => provider.GetRequiredService<RedisWebPortalStore>());
         services.AddScoped<WebPortalSignIn>();
         services.AddAuthentication().AddCookie(Scheme, options =>
         {

@@ -11,7 +11,7 @@ using System.Text.Encodings.Web;
 
 namespace Snap.Hutao.Server.Service;
 
-public sealed class MailService : IGachaExportMailer, IAccountRecoveryMailer
+public sealed class MailService : IGachaExportMailer, IAccountRecoveryMailer, IWebAccountCodeMailer
 {
     private readonly IHttpClientFactory httpClientFactory;
     private readonly ILogger<MailService> logger;
@@ -73,6 +73,39 @@ public sealed class MailService : IGachaExportMailer, IAccountRecoveryMailer
                 """,
             Footer = "该邮件由 DGP Studio 系统自动生成，请勿回复",
         });
+    }
+
+    public Task SendWebAccountCodeAsync(string address, string code, WebAccountCodePurpose purpose, bool chinese, CancellationToken cancellationToken)
+    {
+        string title = (purpose, chinese) switch
+        {
+            (WebAccountCodePurpose.VerifyEmail, true) => "验证胡桃通行证邮箱",
+            (WebAccountCodePurpose.VerifyEmail, false) => "Verify your Snap Hutao Passport email",
+            (WebAccountCodePurpose.ChangeEmailCurrent, true) => "更换胡桃通行证邮箱 · 验证原邮箱",
+            (WebAccountCodePurpose.ChangeEmailCurrent, false) => "Change your Snap Hutao Passport email · Verify your current address",
+            (WebAccountCodePurpose.ChangeEmailNew, true) => "更换胡桃通行证邮箱 · 验证新邮箱",
+            (WebAccountCodePurpose.ChangeEmailNew, false) => "Change your Snap Hutao Passport email · Verify your new address",
+            (WebAccountCodePurpose.SetPassword, true) => "设置胡桃通行证密码",
+            (WebAccountCodePurpose.SetPassword, false) => "Set your Snap Hutao Passport password",
+            (_, true) => "找回胡桃通行证密码",
+            _ => "Reset your Snap Hutao Passport password",
+        };
+        return SendMimeMailAsync(new()
+        {
+            Address = address,
+            Subject = title,
+            Title = title,
+            RawContent = chinese
+                ? $"""
+                <span class="mail-code">{code}</span>
+                <p>验证码将在 {WebAccountCodeStore.LifetimeMinutes} 分钟后失效，请勿分享给他人。如果不是您本人操作，请忽略此邮件。</p>
+                """
+                : $"""
+                <span class="mail-code">{code}</span>
+                <p>This code expires in {WebAccountCodeStore.LifetimeMinutes} minutes. Keep it private. If you did not request it, you can ignore this email.</p>
+                """,
+            Footer = chinese ? "该邮件由 DGP Studio 系统自动生成，请勿回复" : "This email was sent automatically by DGP Studio.",
+        }, cancellationToken);
     }
 
     public Task SendResetPasswordVerifyCodeAsync(string emailAddress, string code, string language = "CHS")
@@ -535,7 +568,7 @@ public sealed class MailService : IGachaExportMailer, IAccountRecoveryMailer
         }
     }
 
-    private async Task SendMimeMailAsync(MailOptions options)
+    private async Task SendMimeMailAsync(MailOptions options, CancellationToken cancellationToken = default)
     {
         MimeMessage mimeMessage = new()
         {
@@ -554,12 +587,19 @@ public sealed class MailService : IGachaExportMailer, IAccountRecoveryMailer
             },
         };
 
-        using (SmtpClient client = new())
+        bool accepted = false;
+        try
         {
-            await client.ConnectAsync(smtpOptions.Server).ConfigureAwait(false);
-            await client.AuthenticateAsync(smtpOptions.UserName, smtpOptions.Password).ConfigureAwait(false);
-            await client.SendAsync(mimeMessage).ConfigureAwait(false);
-            await client.DisconnectAsync(true).ConfigureAwait(false);
+            using SmtpClient client = new();
+            await client.ConnectAsync(smtpOptions.Server, cancellationToken: cancellationToken).ConfigureAwait(false);
+            await client.AuthenticateAsync(smtpOptions.UserName, smtpOptions.Password, cancellationToken).ConfigureAwait(false);
+            await client.SendAsync(mimeMessage, cancellationToken).ConfigureAwait(false);
+            accepted = true;
+            await client.DisconnectAsync(true, cancellationToken).ConfigureAwait(false);
+        }
+        catch (Exception exception) when (accepted && exception is not OutOfMemoryException)
+        {
+            logger.LogWarning("SMTP cleanup failed after message acceptance ({ExceptionType})", exception.GetType().Name);
         }
     }
 

@@ -10,7 +10,7 @@ export type Session = {
 };
 
 export class PortalError extends Error {
-  constructor(public readonly status: number, public readonly code?: string) {
+  constructor(public readonly status: number, public readonly code?: string, public readonly retryAfter?: number) {
     super(code ?? String(status));
   }
 }
@@ -42,7 +42,8 @@ export async function portalResponse(path: string, method = 'GET', body?: object
       || path.startsWith(ua) || path === web + '/auth/logout')) {
       window.dispatchEvent(new Event('hutao-session-expired'));
     }
-    throw new PortalError(response.status, typeof payload?.error === 'string' ? payload.error : undefined);
+    const retryAfter = Number(response.headers.get('Retry-After'));
+    throw new PortalError(response.status, typeof payload?.error === 'string' ? payload.error : undefined, retryAfter > 0 ? retryAfter : undefined);
   }
   return response;
 }

@@ -86,7 +86,7 @@ public sealed class GithubOAuthMigrationTests
     }
 
     [ExportIntegrationFact("HUTAO_EXPORT_TEST_MYSQL")]
-    public async Task MysqlRecoveryRemovesBindingAndRotatesOnlyNewRefreshToken()
+    public async Task MysqlRecoveryPreservesBindingAndRotatesOnlyNewRefreshToken()
     {
         var registrations = new ServiceCollection();
         registrations.AddLogging();
@@ -123,7 +123,7 @@ public sealed class GithubOAuthMigrationTests
                 Password = "NewPass!123",
             }, new("current-device", "Hutao", "Windows"));
             Assert.True(result.Success);
-            Assert.Empty(await db.OAuthBindIdentities.AsNoTracking().ToArrayAsync());
+            Assert.Equal(user.Id, (await db.OAuthBindIdentities.AsNoTracking().SingleAsync()).UserId);
             Assert.Null(await passports.RefreshTokenAsync(oldToken.RefreshToken));
             Assert.NotNull(await passports.RefreshTokenAsync(result.Token.RefreshToken));
         }

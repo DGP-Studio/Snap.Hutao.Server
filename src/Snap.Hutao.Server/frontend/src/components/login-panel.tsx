@@ -3,7 +3,7 @@
 import Link from 'next/link';
 import Image from 'next/image';
 import { useSearchParams } from 'next/navigation';
-import { useLocale, useTranslations } from 'next-intl';
+import { useTranslations } from 'next-intl';
 import { ArrowRight, LockKeyhole } from 'lucide-react';
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { Button } from '@/components/ui/button';
@@ -13,29 +13,28 @@ import { Label } from '@/components/ui/label';
 import { Separator } from '@/components/ui/separator';
 import { accountDestination } from '@/i18n/routing';
 import { errorKey, portalJson, web, type Session } from '@/lib/portal';
-import { loadTurnstile } from '@/lib/turnstile';
+import { PasswordResetFace } from './password-reset-face';
 import { ActionProgress, PortalErrorNotice } from './portal-feedback';
-
-type Verification = { status: 'loading' | 'pending' | 'disabled' | 'failed' }
-  | { status: 'verified'; token: string };
-type TurnstileConfig = { data: { Required?: boolean; Enabled: boolean; SiteKey?: string } };
+import { PortalTurnstile, usePortalTurnstile } from './portal-turnstile';
 
 export function LoginPanel() {
   const t = useTranslations('login');
-  const common = useTranslations('common');
-  const locale = useLocale();
+  const credentials = useTranslations('credentials');
   const query = useSearchParams();
   const destination = accountDestination(query.get('returnTo'));
   const [session, setSession] = useState<Session | null>();
   const [pending, setPending] = useState<'password' | 'github'>();
   const [error, setError] = useState<string>();
-  const [verification, setVerification] = useState<Verification>({ status: 'loading' });
-  const [attempt, setAttempt] = useState(0);
+  const [email, setEmail] = useState('');
+  const [flipped, setFlipped] = useState(false);
+  const [reset, setReset] = useState(false);
   const locked = useRef(false);
-  const widgetTarget = useRef<HTMLDivElement>(null);
-  const isAnonymous = session === null;
-  const canSubmitPassword = verification.status === 'disabled' || verification.status === 'verified';
+  const password = useRef<HTMLInputElement>(null);
+  const forgot = useRef<HTMLButtonElement>(null);
+  const focusReturn = useRef(false);
+  const captcha = usePortalTurnstile('web_login', session === null && !flipped);
   const oauth = query.get('oauth');
+  const updated = query.get('updated');
   const oauthError = oauth === 'cancelled' ? 'oauthCancelled'
     : oauth === 'expired' ? 'oauthExpired'
     : oauth === 'failed' ? 'oauthFailed' : undefined;
@@ -50,82 +49,43 @@ export function LoginPanel() {
   }, []);
 
   useEffect(() => {
-    if (!isAnonymous) return;
-    let current = true;
-    let remove: (() => void) | undefined;
-    function fail() {
-      if (current) setVerification({ status: 'failed' });
-    }
+    if (flipped || !focusReturn.current) return;
+    focusReturn.current = false;
+    (reset ? password.current : forgot.current)?.focus({ preventScroll: true });
+  }, [flipped, reset]);
 
-    async function initialize() {
-      try {
-        const { data } = await portalJson<TurnstileConfig>('/Turnstile/Config');
-        if (!current) return;
-        if (data.Required === false) {
-          setVerification({ status: 'disabled' });
-          return;
-        }
-        if (!data.Enabled || !data.SiteKey) {
-          fail();
-          return;
-        }
+  function showReset() {
+    if (password.current) password.current.value = '';
+    setError(undefined);
+    setReset(false);
+    captcha.refresh();
+    setFlipped(true);
+  }
 
-        const api = await loadTurnstile();
-        if (!current || !widgetTarget.current) return;
-        setVerification({ status: 'pending' });
-        const widget = api.render(widgetTarget.current, {
-          sitekey: data.SiteKey,
-          action: 'web_login',
-          appearance: 'interaction-only',
-          theme: 'auto',
-          language: locale,
-          callback: (token) => { if (current) setVerification({ status: 'verified', token }); },
-          'error-callback': fail,
-          'timeout-callback': fail,
-          'expired-callback': () => {
-            if (!current) return;
-            setVerification({ status: 'pending' });
-            api.reset(widget);
-          },
-        });
-        remove = () => api.remove(widget);
-      } catch {
-        fail();
-      }
-    }
-
-    void initialize();
-    return () => { current = false; remove?.(); };
-  }, [attempt, isAnonymous, locale]);
-
-  function refreshVerification() {
-    setVerification({ status: 'loading' });
-    setAttempt((current) => current + 1);
+  function returnToLogin(success: boolean) {
+    focusReturn.current = true;
+    setReset(success);
+    setFlipped(false);
   }
 
   async function signIn(mode: 'password' | 'github', form?: FormData) {
-    if (locked.current || (mode === 'password' && !canSubmitPassword)) return;
+    if (locked.current || (mode === 'password' && !captcha.ready)) return;
     locked.current = true;
     setPending(mode);
     setError(undefined);
-    const TurnstileToken = mode === 'password' && verification.status === 'verified' ? verification.token : undefined;
     try {
       if (mode === 'github') {
-        const { url } = await portalJson<{ url: string }>(web + '/auth/github', 'POST', {
-          ReturnTo: destination, TurnstileToken,
-        });
+        const { url } = await portalJson<{ url: string }>(web + '/auth/github', 'POST', { ReturnTo: destination });
         window.location.assign(url);
       } else {
         await portalJson(web + '/auth/login', 'POST', {
-          UserName: String(form?.get('email') ?? '').trim(),
-          Password: form?.get('password'),
-          TurnstileToken,
+          UserName: email.trim(), Password: form?.get('password'), TurnstileToken: captcha.token,
         });
         window.location.assign(destination);
       }
     } catch (failure) {
       setError(errorKey(failure));
-      if (mode === 'password') refreshVerification();
+      if (mode === 'password') captcha.refresh();
       setPending(undefined);
       locked.current = false;
     }
@@ -137,50 +97,55 @@ export function LoginPanel() {
   }
 
   return (
-    <Card className="login-card" id="login">
-      <CardHeader>
-        <div className="login-mark"><LockKeyhole size={20} /></div>
-        <CardTitle><h2>{t('title')}</h2></CardTitle>
-      </CardHeader>
-      <CardContent className="stack">
-        <PortalErrorNotice code={error ?? (pending ? undefined : oauthError)} />
-        {session ? (
-          <Button asChild className="w-full">
-            <Link href={destination}>{t('openAccount')} <ArrowRight /></Link>
-          </Button>
-        ) : (
-          <>
-            <form method="post" onSubmit={submit} className="stack" aria-busy={pending === 'password'}>
-              <div className="field">
-                <Label htmlFor="email">{t('email')}</Label>
-                <Input id="email" name="email" type="email" required maxLength={254} autoComplete="username" disabled={!!pending} />
-              </div>
-              <div className="field">
-                <Label htmlFor="password">{t('password')}</Label>
-                <Input id="password" name="password" type="password" required maxLength={1024} autoComplete="current-password" disabled={!!pending} />
-              </div>
-              <div className="verification" hidden={verification.status === 'disabled'}>
-                <div ref={widgetTarget} aria-label={t('captcha')} />
-                {(verification.status === 'loading' || verification.status === 'pending') && (
-                  <p className="form-help" role="status">{t(verification.status === 'loading' ? 'captchaLoading' : 'captchaPending')}</p>
-                )}
-                {verification.status === 'failed' && <div className="stack">
-                  <PortalErrorNotice code="captchaUnavailable" persistent />
-                  <Button type="button" variant="outline" className="self-start" onClick={refreshVerification}>{common('retry')}</Button>
-                </div>}
-              </div>
-              <Button type="submit" className="w-full" disabled={!!pending || !canSubmitPassword}>
-                {pending === 'password' ? <ActionProgress /> : <ArrowRight />} {t('submit')}
+    <div className="login-flip" id="login">
+      <div className="login-flip-track" data-flipped={flipped}>
+        <Card className="login-card login-face" inert={flipped} aria-hidden={flipped || undefined}>
+          <CardHeader>
+            <div className="login-mark"><LockKeyhole size={20} /></div>
+            <CardTitle><h2>{t('title')}</h2></CardTitle>
+          </CardHeader>
+          <CardContent className="stack">
+            <PortalErrorNotice code={flipped ? undefined : error ?? (pending ? undefined : oauthError)} />
+            {session ? (
+              <Button asChild className="w-full">
+                <Link href={destination}>{t('openAccount')} <ArrowRight /></Link>
               </Button>
-            </form>
-            <div className="login-divider"><Separator /><span>{t('or')}</span><Separator /></div>
-            <Button type="button" variant="outline" className="w-full" disabled={!!pending} onClick={() => void signIn('github')}>
-              {pending === 'github' ? <ActionProgress /> : <Image className="github-mark" src="/github-mark.svg" alt="" width={18} height={18} />} {t('github')}
-            </Button>
-            <p className="form-help">{t('help')}</p>
-          </>
-        )}
-      </CardContent>
-    </Card>
+            ) : (
+              <>
+                {(reset || updated === 'email' || updated === 'password') && (
+                  <p className="credential-status" role="status">{credentials(updated === 'email' && !reset ? 'emailChanged' : 'passwordChanged')}</p>
+                )}
+                <form method="post" onSubmit={submit} className="stack" aria-busy={pending === 'password'}>
+                  <div className="field">
+                    <Label htmlFor="email">{t('email')}</Label>
+                    <Input id="email" name="email" type="email" required maxLength={254} autoComplete="username" value={email}
+                      onChange={(event) => setEmail(event.target.value)} disabled={!!pending} />
+                  </div>
+                  <div className="field">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <Label htmlFor="password">{t('password')}</Label>
+                      <Button ref={forgot} variant="link" className="h-auto p-0" type="button" onClick={showReset} disabled={session !== null || !!pending}>
+                        {credentials('forgotPassword')}
+                      </Button>
+                    </div>
+                    <Input ref={password} id="password" name="password" type="password" required maxLength={1024} autoComplete="current-password" disabled={!!pending} />
+                  </div>
+                  <PortalTurnstile captcha={captcha} />
+                  <Button type="submit" className="w-full" disabled={!!pending || !captcha.ready}>
+                    {pending === 'password' ? <ActionProgress /> : <ArrowRight />} {t('submit')}
+                  </Button>
+                </form>
+                <div className="login-divider"><Separator /><span>{t('or')}</span><Separator /></div>
+                <Button type="button" variant="outline" className="w-full" disabled={!!pending} onClick={() => void signIn('github')}>
+                  {pending === 'github' ? <ActionProgress /> : <Image className="github-mark" src="/github-mark.svg" alt="" width={18} height={18} />} {t('github')}
+                </Button>
+                <p className="form-help">{t('help')}</p>
+              </>
+            )}
+          </CardContent>
+        </Card>
+        {session === null && <PasswordResetFace active={flipped} email={email} setEmail={setEmail} onBack={returnToLogin} />}
+      </div>
+    </div>
   );
 }

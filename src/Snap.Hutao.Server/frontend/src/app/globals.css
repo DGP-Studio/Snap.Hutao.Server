@@ -132,10 +132,19 @@ html.theme-view-transition::view-transition-new(root) {
 .hero-tools a > svg { flex: 0 0 auto; width: 20px; color: var(--primary); }
 .hero-tools a .tool-arrow { width: 15px; margin-inline-start: auto; color: var(--muted-foreground); }
 .hero-tools strong { font-size: .94rem; font-weight: 680; line-height: 1.35; }
+.login-flip { min-width: 0; perspective: 1000px; }
+.login-flip-track { display: grid; transform-style: preserve-3d; transition: transform 540ms cubic-bezier(.2, .7, .25, 1); }
+.login-flip-track[data-flipped="true"], .login-face-back { transform: rotateY(180deg); }
+.login-face { grid-area: 1 / 1; min-width: 0; backface-visibility: hidden; }
+.login-face[inert] { pointer-events: none; }
 .login-card { padding: 28px 0; gap: 20px; border-radius: 20px; box-shadow: 0 18px 48px -32px #23254660; }
 .login-card [data-slot="card-header"], .login-card [data-slot="card-content"] { padding-inline: clamp(19px, 3.1vw, 33px); }
 .login-mark { border-radius: .8rem; width: 43px; height: 43px; display: grid; place-items: center; background: var(--accent); color: var(--primary); margin-bottom: 6px; }
 .login-card h2 { font-size: 1.45rem; font-weight: 710; letter-spacing: -.026em; }
+.credential-status { padding: 10px 12px; border-radius: var(--radius-md); background: var(--accent); color: var(--accent-foreground); font-size: .875rem; }
+@media (prefers-reduced-motion: reduce) {
+  .login-flip-track { transition: none; }
+}
 .login-divider { display: grid; grid-template-columns: 1fr auto 1fr; align-items: center; gap: 10px; color: var(--muted-foreground); font-size: .82rem; }
 .github-mark { flex: 0 0 auto; }
 .dark .github-mark { filter: invert(1); }
@@ -158,7 +167,8 @@ html.theme-view-transition::view-transition-new(root) {
 .account-admin { display: grid; gap: 6px; margin-top: 8px; padding-top: 14px; border-top: 1px solid var(--border); }
 .account-admin h2 { padding-inline: 12px; color: var(--muted-foreground); font-size: .82rem; font-weight: 680; }
 .account-nav-user { display: flex; flex: 0 0 auto; align-items: center; gap: 10px; min-width: 0; margin-top: 12px; padding: 14px 4px 0; border-top: 1px solid var(--border); }
-.account-avatar { display: grid; flex: 0 0 38px; width: 38px; height: 38px; place-items: center; border-radius: 12px; background: var(--accent); color: var(--primary); }
+.account-avatar { display: grid; flex: 0 0 38px; width: 38px; height: 38px; place-items: center; overflow: hidden; border-radius: 12px; background: var(--accent); color: var(--primary); }
+.account-avatar img { width: 100%; height: 100%; object-fit: cover; }
 .account-user-details { display: grid; flex: 1; gap: 3px; min-width: 0; }
 .account-user-details strong { overflow: hidden; font-size: .84rem; font-weight: 650; text-overflow: ellipsis; white-space: nowrap; }
 .account-user-details span { overflow: hidden; color: var(--muted-foreground); font-size: .75rem; text-overflow: ellipsis; white-space: nowrap; }

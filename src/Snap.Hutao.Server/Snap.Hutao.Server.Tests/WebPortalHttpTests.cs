@@ -31,6 +31,7 @@ using System.Net.Http.Json;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
+using System.Threading.Channels;
 using Xunit;
 
 namespace Snap.Hutao.Server.Tests;
@@ -417,6 +418,161 @@ public sealed class WebPortalHttpTests
         return VerifyAccountEmailRecoveryAsync(mysql: true);
     }
 
+    [ExportIntegrationFact("HUTAO_EXPORT_TEST_MYSQL", "HUTAO_EXPORT_TEST_REDIS")]
+    public async Task ProfileChangesAndMailboxRecoveryPreserveGithubAndRotateCredentials()
+    {
+        const string profile = "/api/web/account/profile";
+        const string reset = Auth + "/password-reset";
+        const string changedEmail = "new-profile@example.com";
+        const string recoveredPassword = "RecoveredPassword!2";
+        const string changedPassword = "UpdatedPassword!3";
+        await using WebAccountRedisNamespace redis = new();
+        using ExportTestEnvironment environment = new(mysql: true);
+        environment.Options.RedisAddress = redis.ConnectionString;
+        environment.Handler.Payload = LoginCaptcha;
+        environment.Context.OAuthBindIdentities.Add(new()
+        {
+            UserId = 1, ProviderKind = OAuthProviderKind.Github, ProviderId = "node-fixture", DisplayName = "fixture", RefreshToken = string.Empty,
+        });
+        environment.Context.RefreshTokens.Add(new() { UserId = 1, Token = "profile-refresh", DeviceId = "device", ExpiresAt = DateTime.UtcNow.AddDays(1) });
+        await environment.Context.SaveChangesAsync();
+        ProfileMailer mailer = new();
+        using GithubHandler github = new();
+        await using WebApplication app = await CreateServerAsync(environment, github, profile: (mailer, redis));
+        using Browser browser = new(app.GetTestServer());
+        using Browser anonymous = new(app.GetTestServer());
+
+        using HttpResponseMessage anonymousProfile = await anonymous.SendAsync(HttpMethod.Get, profile);
+        Assert.Equal(HttpStatusCode.Unauthorized, anonymousProfile.StatusCode);
+        using HttpResponseMessage login = await browser.WriteAsync(HttpMethod.Post, Auth + "/login", new { UserName = Owner, Password, TurnstileToken });
+        Assert.Equal(HttpStatusCode.NoContent, login.StatusCode);
+        using HttpResponseMessage original = await browser.SendAsync(HttpMethod.Get, profile);
+        var originalData = await original.Content.ReadFromJsonAsync<JsonElement>();
+        Assert.False(originalData.GetProperty("emailVerified").GetBoolean());
+        Assert.True(originalData.GetProperty("githubLinked").GetBoolean());
+
+        using HttpResponseMessage missingCsrf = await browser.SendAsync(HttpMethod.Post, profile + "/code", new { Purpose = "verifyEmail" });
+        Assert.Equal(HttpStatusCode.BadRequest, missingCsrf.StatusCode);
+        var verification = await SendProfileCodeAsync(browser, mailer, profile + "/code", new { Purpose = "verifyEmail" }, Owner, WebAccountCodePurpose.VerifyEmail);
+        using HttpResponseMessage confirmed = await browser.WriteAsync(HttpMethod.Post, profile + "/verify-email", verification);
+        Assert.Equal(HttpStatusCode.NoContent, confirmed.StatusCode);
+        using HttpResponseMessage repeated = await browser.WriteAsync(HttpMethod.Post, profile + "/verify-email", verification);
+        Assert.Equal(HttpStatusCode.BadRequest, repeated.StatusCode);
+
+        using HttpResponseMessage wrongAction = await anonymous.WriteAsync(HttpMethod.Post, reset + "/code", new { Email = Owner, TurnstileToken });
+        Assert.Equal(HttpStatusCode.BadRequest, wrongAction.StatusCode);
+        environment.Handler.Payload = """{"success":true,"hostname":"export.example.com","action":"web_password_reset"}""";
+        using HttpResponseMessage missing = await anonymous.WriteAsync(HttpMethod.Post, reset + "/code", new { Email = "unknown-profile@example.com", TurnstileToken });
+        Assert.Equal(HttpStatusCode.Accepted, missing.StatusCode);
+        var missingData = await missing.Content.ReadFromJsonAsync<JsonElement>();
+        Assert.Matches("^[a-f0-9]{32}$", missingData.GetProperty("requestId").GetString()!);
+        Assert.Equal(60, missingData.GetProperty("retryAfter").GetInt32());
+        var staleReset = await SendProfileCodeAsync(anonymous, mailer, reset + "/code", new { Email = Owner, TurnstileToken }, Owner, WebAccountCodePurpose.ResetPassword);
+        using HttpResponseMessage limited = await anonymous.WriteAsync(HttpMethod.Post, reset + "/code", new { Email = Owner, TurnstileToken });
+        Assert.Equal(HttpStatusCode.TooManyRequests, limited.StatusCode);
+        Assert.NotNull(limited.Headers.RetryAfter);
+
+        using HttpResponseMessage duplicate = await browser.WriteAsync(HttpMethod.Post, profile + "/code", new { Purpose = "changeEmailNew", Email = "other@example.com" });
+        Assert.Equal(HttpStatusCode.Conflict, duplicate.StatusCode);
+        var current = await SendProfileCodeAsync(browser, mailer, profile + "/code", new { Purpose = "changeEmailCurrent" }, Owner, WebAccountCodePurpose.ChangeEmailCurrent);
+        var next = await SendProfileCodeAsync(browser, mailer, profile + "/code", new { Purpose = "changeEmailNew", Email = changedEmail }, changedEmail, WebAccountCodePurpose.ChangeEmailNew);
+        using HttpResponseMessage swappedCodes = await browser.WriteAsync(HttpMethod.Post, profile + "/change-email",
+            new { Email = changedEmail, CurrentEmail = next, NewEmail = current });
+        Assert.Equal(HttpStatusCode.BadRequest, swappedCodes.StatusCode);
+        string oldCookie = browser.CookieHeader;
+        using HttpResponseMessage changed = await browser.WriteAsync(HttpMethod.Post, profile + "/change-email",
+            new { Email = changedEmail, CurrentEmail = current, NewEmail = next });
+        Assert.Equal(HttpStatusCode.NoContent, changed.StatusCode);
+        using HttpResponseMessage staleSession = await browser.SendAsync(HttpMethod.Get, profile, cookieOverride: oldCookie);
+        Assert.Equal(HttpStatusCode.Unauthorized, staleSession.StatusCode);
+        Assert.Empty(await environment.Context.RefreshTokens.AsNoTracking().ToArrayAsync());
+
+        using HttpResponseMessage staleCode = await anonymous.WriteAsync(HttpMethod.Post, reset, new { Email = Owner, Password = recoveredPassword, Verification = staleReset });
+        Assert.Equal(HttpStatusCode.BadRequest, staleCode.StatusCode);
+        var mailed = await SendProfileCodeAsync(anonymous, mailer, reset + "/code", new { Email = changedEmail, TurnstileToken }, changedEmail, WebAccountCodePurpose.ResetPassword);
+        var recovery = new { Email = changedEmail, Password = recoveredPassword, Verification = mailed };
+        HttpResponseMessage[] contenders = await Task.WhenAll(
+            anonymous.WriteAsync(HttpMethod.Post, reset, recovery),
+            browser.WriteAsync(HttpMethod.Post, reset, recovery));
+        Assert.Single(contenders, result => result.StatusCode == HttpStatusCode.NoContent);
+        Assert.Single(contenders, result => result.StatusCode == HttpStatusCode.BadRequest);
+        foreach (HttpResponseMessage contender in contenders)
+        {
+            contender.Dispose();
+        }
+
+        using HttpResponseMessage noSession = await anonymous.SendAsync(HttpMethod.Get, Auth + "/session");
+        Assert.Equal(HttpStatusCode.Unauthorized, noSession.StatusCode);
+        using HttpResponseMessage start = await browser.WriteAsync(HttpMethod.Post, Auth + "/github", new { ReturnTo = profile.Replace("/api/web", string.Empty) + "/" });
+        var query = await GetGithubQueryAsync(start);
+        using HttpResponseMessage completed = await browser.SendAsync(HttpMethod.Get, Callback + "?code=test&state=" + query["state"]);
+        Assert.Equal("/account/profile/", completed.Headers.Location?.OriginalString);
+        using HttpResponseMessage currentProfile = await browser.SendAsync(HttpMethod.Get, profile);
+        var data = await currentProfile.Content.ReadFromJsonAsync<JsonElement>();
+        Assert.Equal(changedEmail, data.GetProperty("email").GetString());
+        Assert.True(data.GetProperty("emailVerified").GetBoolean());
+        Assert.True(data.GetProperty("githubLinked").GetBoolean());
+
+        using HttpResponseMessage wrongPassword = await browser.WriteAsync(HttpMethod.Post, profile + "/password", new { CurrentPassword = Password, Password = changedPassword });
+        Assert.Equal(HttpStatusCode.BadRequest, wrongPassword.StatusCode);
+        using HttpResponseMessage updated = await browser.WriteAsync(HttpMethod.Post, profile + "/password", new { CurrentPassword = recoveredPassword, Password = changedPassword });
+        Assert.Equal(HttpStatusCode.NoContent, updated.StatusCode);
+        environment.Handler.Payload = LoginCaptcha;
+        using HttpResponseMessage signedBackIn = await browser.WriteAsync(HttpMethod.Post, Auth + "/login", new { UserName = changedEmail, Password = changedPassword, TurnstileToken });
+        Assert.Equal(HttpStatusCode.NoContent, signedBackIn.StatusCode);
+        Assert.Equal(1, (await environment.Context.OAuthBindIdentities.AsNoTracking().SingleAsync()).UserId);
+    }
+
+    [ExportIntegrationFact("HUTAO_EXPORT_TEST_REDIS")]
+    public async Task PasswordlessProfileCanSetPasswordOnlyWithCurrentMailboxProof()
+    {
+        const string profile = "/api/web/account/profile";
+        const string email = "other@example.com";
+        await using WebAccountRedisNamespace redis = new();
+        using ExportTestEnvironment environment = new();
+        environment.Options.RedisAddress = redis.ConnectionString;
+        environment.Handler.Payload = LoginCaptcha;
+        environment.Context.OAuthBindIdentities.Add(new()
+        {
+            UserId = 2, ProviderKind = OAuthProviderKind.Github, ProviderId = "node-fixture", DisplayName = "fixture", RefreshToken = string.Empty,
+        });
+        await environment.Context.SaveChangesAsync();
+        ProfileMailer mailer = new();
+        using GithubHandler github = new();
+        await using WebApplication app = await CreateServerAsync(environment, github, profile: (mailer, redis));
+        using Browser browser = new(app.GetTestServer());
+
+        using HttpResponseMessage start = await browser.WriteAsync(HttpMethod.Post, Auth + "/github", new { ReturnTo = "/account/profile/" });
+        var query = await GetGithubQueryAsync(start);
+        using HttpResponseMessage completed = await browser.SendAsync(HttpMethod.Get, Callback + "?code=test&state=" + query["state"]);
+        Assert.Equal("/account/profile/", completed.Headers.Location?.OriginalString);
+        using HttpResponseMessage missing = await browser.WriteAsync(HttpMethod.Post, profile + "/password", new { Password });
+        Assert.Equal(HttpStatusCode.BadRequest, missing.StatusCode);
+
+        var proof = await SendProfileCodeAsync(browser, mailer, profile + "/code", new { Purpose = "setPassword" }, email, WebAccountCodePurpose.SetPassword);
+        using HttpResponseMessage set = await browser.WriteAsync(HttpMethod.Post, profile + "/password", new { Password, Verification = proof });
+        Assert.Equal(HttpStatusCode.NoContent, set.StatusCode);
+        using HttpResponseMessage signin = await browser.WriteAsync(HttpMethod.Post, Auth + "/login", new { UserName = email, Password, TurnstileToken });
+        Assert.Equal(HttpStatusCode.NoContent, signin.StatusCode);
+        using HttpResponseMessage current = await browser.SendAsync(HttpMethod.Get, profile);
+        var data = await current.Content.ReadFromJsonAsync<JsonElement>();
+        Assert.True(data.GetProperty("hasPassword").GetBoolean());
+        Assert.True(data.GetProperty("emailVerified").GetBoolean());
+        Assert.True(data.GetProperty("githubLinked").GetBoolean());
+    }
+
+    private static async Task<object> SendProfileCodeAsync(Browser browser, ProfileMailer mailer, string path, object request, string address, WebAccountCodePurpose purpose)
+    {
+        using HttpResponseMessage response = await browser.WriteAsync(HttpMethod.Post, path, request);
+        Assert.Equal(HttpStatusCode.Accepted, response.StatusCode);
+        var data = await response.Content.ReadFromJsonAsync<JsonElement>();
+        Assert.Equal(60, data.GetProperty("retryAfter").GetInt32());
+        var message = await mailer.Deliveries.Reader.ReadAsync().AsTask().WaitAsync(TimeSpan.FromSeconds(5));
+        Assert.Equal(address, message.Address);
+        Assert.Equal(purpose, message.Purpose);
+        return new { RequestId = data.GetProperty("requestId").GetString(), message.Code };
+    }
+
     private static async Task VerifyAccountEmailRecoveryAsync(bool mysql)
     {
         using ExportTestEnvironment environment = new(mysql);
@@ -522,7 +678,8 @@ public sealed class WebPortalHttpTests
         return QueryHelpers.ParseQuery(new Uri(url).Query);
     }
 
-    private static async Task<WebApplication> CreateServerAsync(ExportTestEnvironment environment, GithubHandler? github = null, IAccountRecoveryMailer? recoveryMailer = null)
+    private static async Task<WebApplication> CreateServerAsync(ExportTestEnvironment environment, GithubHandler? github = null,
+        IAccountRecoveryMailer? recoveryMailer = null, (ProfileMailer Mailer, WebAccountRedisNamespace Redis)? profile = null)
     {
         WebApplicationBuilder builder = WebApplication.CreateBuilder();
         builder.WebHost.UseTestServer();
@@ -557,6 +714,16 @@ public sealed class WebPortalHttpTests
         services.AddSingleton<IAccountRecoveryMailer>(recoveryMailer ?? new RecoveryMailer());
         services.AddScoped<AccountManagementService>();
         services.AddScoped<AccountEmailRecoveryService>();
+        if (profile is { } fixture)
+        {
+            services.AddScoped<WebAccountProfileService>();
+            services.AddSingleton(provider => new WebAccountCodeStore(provider.GetRequiredService<RedisWebPortalStore>(),
+                environment.Options, fixture.Redis.Prefix));
+            services.AddSingleton<IWebAccountCodeMailer>(fixture.Mailer);
+            services.AddSingleton<WebAccountCodeDelivery>();
+            services.AddHostedService(provider => provider.GetRequiredService<WebAccountCodeDelivery>());
+        }
+
         services.AddScoped<PassportVerificationService>();
         services.AddSingleton(environment.DataProtection);
         services.AddScoped<TurnstileSettingsService>();
@@ -643,6 +810,17 @@ public sealed class WebPortalHttpTests
         public void Dispose()
         {
             client.Dispose();
+        }
+    }
+
+    private sealed class ProfileMailer : IWebAccountCodeMailer
+    {
+        public Channel<(string Address, string Code, WebAccountCodePurpose Purpose)> Deliveries { get; } =
+            Channel.CreateUnbounded<(string, string, WebAccountCodePurpose)>();
+
+        public Task SendWebAccountCodeAsync(string address, string code, WebAccountCodePurpose purpose, bool chinese, CancellationToken cancellationToken)
+        {
+            return Deliveries.Writer.WriteAsync((address, code, purpose), cancellationToken).AsTask();
         }
     }
 

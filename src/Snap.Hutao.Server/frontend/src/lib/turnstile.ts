@@ -1,6 +1,8 @@
+export type TurnstileAction = 'web_login' | 'web_password_reset';
+
 type WidgetOptions = {
   sitekey: string;
-  action: 'web_login';
+  action: TurnstileAction;
   appearance: 'interaction-only';
   theme: 'auto';
   language: string;
