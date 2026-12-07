@@ -1,6 +1,6 @@
 {
   "name": "hutao-web-export-browser-tests",
   "private": true,
-  "scripts": { "test": "node portal.cjs" },
+  "scripts": { "test": "node wish-progress.cjs && node portal.cjs", "test:wish-progress": "node wish-progress.cjs" },
   "devDependencies": { "playwright": "1.65.1" }
 }
