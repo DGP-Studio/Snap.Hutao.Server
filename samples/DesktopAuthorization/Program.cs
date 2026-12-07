@@ -157,7 +157,8 @@ async Task<StoredSession> GetSessionAsync()
         throw new InvalidOperationException("Run sign-in first.");
     }
 
-    StoredSession session = JsonSerializer.Deserialize<StoredSession>(protector.Unprotect(File.ReadAllText(sessionPath)))!;
+    string protectedSession = File.ReadAllText(sessionPath);
+    StoredSession session = JsonSerializer.Deserialize<StoredSession>(protector.Unprotect(protectedSession))!;
     if (session.ExpiresAt > DateTimeOffset.UtcNow.AddSeconds(15))
     {
         return session;
@@ -170,14 +171,25 @@ async Task<StoredSession> GetSessionAsync()
         ["grant_type"] = "refresh_token",
         ["client_id"] = clientId,
         ["refresh_token"] = session.RefreshToken,
-    });
+    }, protectedSession);
     return StoreSession(reply);
 }
 
-async Task<TokenReply> PostTokenAsync(Dictionary<string, string> parameters)
+async Task<TokenReply> PostTokenAsync(Dictionary<string, string> parameters, string? sessionToPreserveOnRateLimit = null)
 {
     using FormUrlEncodedContent content = new(parameters);
     using HttpResponseMessage response = await http.PostAsync(Api + "token", content);
+    if (await IsTokenRateLimitAsync(response))
+    {
+        // Hutao Cloud returns this response before it attempts to use the token or code.
+        if (sessionToPreserveOnRateLimit is not null)
+        {
+            SaveProtectedSession(sessionToPreserveOnRateLimit);
+        }
+
+        throw new InvalidOperationException($"Hutao Cloud rate limited this request. Retry after {response.Headers.RetryAfter} seconds.");
+    }
+
     if (response.StatusCode == HttpStatusCode.BadRequest)
     {
         throw new InvalidOperationException("The authorization has expired or is invalid. Run sign-in again.");
@@ -185,6 +197,26 @@ async Task<TokenReply> PostTokenAsync(Dictionary<string, string> parameters)
 
     response.EnsureSuccessStatusCode();
     return await response.Content.ReadFromJsonAsync<TokenReply>() ?? throw new InvalidOperationException("The token response was empty.");
+}
+
+static async Task<bool> IsTokenRateLimitAsync(HttpResponseMessage response)
+{
+    if (response.StatusCode != HttpStatusCode.TooManyRequests || response.Headers.RetryAfter?.Delta is null
+        || response.Content.Headers.ContentType?.MediaType != "application/json")
+    {
+        return false;
+    }
+
+    try
+    {
+        JsonElement payload = await response.Content.ReadFromJsonAsync<JsonElement>();
+        return payload.ValueKind == JsonValueKind.Object && payload.TryGetProperty("error", out JsonElement error)
+            && error.ValueKind == JsonValueKind.String && error.GetString() == "slow_down";
+    }
+    catch (JsonException)
+    {
+        return false;
+    }
 }
 
 StoredSession StoreSession(TokenReply reply)
@@ -195,10 +227,15 @@ StoredSession StoreSession(TokenReply reply)
         RefreshToken = reply.RefreshToken,
         ExpiresAt = DateTimeOffset.UtcNow.AddSeconds(reply.ExpiresIn),
     };
-    string temporary = sessionPath + ".tmp";
-    File.WriteAllText(temporary, protector.Protect(JsonSerializer.Serialize(session)));
-    File.Move(temporary, sessionPath, overwrite: true);
+    SaveProtectedSession(protector.Protect(JsonSerializer.Serialize(session)));
     return session;
+}
+
+void SaveProtectedSession(string protectedSession)
+{
+    string temporary = sessionPath + ".tmp";
+    File.WriteAllText(temporary, protectedSession);
+    File.Move(temporary, sessionPath, overwrite: true);
 }
 
 async Task PrintAsync(string path)

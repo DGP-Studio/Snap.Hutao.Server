@@ -98,8 +98,8 @@ public sealed class DesktopResourcesController : ControllerBase
         }
 
         if (!GachaWebExportService.IsValidUid(request.Uid) || request.Items is not { Count: >= 1 and <= 5000 }
-            || request.Items.Any(item => item is null || item.Id <= 0 || item.ItemId <= 0
-                || !Enum.IsDefined(item.GachaType) || !Enum.IsDefined(item.QueryType) || item.Time == default))
+            || request.Items.Any(item => item is null || item.Time == default
+                || !GachaWebExportService.CanExportRecord(item.Id, item.ItemId, item.GachaType, item.QueryType)))
         {
             return BadRequest(new { error = "invalid_records" });
         }

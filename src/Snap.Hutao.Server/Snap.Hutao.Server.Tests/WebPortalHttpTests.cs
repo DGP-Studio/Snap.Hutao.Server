@@ -1179,8 +1179,13 @@ public sealed class WebPortalHttpTests
         var upload = new
         {
             Uid = "100000003",
-            Items = new[] { new { Id = "9007199254740997", ItemId = 10000002, GachaType = 301, QueryType = 301, Time = storedAt } },
+            Items = new[] { new { Id = "9007199254740997", ItemId = 10000002, GachaType = 400, QueryType = 301, Time = storedAt } },
         };
+        var invalidUpload = upload with { Items = [upload.Items[0], upload.Items[0] with { Id = "9007199254740998", QueryType = 400 }] };
+        using HttpResponseMessage incompatible = await ResourceAsync(first.AccessToken, api + "gacha/records", invalidUpload);
+        Assert.Equal(HttpStatusCode.BadRequest, incompatible.StatusCode);
+        Assert.Equal("invalid_records", (await incompatible.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("error").GetString());
+        Assert.False(await environment.Context.DesktopGachaItems.AnyAsync(item => item.UserId == 2 && item.Uid == upload.Uid));
         using HttpResponseMessage saved = await ResourceAsync(first.AccessToken, api + "gacha/records", upload);
         saved.EnsureSuccessStatusCode();
         Assert.Equal(1, (await saved.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("saveCount").GetInt32());
@@ -1191,6 +1196,12 @@ public sealed class WebPortalHttpTests
         JsonElement record = (await archive.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("Items")[0];
         Assert.Equal("9007199254740997", record.GetProperty("Id").GetString());
         Assert.Equal(storedAt, record.GetProperty("Time").GetDateTimeOffset());
+        var exported = await environment.Service.ExportAsync(new(2, "OTHER@EXAMPLE.COM"), [upload.Uid], default);
+        var exportedRecords = Assert.Single(exported.Entries).Items;
+        Assert.Equal(2, exportedRecords.Count);
+        var exportedRecord = Assert.Single(exportedRecords, item => item.Id == "9007199254740997");
+        Assert.Equal("400", exportedRecord.GachaType);
+        Assert.Equal("301", exportedRecord.QueryType);
 
         using HttpResponseMessage rotated = await RefreshAsync(first.RefreshToken);
         rotated.EnsureSuccessStatusCode();

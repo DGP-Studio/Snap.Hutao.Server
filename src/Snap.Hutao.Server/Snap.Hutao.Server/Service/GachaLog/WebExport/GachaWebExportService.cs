@@ -180,8 +180,7 @@ public sealed class GachaWebExportService
             throw new WebExportException(403, ReturnCode.InvalidQueryString, "所选 UID 不属于此账号，或记录已不存在，请刷新列表后重试。");
         }
 
-        if (items.Any(item => item.Id <= 0 || item.ItemId <= 0 || !Enum.IsDefined(item.GachaType)
-            || !Enum.IsDefined(item.QueryType) || item.QueryType == GachaConfigType.SpeicalActivityAvatar))
+        if (items.Any(item => !CanExportRecord(item.Id, item.ItemId, item.GachaType, item.QueryType)))
         {
             throw new WebExportException(422, ReturnCode.InvalidGachaLogItems, "所选记录包含无法转换为 UIGF 的数据，请联系管理员。");
         }
@@ -214,6 +213,12 @@ public sealed class GachaWebExportService
         {
             await store.DeleteSessionAsync(ExportSecurity.Hash(token!)).ConfigureAwait(false);
         }
+    }
+
+    internal static bool CanExportRecord(long id, int itemId, GachaConfigType gachaType, GachaConfigType queryType)
+    {
+        return id > 0 && itemId > 0 && Enum.IsDefined(gachaType)
+            && Enum.IsDefined(queryType) && queryType != GachaConfigType.SpeicalActivityAvatar;
     }
 
     private static WebExportException Unauthorized()
