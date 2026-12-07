@@ -89,7 +89,7 @@ export function AccountFrame({ children }: { children: React.ReactNode }) {
     });
   }
 
-  const navigation = session && <>
+  const navigation = session && (
     <div className="account-nav-links">
       <nav aria-label={t('navigation')}>{navigationLinks(accountLinks)}</nav>
       {session.isMaintainer && <div className="account-admin">
@@ -97,6 +97,8 @@ export function AccountFrame({ children }: { children: React.ReactNode }) {
         <nav aria-label={t('adminTools')}>{navigationLinks(maintainerLinks)}</nav>
       </div>}
     </div>
+  );
+  const accountUser = session && (
     <div className="account-nav-user">
       <AccountAvatar key={session.userName} email={session.userName} />
       <div className="account-user-details">
@@ -107,7 +109,7 @@ export function AccountFrame({ children }: { children: React.ReactNode }) {
         {signingOut ? <ActionProgress /> : <LogOut />}
       </Button>
     </div>
-  </>;
+  );
 
   return (
     <SessionContext.Provider value={session ?? null}>
@@ -128,24 +130,30 @@ export function AccountFrame({ children }: { children: React.ReactNode }) {
                 </Dialog.Close>
               </div>
               {navigation}
+              {accountUser}
             </Dialog.Content>
           </Dialog.Portal>}
         </Dialog.Root>
         <div className="account-shell">
           <aside className="account-nav account-sidebar" aria-label={t('navigation')}>
-            <div className="account-nav-heading"><strong>{t('workspace')}</strong></div>
-            {navigation}
+            <div className="account-sidebar-menu">
+              <div className="account-nav-heading"><strong>{t('workspace')}</strong></div>
+              {navigation}
+            </div>
+            {accountUser}
           </aside>
           <div className="account-workspace" key={pathname}>
-            <main id="main" tabIndex={-1} className="account-content">
-              {!session ? (
-                error ? <div className="stack"><PortalErrorNotice code={error} persistent /><Button variant="outline" onClick={() => { setError(undefined); setAttempt(attempt + 1); }}>{common('retry')}</Button></div>
-                  : <div className="stack" role="status" aria-label={common('loading')}><Skeleton className="h-12 w-56" /><Skeleton className="h-52 w-full" /></div>
-              ) : <>
-                <PortalErrorNotice code={error} persistent />
-                {restricted ? <div className="stack"><PortalErrorNotice code="forbidden" persistent /></div> : children}
-              </>}
-            </main>
+            <div className="account-workspace-content">
+              <main id="main" tabIndex={-1} className="account-content">
+                {!session ? (
+                  error ? <div className="stack"><PortalErrorNotice code={error} persistent /><Button variant="outline" onClick={() => { setError(undefined); setAttempt(attempt + 1); }}>{common('retry')}</Button></div>
+                    : <div className="stack" role="status" aria-label={common('loading')}><Skeleton className="h-12 w-56" /><Skeleton className="h-52 w-full" /></div>
+                ) : <>
+                  <PortalErrorNotice code={error} persistent />
+                  {restricted ? <div className="stack"><PortalErrorNotice code="forbidden" persistent /></div> : children}
+                </>}
+              </main>
+            </div>
             <PortalFooter />
           </div>
         </div>

@@ -205,15 +205,20 @@ async function checkAccountLayout(browser, local) {
     const sidebar = page.locator('.account-sidebar');
     const user = sidebar.locator('.account-nav-user');
     const workspace = page.locator('.account-workspace');
+    const footer = workspace.locator('.site-footer');
     const initial = await Promise.all([logo.boundingBox(), sidebar.boundingBox(), user.boundingBox()]);
+    const footerPosition = await footer.boundingBox();
     assert.equal(initial[2].y + initial[2].height, 360);
+    assert.equal(initial[2].y, footerPosition.y);
+    assert.equal(initial[2].height, footerPosition.height);
     const scrollToEnd = (element) => {
       element.scrollTop = element.scrollHeight;
       return element.scrollTop;
     };
-    assert.ok(await workspace.evaluate(scrollToEnd) > 0);
+    assert.ok(await workspace.locator('.account-workspace-content').evaluate(scrollToEnd) > 0);
     assert.ok(await sidebar.locator('.account-nav-links').evaluate(scrollToEnd) > 0);
     assert.deepEqual(await Promise.all([logo.boundingBox(), sidebar.boundingBox(), user.boundingBox()]), initial);
+    assert.deepEqual(await footer.boundingBox(), footerPosition);
     assert.equal(await page.evaluate(() => window.scrollY), 0);
 
     await page.setViewportSize({ width: 390, height: 680 });
