@@ -40,12 +40,17 @@ public sealed class WebDeveloperApplicationController : ControllerBase
     [RequestSizeLimit(8192)]
     [SwaggerOperation(Summary = "提交桌面应用审核", Description = """
         提供网页表单令牌、SubmissionId 和 Application，包括 Name、Publisher、ProjectUrl、无端口的环回 RedirectUri 和 Scope。
-        同一提交失败重试时复用 SubmissionId。审批通过后在开发者平台查看 Client ID。
+        同一提交失败重试时复用 SubmissionId。每个账号最多同时保留五份待审申请，达到上限时返回 409。审批通过后在开发者平台查看 Client ID。
         """)]
     public async Task<IActionResult> SubmitAsync(SubmitDesktopApplication request, CancellationToken cancellationToken)
     {
         int userId = WebPortalAuthentication.CurrentUser(HttpContext).Id;
-        var (status, id) = await applications.SubmitAsync(userId, request, cancellationToken).ConfigureAwait(false);
+        var (status, id, error) = await applications.SubmitAsync(userId, request, cancellationToken).ConfigureAwait(false);
+        if (error is not null)
+        {
+            return StatusCode(status, new { error });
+        }
+
         return id.HasValue ? StatusCode(status, new { id }) : StatusCode(status);
     }
 

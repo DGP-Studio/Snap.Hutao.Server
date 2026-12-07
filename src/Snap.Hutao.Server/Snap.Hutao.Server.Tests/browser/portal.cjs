@@ -720,11 +720,15 @@ async function checkDeveloperPlatform(browser, local, errors) {
     await developer.getByRole('heading', { name: 'Developer platform' }).waitFor();
     await developer.waitForFunction(() => document.title.startsWith('Developer platform'));
     await developer.getByRole('button', { name: 'Submit application' }).waitFor();
-    assert.equal(await developer.getByLabel('Your GitHub ID').inputValue(), 'linked-fixture');
+    const github = developer.getByLabel('Your GitHub ID');
+    assert.equal(await github.inputValue(), 'linked-fixture');
+    await github.fill('invalid_name');
+    assert.equal(await github.evaluate((input) => input.validity.patternMismatch), true);
     await developer.getByRole('button', { name: 'Submit application' }).click();
     assert.equal(await developer.locator('form').evaluate((form) => form.checkValidity()), false);
 
     await fillLicenseApplication(developer);
+    assert.equal(await github.evaluate((input) => input.validity.valid), true);
     const confirmations = developer.getByRole('group', { name: 'Project declarations' }).getByRole('checkbox');
     await confirmations.last().uncheck();
     assert.equal(await developer.locator('form').evaluate((form) => form.checkValidity()), false);
@@ -769,8 +773,10 @@ async function checkDeveloperPlatform(browser, local, errors) {
     await maintainer.getByRole('article').filter({ hasText: 'Developer Fixture' }).getByRole('button', { name: 'Approve' }).click();
     await maintainer.getByRole('dialog').getByRole('button', { name: 'Approve', exact: true }).click();
     await maintainer.getByText(developerClientId, { exact: true }).waitFor();
+    await maintainer.getByRole('button', { name: 'Reviewed', exact: true }).click();
+    await maintainer.getByText('Approved', { exact: true }).waitFor();
 
-    await developer.reload();
+    await developer.getByRole('button', { name: 'Refresh application status' }).click();
     await ownedApp.getByText(developerClientId, { exact: true }).waitFor();
     await ownedApp.getByRole('button', { name: 'Disable' }).click();
     await developer.getByRole('alertdialog').getByRole('button', { name: 'Disable', exact: true }).click();
@@ -1030,7 +1036,13 @@ async function main() {
       }
       if (route === desktopManagement + '/requests' || route.startsWith(desktopManagement + '/requests/')) {
         if (!maintainer) return json(response, 403);
-        if (request.method === 'GET') return json(response, 200, appRequests);
+        if (request.method === 'GET') {
+          const query = new URL(request.url, 'http://localhost').searchParams;
+          const processed = query.get('processed') === 'true';
+          const page = Number(query.get('page') ?? '1');
+          const matches = appRequests.filter((app) => (app.status !== 'pending') === processed);
+          return json(response, 200, { items: matches.slice((page - 1) * 25, page * 25), hasNext: matches.length > page * 25 });
+        }
         assert.equal(request.headers['x-hutao-csrf'], 'fixture-csrf');
         const item = appRequests.find((app) => route === desktopManagement + '/requests/' + app.id + '/review');
         assert.equal(item.status, 'pending');

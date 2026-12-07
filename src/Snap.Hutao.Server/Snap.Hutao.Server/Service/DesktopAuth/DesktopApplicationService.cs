@@ -12,6 +12,9 @@ namespace Snap.Hutao.Server.Service.DesktopAuth;
 
 public sealed class DesktopApplicationService
 {
+    internal const int ReviewPageSize = 25;
+
+    private const int MaxPendingRequests = 5;
     private readonly AppDbContext database;
     private readonly PassportService passports;
 
@@ -21,37 +24,17 @@ public sealed class DesktopApplicationService
         this.passports = passports;
     }
 
-    internal async Task<object> ListRequestsAsync(int? userId, CancellationToken cancellationToken)
+    internal Task<object> ListRequestsAsync(int userId, CancellationToken cancellationToken)
     {
-        var requests = await database.DesktopApplicationRequests.AsNoTracking()
-            .Where(item => userId == null || item.UserId == userId)
-            .OrderByDescending(item => item.CreatedAt).ThenBy(item => item.Id)
-            .Select(item => new
-            {
-                item.Id, item.UserId, Account = userId == null ? item.User.UserName : null, item.Name, item.Publisher, item.ProjectUrl,
-                item.RedirectUri, item.Scopes, item.Status, ClientId = item.ApplicationId, item.CreatedAt, item.ReviewedAt, item.ReviewerId,
-                item.RejectionReason, item.Application!.DisabledAt,
-            })
-            .ToListAsync(cancellationToken).ConfigureAwait(false);
+        var query = database.DesktopApplicationRequests.AsNoTracking().Where(item => item.UserId == userId);
+        return ReadRequestsAsync(query, includeAccount: false, page: null, cancellationToken);
+    }
 
-        return requests.Select(item => new
-        {
-            id = item.Id,
-            userId = item.UserId,
-            account = item.Account,
-            name = item.Name,
-            publisher = item.Publisher,
-            projectUrl = item.ProjectUrl,
-            redirectUri = item.RedirectUri,
-            clientId = item.ClientId,
-            scope = DesktopProtocol.FormatScope(item.Scopes),
-            status = item.DisabledAt.HasValue ? "disabled" : item.Status.ToString().ToLowerInvariant(),
-            createdAt = item.CreatedAt,
-            reviewedAt = item.ReviewedAt,
-            reviewerId = item.ReviewerId,
-            rejectionReason = item.RejectionReason,
-            disabledAt = item.DisabledAt,
-        });
+    internal Task<object> ListReviewRequestsAsync(bool processed, int page, CancellationToken cancellationToken)
+    {
+        var query = database.DesktopApplicationRequests.AsNoTracking()
+            .Where(item => (item.Status != ReviewStatus.Pending) == processed);
+        return ReadRequestsAsync(query, includeAccount: true, page, cancellationToken);
     }
 
     internal async Task<Guid?> RegisterAsync(RegisterDesktopApplication request, CancellationToken cancellationToken)
@@ -67,17 +50,17 @@ public sealed class DesktopApplicationService
         return application.Id;
     }
 
-    internal async Task<(int Status, Guid? Id)> SubmitAsync(int userId, SubmitDesktopApplication request, CancellationToken cancellationToken)
+    internal async Task<(int Status, Guid? Id, string? Error)> SubmitAsync(int userId, SubmitDesktopApplication request, CancellationToken cancellationToken)
     {
         if (request.SubmissionId == Guid.Empty || Normalize(request.Application) is not { } details)
         {
-            return (StatusCodes.Status400BadRequest, null);
+            return (StatusCodes.Status400BadRequest, null, null);
         }
 
         using var transaction = await database.Database.BeginTransactionAsync(cancellationToken).ConfigureAwait(false);
         if (await passports.LoadAccountForUpdateAsync(userId).ConfigureAwait(false) is not { IsLicensedDeveloper: true })
         {
-            return (StatusCodes.Status403Forbidden, null);
+            return (StatusCodes.Status403Forbidden, null, null);
         }
 
         DesktopApplicationRequest? prior = await database.DesktopApplicationRequests.AsNoTracking()
@@ -86,7 +69,16 @@ public sealed class DesktopApplicationService
         {
             bool sameRequest = prior.Name == details.Name && prior.Publisher == details.Publisher && prior.ProjectUrl == details.ProjectUrl
                 && prior.RedirectUri == details.RedirectUri && prior.Scopes == details.Scopes;
-            return sameRequest ? (StatusCodes.Status200OK, prior.Id) : (StatusCodes.Status409Conflict, null);
+            return sameRequest ? (StatusCodes.Status200OK, prior.Id, null) : (StatusCodes.Status409Conflict, null, null);
+        }
+
+        // Keep the count and insertion under the same owner lock as approval and revocation.
+        int pending = await database.DesktopApplicationRequests
+            .Where(item => item.UserId == userId && item.Status == ReviewStatus.Pending)
+            .Take(MaxPendingRequests).CountAsync(cancellationToken).ConfigureAwait(false);
+        if (pending == MaxPendingRequests)
+        {
+            return (StatusCodes.Status409Conflict, null, "desktopPendingLimit");
         }
 
         details.Id = Guid.NewGuid();
@@ -96,7 +88,7 @@ public sealed class DesktopApplicationService
         database.DesktopApplicationRequests.Add(details);
         await database.SaveChangesAsync(cancellationToken).ConfigureAwait(false);
         await transaction.CommitAsync(cancellationToken).ConfigureAwait(false);
-        return (StatusCodes.Status201Created, details.Id);
+        return (StatusCodes.Status201Created, details.Id, null);
     }
 
     internal async Task<int> ReviewAsync(Guid id, int actorId, ReviewDecision decision, CancellationToken cancellationToken)
@@ -167,6 +159,39 @@ public sealed class DesktopApplicationService
         return database.DesktopApplications
             .Where(app => app.Id == clientId && app.DisabledAt == null)
             .ExecuteUpdateAsync(setters => setters.SetProperty(app => app.DisabledAt, now), cancellationToken);
+    }
+
+    private static async Task<object> ReadRequestsAsync(IQueryable<DesktopApplicationRequest> query, bool includeAccount, int? page, CancellationToken cancellationToken)
+    {
+        var ordered = query.OrderByDescending(item => item.CreatedAt).ThenBy(item => item.Id);
+        var requests = await (page is int number ? ordered.Skip((number - 1) * ReviewPageSize).Take(ReviewPageSize + 1) : ordered)
+            .Select(item => new
+            {
+                item.Id, item.UserId, Account = includeAccount ? item.User.UserName : null, item.Name, item.Publisher, item.ProjectUrl,
+                item.RedirectUri, item.Scopes, item.Status, ClientId = item.ApplicationId, item.CreatedAt, item.ReviewedAt, item.ReviewerId,
+                item.RejectionReason, item.Application!.DisabledAt,
+            })
+            .ToListAsync(cancellationToken).ConfigureAwait(false);
+
+        var items = requests.Select(item => new
+        {
+            id = item.Id,
+            userId = item.UserId,
+            account = item.Account,
+            name = item.Name,
+            publisher = item.Publisher,
+            projectUrl = item.ProjectUrl,
+            redirectUri = item.RedirectUri,
+            clientId = item.ClientId,
+            scope = DesktopProtocol.FormatScope(item.Scopes),
+            status = item.DisabledAt.HasValue ? "disabled" : item.Status.ToString().ToLowerInvariant(),
+            createdAt = item.CreatedAt,
+            reviewedAt = item.ReviewedAt,
+            reviewerId = item.ReviewerId,
+            rejectionReason = item.RejectionReason,
+            disabledAt = item.DisabledAt,
+        });
+        return page is null ? items : new { items = items.Take(ReviewPageSize), hasNext = requests.Count > ReviewPageSize };
     }
 
     private static DesktopApplicationRequest? Normalize(RegisterDesktopApplication request)

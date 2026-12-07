@@ -76,7 +76,7 @@
 ## 开发者平台
 
 - `/account/developer-license/` 使用 `/api/web/account/developer-license`，提交称呼、GitHub 用户名、项目地址、项目身份及三项声明。已绑定的 GitHub 用户名只用于可修改的预填。每个通行证至多一份待审申请，拒绝后可再次申请。申请入库后向 `App__Smtp__DiagnosticEmailAddress` 发送审核提醒，链接指向 `https://homa.snapgenshin.cn/account/maintenance/developer-licenses/`。维护者登录后台审批，批准邮件在数据库提交后发送。邮件投递失败时保留已提交的状态。
-- 有许可的开发者使用 `/api/web/account/developer-applications` 提交和查看自己的应用，按 Client ID 停用已获批应用。重试同一提交时复用 SubmissionId。审核使用现有维护者桌面应用后台，批准时在同一事务创建正式应用；待审记录还没有 Client ID。个人中心的 `/api/web/account/desktop-applications` 仍用于管理当前账号授予第三方的授权。
+- 有许可的开发者使用 `/api/web/account/developer-applications` 提交和查看自己的应用，按 Client ID 停用已获批应用。同一账号最多同时保留五份待审申请。重试同一提交时复用 SubmissionId，即使已达待审上限仍可确认原请求。维护者后台分别分页查询待审和已处理的申请，批准时在同一事务创建正式应用；待审记录还没有 Client ID。个人中心的 `/api/web/account/desktop-applications` 仍用于管理当前账号授予第三方的授权。
 - `AddDeveloperPlatform` 将旧申请迁入新审批队列并移除邮件审批凭证。旧匿名 POST 返回 HTTP 410，旧批准 GET 跳转维护者队列。升级和回滚见 [部署说明](README.md#开发者平台)。本地隔离测试可以运行 `DeveloperPlatformMigrationTests` 和 `WebPortalHttpTests`，构建静态站点后可运行 `node portal.cjs --developer-platform`。
 
 ## 第三方桌面授权

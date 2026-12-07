@@ -1162,7 +1162,7 @@ public sealed class WebPortalHttpTests
         Assert.Equal(HttpStatusCode.OK, duplicate.StatusCode);
         Assert.Equal(requestId, (await duplicate.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("id").GetString());
         using HttpResponseMessage pendingApps = await admin.SendAsync(HttpMethod.Get, management + "/requests");
-        JsonElement draft = Assert.Single((await pendingApps.Content.ReadFromJsonAsync<JsonElement>()).EnumerateArray());
+        JsonElement draft = Assert.Single((await pendingApps.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("items").EnumerateArray());
         Assert.Equal("pending", draft.GetProperty("status").GetString());
         Assert.False(draft.TryGetProperty("clientId", out _));
         Assert.Equal(1, await environment.Context.DesktopApplications.CountAsync());
@@ -1396,6 +1396,92 @@ public sealed class WebPortalHttpTests
         Assert.Equal(HttpStatusCode.Unauthorized, disabledAccess.StatusCode);
         Assert.Equal(HttpStatusCode.BadRequest, disabledRefresh.StatusCode);
         Assert.Equal(HttpStatusCode.BadRequest, disabledStart.StatusCode);
+    }
+
+    [ExportIntegrationFact("HUTAO_EXPORT_TEST_MYSQL")]
+    public async Task DesktopReviewPagesAndPendingLimitRemainConsistentAcrossSubmissions()
+    {
+        const string developer = "/api/web/account/developer-applications";
+        const string queue = "/api/web/maintenance/desktop-applications/requests";
+        using ExportTestEnvironment environment = new(mysql: true);
+        environment.Handler.Payload = LoginCaptcha;
+        await environment.Context.Users.Where(user => user.Id == 1)
+            .ExecuteUpdateAsync(setters => setters.SetProperty(user => user.IsMaintainer, true).SetProperty(user => user.IsLicensedDeveloper, true));
+
+        RegisterDesktopApplication details = new()
+        {
+            Name = "Fixture application",
+            Publisher = "Fixture publisher",
+            ProjectUrl = "https://example.com/project",
+            RedirectUri = "http://127.0.0.1/hutao/callback",
+            Scope = "identity",
+        };
+        DateTime created = DateTime.UtcNow.AddHours(-1);
+        DesktopApplicationRequest MakeRequest(int ownerId, ReviewStatus status)
+        {
+            return new()
+            {
+                Id = Guid.NewGuid(), SubmissionId = Guid.NewGuid(), UserId = ownerId, CreatedAt = created, Status = status,
+                Name = details.Name, Publisher = details.Publisher, ProjectUrl = details.ProjectUrl, RedirectUri = details.RedirectUri,
+                Scopes = DesktopScope.Identity,
+            };
+        }
+
+        DesktopApplicationRequest[] ownPending = Enumerable.Range(0, 4).Select(_ => MakeRequest(1, ReviewStatus.Pending)).ToArray();
+        environment.Context.DesktopApplicationRequests.AddRange(ownPending);
+        environment.Context.DesktopApplicationRequests.AddRange(Enumerable.Range(0, 22).Select(_ => MakeRequest(2, ReviewStatus.Pending)));
+        environment.Context.DesktopApplicationRequests.AddRange(Enumerable.Range(0, 26).Select(_ => MakeRequest(1, ReviewStatus.Rejected)));
+        await environment.Context.SaveChangesAsync();
+
+        await using WebApplication app = await CreateServerAsync(environment);
+        using Browser owner = new(app.GetTestServer());
+        using Browser ownerTab = new(app.GetTestServer());
+        await SignInAsync(owner, Owner);
+        await SignInAsync(ownerTab, Owner);
+        SubmitDesktopApplication first = new() { SubmissionId = Guid.NewGuid(), Application = details };
+        SubmitDesktopApplication second = new() { SubmissionId = Guid.NewGuid(), Application = details };
+        HttpResponseMessage[] responses = await Task.WhenAll(owner.WriteAsync(HttpMethod.Post, developer, first), ownerTab.WriteAsync(HttpMethod.Post, developer, second));
+        using HttpResponseMessage firstResponse = responses[0];
+        using HttpResponseMessage secondResponse = responses[1];
+        Assert.Equal([HttpStatusCode.Created, HttpStatusCode.Conflict], responses.Select(response => response.StatusCode).Order().ToArray());
+        int accepted = firstResponse.StatusCode == HttpStatusCode.Created ? 0 : 1;
+        var acceptedBody = await responses[accepted].Content.ReadFromJsonAsync<JsonElement>();
+        var conflictBody = await responses[1 - accepted].Content.ReadFromJsonAsync<JsonElement>();
+        Assert.Equal("desktopPendingLimit", conflictBody.GetProperty("error").GetString());
+        using HttpResponseMessage retry = await owner.WriteAsync(HttpMethod.Post, developer, accepted == 0 ? first : second);
+        Assert.Equal(HttpStatusCode.OK, retry.StatusCode);
+        Assert.Equal(acceptedBody.GetProperty("id").GetString(), (await retry.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("id").GetString());
+
+        await CheckPagesAsync(processed: false, lastPageSize: 2, status: "pending");
+        await CheckPagesAsync(processed: true, lastPageSize: 1, status: "rejected");
+        using HttpResponseMessage invalid = await owner.SendAsync(HttpMethod.Get, queue + "?page=0");
+        Assert.Equal(HttpStatusCode.BadRequest, invalid.StatusCode);
+
+        using HttpResponseMessage reviewed = await owner.WriteAsync(HttpMethod.Post, queue + "/" + ownPending[0].Id + "/review",
+            new { Approve = false, Reason = "Fixture review" });
+        Assert.Equal(HttpStatusCode.NoContent, reviewed.StatusCode);
+        using HttpResponseMessage freed = await owner.WriteAsync(HttpMethod.Post, developer, accepted == 0 ? second : first);
+        Assert.Equal(HttpStatusCode.Created, freed.StatusCode);
+
+        async Task CheckPagesAsync(bool processed, int lastPageSize, string status)
+        {
+            string filter = queue + (processed ? "?processed=true" : "?processed=false");
+            using HttpResponseMessage firstPage = await owner.SendAsync(HttpMethod.Get, filter);
+            firstPage.EnsureSuccessStatusCode();
+            using HttpResponseMessage secondPage = await owner.SendAsync(HttpMethod.Get, filter + "&page=2");
+            secondPage.EnsureSuccessStatusCode();
+            JsonElement start = await firstPage.Content.ReadFromJsonAsync<JsonElement>();
+            JsonElement end = await secondPage.Content.ReadFromJsonAsync<JsonElement>();
+            var firstItems = start.GetProperty("items").EnumerateArray().ToArray();
+            var secondItems = end.GetProperty("items").EnumerateArray().ToArray();
+            Assert.Equal(25, firstItems.Length);
+            Assert.Equal(lastPageSize, secondItems.Length);
+            Assert.True(start.GetProperty("hasNext").GetBoolean());
+            Assert.False(end.GetProperty("hasNext").GetBoolean());
+            var combined = firstItems.Concat(secondItems).ToArray();
+            Assert.All(combined, item => Assert.Equal(status, item.GetProperty("status").GetString()));
+            Assert.Equal(combined.Length, combined.Select(item => item.GetProperty("id").GetGuid()).Distinct().Count());
+        }
     }
 
     private static async Task<Dictionary<string, Microsoft.Extensions.Primitives.StringValues>> GetGithubQueryAsync(HttpResponseMessage response)

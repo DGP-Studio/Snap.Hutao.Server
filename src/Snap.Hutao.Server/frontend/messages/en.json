@@ -152,8 +152,8 @@
     "submittedForReview": "Application submitted for review.",
     "myApplications": "My applications",
     "noSubmissions": "You haven’t submitted any applications yet.",
-    "pendingApps": "Applications awaiting review",
-    "closedApps": "Rejected or closed requests",
+    "applicationReviews": "Application reviews",
+    "refreshApplications": "Refresh application status",
     "owner": "Owner"
   },
   "benefitGrants": {
@@ -449,6 +449,7 @@
     "turnstileInvalid": "Check the Site Key, Secret Key, and hostnames. All three are required when verification is enabled.",
     "turnstileConflict": "Another maintainer updated these settings. Review the refreshed values before saving.",
     "licenseDeclarationsRequired": "Confirm all three project declarations.",
+    "desktopPendingLimit": "You have five applications under review. Wait for one decision before submitting another.",
     "reviewConflict": "This application’s status has changed. Check the refreshed list."
   },
   "turnstileSettings": {

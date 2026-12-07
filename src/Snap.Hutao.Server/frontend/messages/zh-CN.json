@@ -152,8 +152,8 @@
     "submittedForReview": "应用申请已提交。",
     "myApplications": "我的应用",
     "noSubmissions": "你还没有提交过应用。",
-    "pendingApps": "待审核的应用",
-    "closedApps": "已拒绝或关闭的申请",
+    "applicationReviews": "应用审批",
+    "refreshApplications": "刷新应用状态",
     "owner": "所有者"
   },
   "benefitGrants": {
@@ -449,6 +449,7 @@
     "turnstileInvalid": "请核对 Site Key、Secret Key 与域名。启用时三项都必须设置。",
     "turnstileConflict": "其他维护者已更新配置。请核对已刷新内容后再保存。",
     "licenseDeclarationsRequired": "请确认全部三项项目声明。",
+    "desktopPendingLimit": "你已有五份应用申请待审核。请等待其中一份审核完成后再提交。",
     "reviewConflict": "此申请的状态已改变。请查看更新后的列表。"
   },
   "turnstileSettings": {

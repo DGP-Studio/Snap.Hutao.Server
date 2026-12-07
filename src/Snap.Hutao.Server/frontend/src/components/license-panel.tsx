@@ -118,7 +118,7 @@ function LicenseForm({ githubUsername, onResult }: { githubUsername: string | nu
       <div className="field">
         <Label htmlFor="license-github">{t('githubUsername')}</Label>
         <Input id="license-github" name="githubUsername" defaultValue={githubUsername ?? undefined}
-          autoCapitalize="none" spellCheck={false} pattern="[a-zA-Z0-9\\-]+" maxLength={100} required disabled={busy} />
+          autoCapitalize="none" spellCheck={false} pattern="[a-zA-Z0-9\-]+" maxLength={100} required disabled={busy} />
       </div>
     </div>
     <div className="field">

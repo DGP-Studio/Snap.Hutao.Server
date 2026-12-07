@@ -58,10 +58,16 @@ public sealed class WebDesktopApplicationAdminController : ControllerBase
     }
 
     [HttpGet("requests")]
-    [SwaggerOperation(Summary = "查询桌面应用审核记录", Description = "使用维护者网页会话，查看待审核和已处理的申请。")]
-    public async Task<IActionResult> ListRequestsAsync(CancellationToken cancellationToken)
+    [SwaggerOperation(Summary = "查询桌面应用审核记录", Description = """
+        使用维护者网页会话。默认查询待审核申请，Processed 为 true 时查询已处理的申请。
+        Page 从 1 开始，每页最多 25 条。HasNext 为 true 时可请求下一页。
+        """)]
+    public async Task<IActionResult> ListRequestsAsync(
+        [FromQuery] bool processed,
+        CancellationToken cancellationToken,
+        [FromQuery, Range(1, int.MaxValue / DesktopApplicationService.ReviewPageSize)] int page = 1)
     {
-        return Ok(await applications.ListRequestsAsync(null, cancellationToken).ConfigureAwait(false));
+        return Ok(await applications.ListReviewRequestsAsync(processed, page, cancellationToken).ConfigureAwait(false));
     }
 
     [HttpPost("requests/{id:guid}/review")]

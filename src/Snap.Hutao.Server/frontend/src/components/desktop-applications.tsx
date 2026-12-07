@@ -1,6 +1,6 @@
 'use client';
 
-import { Monitor } from 'lucide-react';
+import { Monitor, RefreshCw } from 'lucide-react';
 import { useTranslations } from 'next-intl';
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { AlertDialog, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from '@/components/ui/alert-dialog';
@@ -44,7 +44,7 @@ export function DesktopPermissions({ scope }: { scope: string }) {
 export function DesktopGrantPanel() {
   const t = useTranslations('desktopApps');
   const common = useTranslations('common');
-  const { items, error, reload } = useApplications<Grant>(accountPath);
+  const { data: items, error, reload } = useApplicationQuery<Grant[]>(accountPath);
   const [selected, setSelected] = useState<Grant>();
   const [revoked, setRevoked] = useState(false);
   const heading = useRef<HTMLHeadingElement>(null);
@@ -81,8 +81,11 @@ export function DesktopApplicationAdminPanel() {
   const t = useTranslations('desktopApps');
   const review = useTranslations('review');
   const common = useTranslations('common');
-  const registered = useApplications<App>(maintenancePath);
-  const requests = useApplications<ApplicationRequest>(maintenancePath + '/requests');
+  const [processed, setProcessed] = useState(false);
+  const [page, setPage] = useState(1);
+  const registered = useApplicationQuery<App[]>(maintenancePath);
+  const query = new URLSearchParams({ processed: String(processed), page: String(page) });
+  const requests = useApplicationQuery<{ items: ApplicationRequest[]; hasNext: boolean }>(maintenancePath + '/requests?' + query.toString());
   const [selected, setSelected] = useState<App>();
   const [decision, setDecision] = useState<{ request: ApplicationRequest; approve: boolean }>();
   const [reviewError, setReviewError] = useState<string>();
@@ -90,42 +93,58 @@ export function DesktopApplicationAdminPanel() {
   const reviewHeading = useRef<HTMLHeadingElement>(null);
   const focusTarget = useRef<HTMLElement>(null);
 
-  const pending = requests.items?.filter((request) => request.status === 'pending');
-  const closed = requests.items?.filter((request) => request.status === 'rejected' || request.status === 'revoked');
+  function selectQueue(showProcessed: boolean) {
+    if (processed === showProcessed) return;
+    setReviewError(undefined);
+    setProcessed(showProcessed);
+    setPage(1);
+    requests.reload();
+  }
+
+  function goToPage(next: number) {
+    setPage(next);
+    requests.reload();
+  }
+
+  function startReview(request: ApplicationRequest, approve: boolean, trigger: HTMLElement) {
+    focusTarget.current = trigger;
+    setReviewError(undefined);
+    setDecision({ request, approve });
+  }
 
   function reviewed(conflict?: string) {
     focusTarget.current = reviewHeading.current;
     setDecision(undefined);
     setReviewError(conflict);
-    requests.reload();
+    goToPage(1);
     registered.reload();
   }
 
   return <>
     <PageHeading title={t('adminTitle')} />
     <Card>
-      <CardHeader><CardTitle><h2 ref={reviewHeading} tabIndex={-1}>{t('pendingApps')}</h2></CardTitle></CardHeader>
+      <CardHeader><CardTitle><h2 ref={reviewHeading} tabIndex={-1}>{t('applicationReviews')}</h2></CardTitle></CardHeader>
       <CardContent className="stack">
+        <div role="group" aria-label={review('filter')} className="flex flex-wrap gap-2">
+          <Button variant={processed ? 'outline' : 'default'} aria-pressed={!processed} onClick={() => selectQueue(false)}>{review('pending')}</Button>
+          <Button variant={processed ? 'default' : 'outline'} aria-pressed={processed} onClick={() => selectQueue(true)}>{review('processed')}</Button>
+        </div>
         <PortalErrorNotice code={reviewError} persistent />
         <PortalErrorNotice code={requests.error} persistent />
         {requests.error && <Button variant="outline" className="self-start" onClick={requests.reload}>{common('retry')}</Button>}
-        {!requests.error && !requests.items && <p role="status">{common('loading')}</p>}
-        {pending?.length === 0 && <p className="text-sm text-muted-foreground">{review('emptyPending')}</p>}
-        {pending?.map((request) => <ApplicationCard key={request.id} app={{ ...request, owner: request.account }}>
-          {[true, false].map((approve) => <Button key={String(approve)} size="sm" variant={approve ? 'default' : 'outline'}
-            onClick={(event) => {
-              focusTarget.current = event.currentTarget;
-              setReviewError(undefined);
-              setDecision({ request, approve });
-            }}>{review(approve ? 'approve' : 'reject')}</Button>)}
+        {!requests.error && !requests.data && <p role="status">{common('loading')}</p>}
+        {requests.data?.items.length === 0 && <p className="text-sm text-muted-foreground">{review(processed ? 'emptyProcessed' : 'emptyPending')}</p>}
+        {requests.data?.items.map((request) => <ApplicationCard key={request.id} app={{ ...request, owner: request.account }}
+          status={request.status} reason={request.rejectionReason}>
+          {request.status === 'pending' && <>
+            <Button size="sm" onClick={(event) => startReview(request, true, event.currentTarget)}>{review('approve')}</Button>
+            <Button size="sm" variant="outline" onClick={(event) => startReview(request, false, event.currentTarget)}>{review('reject')}</Button>
+          </>}
         </ApplicationCard>)}
-        {!!closed?.length && <details>
-          <summary className="cursor-pointer text-sm font-medium">{t('closedApps')}</summary>
-          <div className="mt-3 space-y-3">
-            {closed.map((request) => <ApplicationCard key={request.id} app={{ ...request, owner: request.account }}
-              status={request.status} reason={request.rejectionReason} />)}
-          </div>
-        </details>}
+        {(page > 1 || requests.data?.hasNext) && <div className="flex flex-wrap gap-2">
+          <Button variant="outline" disabled={page === 1 || !requests.data} onClick={() => goToPage(page - 1)}>{review('previous')}</Button>
+          <Button variant="outline" disabled={!requests.data?.hasNext} onClick={() => goToPage(page + 1)}>{review('next')}</Button>
+        </div>}
       </CardContent>
     </Card>
     <Card>
@@ -133,9 +152,9 @@ export function DesktopApplicationAdminPanel() {
       <CardContent className="stack">
         <PortalErrorNotice code={registered.error} persistent />
         {registered.error && <Button variant="outline" className="self-start" onClick={registered.reload}>{common('retry')}</Button>}
-        {!registered.error && !registered.items && <p role="status">{common('loading')}</p>}
-        {registered.items?.length === 0 && <p className="text-sm text-muted-foreground">{t('noApplications')}</p>}
-        {registered.items?.map((app) => <ApplicationCard key={app.clientId} app={app} status={app.disabledAt ? 'disabled' : undefined}>
+        {!registered.error && !registered.data && <p role="status">{common('loading')}</p>}
+        {registered.data?.length === 0 && <p className="text-sm text-muted-foreground">{t('noApplications')}</p>}
+        {registered.data?.map((app) => <ApplicationCard key={app.clientId} app={app} status={app.disabledAt ? 'disabled' : undefined}>
           {!app.disabledAt && <Button variant="outline" size="sm" onClick={(event) => {
             focusTarget.current = event.currentTarget;
             setSelected(app);
@@ -146,7 +165,7 @@ export function DesktopApplicationAdminPanel() {
     <DesktopApplicationForm onSaved={registered.reload} />
     {selected && <ApplicationConfirmation app={selected} kind="disable" close={() => setSelected(undefined)}
       restoreFocus={() => (focusTarget.current?.isConnected ? focusTarget.current : registeredHeading.current)?.focus()}
-      onSuccess={() => { focusTarget.current = registeredHeading.current; setSelected(undefined); registered.reload(); }} />}
+      onSuccess={() => { focusTarget.current = registeredHeading.current; setSelected(undefined); registered.reload(); requests.reload(); }} />}
     {decision && <ReviewDecisionDialog path={maintenancePath + '/requests/' + decision.request.id + '/review'}
       name={decision.request.name} approve={decision.approve} onClose={() => setDecision(undefined)} onReviewed={reviewed}
       restoreFocus={() => (focusTarget.current?.isConnected ? focusTarget.current : reviewHeading.current)?.focus()} />}
@@ -156,7 +175,7 @@ export function DesktopApplicationAdminPanel() {
 export function DeveloperApplications() {
   const t = useTranslations('desktopApps');
   const common = useTranslations('common');
-  const { items, error, reload } = useApplications<ApplicationRequest>(developerPath);
+  const { data: items, error, reload } = useApplicationQuery<ApplicationRequest[]>(developerPath);
   const [selected, setSelected] = useState<Grant>();
   const heading = useRef<HTMLHeadingElement>(null);
   const focusTarget = useRef<HTMLElement>(null);
@@ -164,10 +183,14 @@ export function DeveloperApplications() {
   return <>
     <DesktopApplicationForm developer onSaved={reload} />
     <Card>
-      <CardHeader><CardTitle><h2 ref={heading} tabIndex={-1}>{t('myApplications')}</h2></CardTitle></CardHeader>
+      <CardHeader className="flex flex-wrap items-center justify-between gap-2">
+        <CardTitle><h2 ref={heading} tabIndex={-1}>{t('myApplications')}</h2></CardTitle>
+        <Button type="button" size="sm" variant="outline" onClick={reload} disabled={!items && !error}>
+          <RefreshCw />{t('refreshApplications')}
+        </Button>
+      </CardHeader>
       <CardContent className="stack">
         <PortalErrorNotice code={error} persistent />
-        {error && <Button variant="outline" className="self-start" onClick={reload}>{common('retry')}</Button>}
         {!error && !items && <p role="status">{common('loading')}</p>}
         {items?.length === 0 && <p className="text-sm text-muted-foreground">{t('noSubmissions')}</p>}
         {items?.map((app) => {
@@ -295,16 +318,16 @@ function DesktopApplicationForm({ developer = false, onSaved }: { developer?: bo
   </Card>;
 }
 
-function useApplications<T>(endpoint: string) {
-  const [items, setItems] = useState<T[]>();
+function useApplicationQuery<T>(endpoint: string) {
+  const [data, setData] = useState<T>();
   const [error, setError] = useState<string>();
   const [attempt, setAttempt] = useState(0);
   const active = useRef<AbortController>(null);
   useEffect(() => {
     const controller = new AbortController();
     active.current = controller;
-    void portalJson<T[]>(endpoint, 'GET', undefined, controller.signal).then(
-      (data) => { if (!controller.signal.aborted) setItems(data); },
+    void portalJson<T>(endpoint, 'GET', undefined, controller.signal).then(
+      (result) => { if (!controller.signal.aborted) setData(result); },
       (failure: unknown) => { if (!controller.signal.aborted) setError(errorKey(failure)); },
     );
     return () => controller.abort();
@@ -312,12 +335,12 @@ function useApplications<T>(endpoint: string) {
 
   function reload() {
     active.current?.abort();
-    setItems(undefined);
+    setData(undefined);
     setError(undefined);
     setAttempt((value) => value + 1);
   }
 
-  return { items, error, reload };
+  return { data, error, reload };
 }
 
 function ApplicationConfirmation({ app, kind, close, onSuccess, restoreFocus, disablePath = maintenancePath }: {
