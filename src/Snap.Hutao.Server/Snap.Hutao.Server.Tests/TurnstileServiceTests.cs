@@ -12,7 +12,6 @@ public sealed class TurnstileServiceTests
 {
     [Theory]
     [InlineData(TurnstileService.GachaExportAction)]
-    [InlineData(TurnstileService.LicenseApplicationAction)]
     [InlineData(TurnstileService.LoginAction)]
     [InlineData(TurnstileService.RedeemAction)]
     public async Task EachActionRequiresItsOwnSuccessfulHostnameBoundToken(string action)

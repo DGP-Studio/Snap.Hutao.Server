@@ -226,6 +226,7 @@ public static class Program
         services.AddClientUserAgentManagement(appOptions.ClientUserAgentAdmin);
         services.AddWebPortal();
         services.AddScoped<DesktopTokenService>();
+        services.AddScoped<DesktopApplicationService>();
         services.AddSingleton<DesktopFlowStore>();
         services.AddScoped<AccountManagementService>();
         services.AddScoped<BenefitGrantService>();

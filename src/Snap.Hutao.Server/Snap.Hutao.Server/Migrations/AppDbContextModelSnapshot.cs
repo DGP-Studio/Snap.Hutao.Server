@@ -13,7 +13,7 @@ namespace Snap.Hutao.Server.Migrations
     [DbContext(typeof(AppDbContext))]
     partial class AppDbContextModelSnapshot : ModelSnapshot
     {
-        public override string LastMigrationId => "20261207172740_AddDesktopGachaBackups";
+        public override string LastMigrationId => "20261207190149_AddDeveloperPlatform";
 
         protected override void BuildModel(ModelBuilder modelBuilder)
         {
@@ -386,25 +386,52 @@ namespace Snap.Hutao.Server.Migrations
 
             modelBuilder.Entity("Snap.Hutao.Server.Model.Entity.LicenseApplicationRecord", b =>
                 {
-                    b.Property<long>("PrimaryId")
+                    var primaryId = b.Property<long>("PrimaryId")
                         .ValueGeneratedOnAdd()
                         .HasColumnType("bigint");
 
-                    MySqlPropertyBuilderExtensions.UseMySqlIdentityColumn(b.Property<long>("PrimaryId"));
+                    MySqlPropertyBuilderExtensions.UseMySqlIdentityColumn(primaryId);
 
-                    b.Property<string>("ApprovalCode")
-                        .IsRequired()
-                        .HasColumnType("longtext");
+                    b.Property<string>("ApplicantName")
+                        .HasMaxLength(100)
+                        .HasColumnType("varchar(100)");
 
-                    b.Property<bool>("IsApproved")
+                    b.Property<string>("GithubUsername")
+                        .HasMaxLength(100)
+                        .HasColumnType("varchar(100)");
+
+                    b.Property<bool>("NoGameCheating")
                         .HasColumnType("tinyint(1)");
 
-                    b.Property<bool>("IsRevoked")
+                    b.Property<bool>("OpenSourceLicense")
                         .HasColumnType("tinyint(1)");
+
+                    b.Property<string>("ProjectRole")
+                        .HasMaxLength(32)
+                        .HasColumnType("varchar(32)");
 
                     b.Property<string>("ProjectUrl")
                         .IsRequired()
                         .HasColumnType("longtext");
+
+                    b.Property<string>("RejectionReason")
+                        .HasMaxLength(500)
+                        .HasColumnType("varchar(500)");
+
+                    b.Property<bool>("ResourceCopyright")
+                        .HasColumnType("tinyint(1)");
+
+                    b.Property<DateTime?>("ReviewedAt")
+                        .HasColumnType("datetime(6)");
+
+                    b.Property<int?>("ReviewerId")
+                        .HasColumnType("int");
+
+                    b.Property<int>("Status")
+                        .HasColumnType("int");
+
+                    b.Property<DateTime?>("SubmittedAt")
+                        .HasColumnType("datetime(6)");
 
                     b.Property<int>("UserId")
                         .HasColumnType("int");
@@ -412,6 +439,8 @@ namespace Snap.Hutao.Server.Migrations
                     b.HasKey("PrimaryId");
 
                     b.HasIndex("UserId");
+
+                    b.HasIndex("Status", "PrimaryId");
 
                     b.ToTable("license_application_records");
                 });
@@ -570,6 +599,73 @@ namespace Snap.Hutao.Server.Migrations
                     b.HasKey("Id");
 
                     b.ToTable("desktop_applications");
+                });
+
+            modelBuilder.Entity("Snap.Hutao.Server.Model.Entity.Passport.DesktopApplicationRequest", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("char(36)");
+
+                    b.Property<Guid?>("ApplicationId")
+                        .HasColumnType("char(36)");
+
+                    b.Property<DateTime>("CreatedAt")
+                        .HasColumnType("datetime(6)");
+
+                    b.Property<string>("Name")
+                        .IsRequired()
+                        .HasMaxLength(100)
+                        .HasColumnType("varchar(100)");
+
+                    b.Property<string>("ProjectUrl")
+                        .IsRequired()
+                        .HasMaxLength(512)
+                        .HasColumnType("varchar(512)");
+
+                    b.Property<string>("Publisher")
+                        .IsRequired()
+                        .HasMaxLength(100)
+                        .HasColumnType("varchar(100)");
+
+                    b.Property<string>("RedirectUri")
+                        .IsRequired()
+                        .HasMaxLength(200)
+                        .HasColumnType("varchar(200)");
+
+                    b.Property<string>("RejectionReason")
+                        .HasMaxLength(500)
+                        .HasColumnType("varchar(500)");
+
+                    b.Property<DateTime?>("ReviewedAt")
+                        .HasColumnType("datetime(6)");
+
+                    b.Property<int?>("ReviewerId")
+                        .HasColumnType("int");
+
+                    b.Property<int>("Scopes")
+                        .HasColumnType("int");
+
+                    b.Property<int>("Status")
+                        .HasColumnType("int");
+
+                    b.Property<Guid>("SubmissionId")
+                        .HasColumnType("char(36)");
+
+                    b.Property<int>("UserId")
+                        .HasColumnType("int");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("ApplicationId")
+                        .IsUnique();
+
+                    b.HasIndex("Status", "CreatedAt");
+
+                    b.HasIndex("UserId", "SubmissionId")
+                        .IsUnique();
+
+                    b.ToTable("desktop_application_requests");
                 });
 
             modelBuilder.Entity("Snap.Hutao.Server.Model.Entity.Passport.DesktopGrant", b =>
@@ -1425,6 +1521,23 @@ namespace Snap.Hutao.Server.Migrations
                         .HasForeignKey("UserId")
                         .OnDelete(DeleteBehavior.Cascade)
                         .IsRequired();
+
+                    b.Navigation("User");
+                });
+
+            modelBuilder.Entity("Snap.Hutao.Server.Model.Entity.Passport.DesktopApplicationRequest", b =>
+                {
+                    b.HasOne("Snap.Hutao.Server.Model.Entity.Passport.DesktopApplication", "Application")
+                        .WithMany()
+                        .HasForeignKey("ApplicationId");
+
+                    b.HasOne("Snap.Hutao.Server.Model.Entity.Passport.HutaoUser", "User")
+                        .WithMany()
+                        .HasForeignKey("UserId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("Application");
 
                     b.Navigation("User");
                 });

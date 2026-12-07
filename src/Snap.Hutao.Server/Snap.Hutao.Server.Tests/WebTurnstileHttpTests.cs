@@ -16,7 +16,6 @@ using Snap.Hutao.Server.Service;
 using Snap.Hutao.Server.Service.Authorization;
 using Snap.Hutao.Server.Service.ClientUserAgent;
 using Snap.Hutao.Server.Service.Expire;
-using Snap.Hutao.Server.Service.Licensing;
 using Snap.Hutao.Server.Service.Redeem;
 using Snap.Hutao.Server.Service.Turnstile;
 using System.IdentityModel.Tokens.Jwt;
@@ -52,21 +51,21 @@ public sealed class WebTurnstileHttpTests
         Assert.False(exportBody.RootElement.GetProperty("data").GetProperty("Enabled").GetBoolean());
     }
 
-    [Theory]
-    [InlineData("license_application", ReturnCode.AlreadyAppliedForLicense)]
-    [InlineData("redeem", ReturnCode.CaptchaVerifyFailed)]
-    [InlineData("gacha_export", ReturnCode.CaptchaVerifyFailed)]
-    public async Task LicenseApplicationValidatesItsActionBeforeProcessing(string action, ReturnCode expected)
+    [Fact]
+    public async Task LegacyLicenseEndpointsDirectCallersToWebPortal()
     {
         using ExportTestEnvironment environment = new();
-        environment.Handler.Payload = JsonSerializer.Serialize(new { success = true, hostname = "export.example.com", action });
-        environment.Context.Licenses.Add(new() { UserId = 1, ProjectUrl = "https://example.com/project", ApprovalCode = "synthetic-test-approval" });
-        environment.Context.SaveChanges();
         using TestServer server = CreateServer(environment);
         using HttpClient client = server.CreateClient();
-        using HttpResponseMessage response = await client.PostAsJsonAsync("/Accession/ApplyOpenSourceLicense", new { UserName = "owner@example.com", ProjectUrl = "https://example.com/project", Token = "synthetic-turnstile-token" });
-        Assert.Equal(expected, await CodeAsync(response));
-        Assert.Equal(1, environment.Context.Licenses.Count());
+        using HttpResponseMessage oldSubmission = await client.PostAsJsonAsync("/Accession/ApplyOpenSourceLicense", new { ProjectUrl = "https://example.com/project" });
+        Assert.Equal(System.Net.HttpStatusCode.Gone, oldSubmission.StatusCode);
+        Assert.Equal("/account/developer-license/", (await oldSubmission.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("url").GetString());
+        using HttpResponseMessage oldReview = await client.GetAsync("/Accession/ApproveOpenSourceLicense?userName=owner@example.com&code=test");
+        Assert.Equal(System.Net.HttpStatusCode.Redirect, oldReview.StatusCode);
+        Assert.Equal("/account/maintenance/developer-licenses/", oldReview.Headers.Location?.OriginalString);
+        Assert.Equal("no-store", oldReview.Headers.CacheControl?.ToString());
+        Assert.Empty(environment.Context.Licenses);
+        Assert.Equal(0, environment.Handler.Calls);
     }
 
     [Theory]
@@ -92,8 +91,6 @@ public sealed class WebTurnstileHttpTests
         using ExportTestEnvironment environment = new();
         using TestServer server = CreateServer(environment);
         using HttpClient client = server.CreateClient();
-        using HttpResponseMessage license = await client.PostAsJsonAsync("/Accession/ApplyOpenSourceLicense", new { UserName = "owner@example.com", ProjectUrl = "https://example.com/project", Token = "" });
-        Assert.Equal(ReturnCode.CaptchaVerifyFailed, await CodeAsync(license));
         using HttpResponseMessage redeem = await client.PostAsJsonAsync("/Redeem/Use", new { username = "owner@example.com", code = "invalid" });
         Assert.Equal(ReturnCode.CaptchaVerifyFailed, await CodeAsync(redeem));
         client.DefaultRequestHeaders.Authorization = new("Bearer", "synthetic-invalid-credential");
@@ -151,7 +148,6 @@ public sealed class WebTurnstileHttpTests
             services.AddSingleton(new TurnstileService(new HttpClient(environment.Handler), environment.Settings));
             services.AddHttpClient();
             services.AddScoped<MailService>();
-            services.AddScoped<AccessionService>();
             services.AddScoped<RedeemService>();
             services.AddScoped<ClientUserAgentService>();
             services.AddSingleton<GachaLogExpireService>();
