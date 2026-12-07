@@ -90,4 +90,9 @@ dotnet run --project samples/DesktopAuthorization -- https://hutao.example $huta
 
 ## 部署
 
-在各服务实例应用 `AddDesktopApplicationAuthorization` 和 `AddDesktopGachaBackups` 迁移后开放接入。沿用胡桃云的 HTTPS、可信代理、Data Protection 和 Redis 配置。入口与应用日志应避开桌面授权请求查询、凭据和祈愿请求正文。回滚前应备份应用登记、授权和第三方祈愿备份表，回滚对应迁移会删除这些数据。
+在各服务实例应用 `AddDesktopApplicationAuthorization` 和 `AddDesktopGachaBackups` 迁移后开放接入。沿用胡桃云的 HTTPS、可信代理、Data Protection 和 Redis 配置。入口与应用日志应避开桌面授权请求查询、凭据和祈愿请求正文。
+
+### 回滚
+
+- 仅回滚应用版本并保留第三方备份时，在旧实例接流量前，将 `GET /GachaLog/Delete` 固定路由到能同时删除两处备份的新版实例。如果无法保留新版实例，在入口对该接口返回 HTTP 503，直到新版重新接管删除。旧版仅删除旧存储，残留的第三方祈愿会在重新升级后再次出现。
+- 回滚数据库迁移前，备份应用登记、授权和第三方祈愿备份表。回滚对应迁移会删除这些数据。若计划在重新升级时恢复第三方祈愿备份，恢复期间同样应暂停旧实例的删除入口，避免从备份带回已确认删除的记录。
