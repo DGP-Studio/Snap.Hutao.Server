@@ -45,7 +45,7 @@ public static class ExportTelemetry
         return url.Contains("/GachaLog/WebExport", StringComparison.OrdinalIgnoreCase)
             || url.Contains("/GachaLog/Entries", StringComparison.OrdinalIgnoreCase)
             || url.Contains("/GachaLog/Retrieve", StringComparison.OrdinalIgnoreCase)
-            || url.Contains("/Accession/ApplyOpenSourceLicense", StringComparison.OrdinalIgnoreCase)
+            || url.Contains("/Accession/", StringComparison.OrdinalIgnoreCase)
             || url.Contains("/OAuth/Register", StringComparison.OrdinalIgnoreCase)
             || url.Contains("/OAuth/Auth", StringComparison.OrdinalIgnoreCase)
             || url.Contains("/OAuth/Callback/", StringComparison.OrdinalIgnoreCase)

@@ -14,7 +14,10 @@ const account = '/api/web/account';
 const ua = '/admin/user-agent/api';
 const users = '/api/web/maintenance/users';
 const bulkGrant = '/api/web/maintenance/user-activity/benefit-grants';
+const licenseQueue = '/api/web/maintenance/developer-licenses';
 const desktopManagement = '/api/web/maintenance/desktop-applications';
+const developerApplications = account + '/developer-applications';
+const developerClientId = '4fa55465-4cf3-4d4e-a1d0-23f32a2fe2e1';
 const desktopGrants = account + '/desktop-applications';
 const desktopRequest = 'p'.repeat(43);
 const desktopApprovalRequest = 'q'.repeat(43);
@@ -36,6 +39,7 @@ const archive = [
 ].reverse();
 const sequenceOnly = process.argv.includes('--wish-sequence');
 const desktopOnly = process.argv.includes('--desktop-auth');
+const developerOnly = process.argv.includes('--developer-platform');
 
 function sequenceArchive() {
   let id = 0;
@@ -695,12 +699,97 @@ async function checkDesktopAuthorization(browser, local, localCallback, callback
   }
 }
 
+async function fillLicenseApplication(page) {
+  await page.getByLabel('What should we call you?').fill('Fixture Developer');
+  await page.getByLabel('Your GitHub ID').fill('edited-fixture');
+  await page.getByLabel('Your project URL').fill('https://example.com/open-source');
+  await page.getByRole('radio', { name: 'None of the above' }).check();
+  for (const confirmation of await page.getByRole('group', { name: 'Project declarations' }).getByRole('checkbox').all()) {
+    await confirmation.check();
+  }
+}
+
+async function checkDeveloperPlatform(browser, local, errors) {
+  const maintainer = await browser.newPage({ locale: 'en-US' });
+  const developer = await browser.newPage({ locale: 'en-US' });
+  for (const page of [maintainer, developer]) page.on('pageerror', (failure) => errors.push(failure.message));
+  try {
+    await maintainer.context().addCookies([{ name: 'fixture', value: 'admin', url: local }]);
+    await developer.context().addCookies([{ name: 'fixture', value: 'user', url: local }]);
+    await developer.goto(local + '/account/developer-license/');
+    await developer.getByRole('heading', { name: 'Developer platform' }).waitFor();
+    await developer.waitForFunction(() => document.title.startsWith('Developer platform'));
+    await developer.getByRole('button', { name: 'Submit application' }).waitFor();
+    assert.equal(await developer.getByLabel('Your GitHub ID').inputValue(), 'linked-fixture');
+    await developer.getByRole('button', { name: 'Submit application' }).click();
+    assert.equal(await developer.locator('form').evaluate((form) => form.checkValidity()), false);
+
+    await fillLicenseApplication(developer);
+    const confirmations = developer.getByRole('group', { name: 'Project declarations' }).getByRole('checkbox');
+    await confirmations.last().uncheck();
+    assert.equal(await developer.locator('form').evaluate((form) => form.checkValidity()), false);
+    await confirmations.last().check();
+    await developer.getByRole('button', { name: 'Submit application' }).click();
+    await developer.getByText(/Your application is under review/).waitFor();
+    await developer.reload();
+    await developer.getByText(/Your application is under review/).waitFor();
+    assert.equal(await developer.getByRole('button', { name: 'Submit application' }).count(), 0);
+
+    await maintainer.goto(local + '/account/');
+    await maintainer.getByRole('link', { name: 'Developer license reviews' }).click();
+    await maintainer.getByRole('link', { name: 'edited-fixture' }).waitFor();
+    await maintainer.getByRole('button', { name: 'Reject', exact: true }).click();
+    await maintainer.getByRole('textbox', { name: 'Reason for rejection' }).fill('Please add attribution.');
+    await maintainer.getByRole('dialog').getByRole('button', { name: 'Reject', exact: true }).click();
+    await maintainer.getByText('No applications are awaiting review.').waitFor();
+    await maintainer.getByRole('button', { name: 'Reviewed' }).click();
+    await maintainer.getByText('Please add attribution.', { exact: true }).waitFor();
+    await developer.getByRole('button', { name: 'Refresh status' }).click();
+    await developer.getByText('Please add attribution.', { exact: true }).waitFor();
+
+    await fillLicenseApplication(developer);
+    await developer.getByRole('button', { name: 'Submit application' }).click();
+    await developer.getByText(/Your application is under review/).waitFor();
+    await maintainer.getByRole('button', { name: 'Under review' }).click();
+    await maintainer.getByRole('button', { name: 'Approve', exact: true }).click();
+    await maintainer.getByRole('dialog').getByRole('button', { name: 'Approve', exact: true }).click();
+    await maintainer.getByText('No applications are awaiting review.').waitFor();
+
+    await developer.getByRole('button', { name: 'Refresh status' }).click();
+    await developer.getByLabel('Application name').fill('Developer Fixture');
+    await developer.getByLabel('Publisher').fill('Fixture Studio');
+    await developer.getByLabel('Project website').fill('https://example.com/developer');
+    await developer.getByLabel('Loopback callback').fill('http://127.0.0.1/hutao/callback');
+    await developer.getByRole('button', { name: 'Submit for review' }).click();
+    const ownedApp = developer.getByRole('article').filter({ hasText: 'Developer Fixture' });
+    await ownedApp.getByText('Under review', { exact: true }).waitFor();
+    assert.equal(await ownedApp.locator('code').getByText(developerClientId).count(), 0);
+
+    await maintainer.getByRole('link', { name: 'Desktop applications' }).click();
+    await maintainer.getByRole('article').filter({ hasText: 'Developer Fixture' }).getByRole('button', { name: 'Approve' }).click();
+    await maintainer.getByRole('dialog').getByRole('button', { name: 'Approve', exact: true }).click();
+    await maintainer.getByText(developerClientId, { exact: true }).waitFor();
+
+    await developer.reload();
+    await ownedApp.getByText(developerClientId, { exact: true }).waitFor();
+    await ownedApp.getByRole('button', { name: 'Disable' }).click();
+    await developer.getByRole('alertdialog').getByRole('button', { name: 'Disable', exact: true }).click();
+    await ownedApp.getByText('Disabled', { exact: true }).waitFor();
+    console.log('Developer platform applications, reviews, status persistence and owner controls passed.');
+  } finally {
+    await Promise.all([maintainer.close(), developer.close()]);
+  }
+}
+
 async function main() {
   await fs.access(path.join(output, 'index.html'));
   await fs.mkdir(artifacts, { recursive: true });
   let downloaded = 0;
   let failDownload = true;
   let licenseSubmitted = 0;
+  const licenseApplications = [];
+  const licensedDevelopers = new Set();
+  const appRequests = [];
   let turnstile = { enabled: false, siteKey: 'fixture-key', allowedHostnames: ['fixture.example.com'], hasSecret: true, revision: 'turnstile-initial' };
   let failedPasswordToken;
   let conflict = true;
@@ -748,7 +837,7 @@ async function main() {
       if (route === auth + '/session') {
         if (!signedIn) return json(response, 401);
         return json(response, 200, {
-          userId: actorId, userName: 'fixture@example.com', isMaintainer: maintainer, isLicensedDeveloper: false,
+          userId: actorId, userName: 'fixture@example.com', isMaintainer: maintainer, isLicensedDeveloper: licensedDevelopers.has(actorId),
           gachaLogExpireAt: '2025-01-01T00:00:00Z', cdnExpireAt: '1970-01-01T00:00:00Z',
         });
       }
@@ -798,7 +887,10 @@ async function main() {
       }
       if (route === desktopManagement || route === desktopManagement + '/' + desktopClientId + '/disable') {
         if (!maintainer) return json(response, 403);
-        if (request.method === 'GET') return json(response, 200, desktopApp ? [desktopApp] : []);
+        if (request.method === 'GET') return json(response, 200, [
+          ...(desktopApp ? [desktopApp] : []),
+          ...appRequests.filter((app) => app.clientId).map((app) => ({ ...app, owner: app.account })),
+        ]);
         assert.equal(request.headers['x-hutao-csrf'], 'fixture-csrf');
         if (route.endsWith('/disable')) {
           desktopApp.disabledAt = new Date().toISOString();
@@ -878,8 +970,74 @@ async function main() {
         Required: turnstile.enabled, Enabled: turnstile.enabled, SiteKey: turnstile.enabled ? turnstile.siteKey : null,
       } });
       if (route === account + '/developer-license') {
-        assert.deepEqual(await readBody(request), { ProjectUrl: 'https://example.com/open-source' });
-        licenseSubmitted++;
+        if (!signedIn) return json(response, 401);
+        const application = licenseApplications.findLast((item) => item.userId === actorId);
+        if (request.method === 'GET') return json(response, 200, {
+          isLicensedDeveloper: licensedDevelopers.has(actorId), githubUsername: actorId === 2 ? 'linked-fixture' : null,
+          application: application && { status: application.status, rejectionReason: application.rejectionReason },
+        });
+        assert.equal(request.headers['x-hutao-csrf'], 'fixture-csrf');
+        const body = await readBody(request);
+        assert.deepEqual(body, {
+          ApplicantName: 'Fixture Developer', GithubUsername: 'edited-fixture', ProjectUrl: 'https://example.com/open-source',
+          ProjectRole: 'other', OpenSourceLicense: true, NoGameCheating: true, ResourceCopyright: true,
+        });
+        if (application?.status === 'pending') return json(response, 409, { error: 'licensePending' });
+        licenseApplications.push({
+          id: String(++licenseSubmitted), userId: actorId, account: actorId === 2 ? 'fixture@example.com' : 'admin@example.com',
+          applicantName: body.ApplicantName, githubUsername: body.GithubUsername, projectUrl: body.ProjectUrl,
+          projectRole: body.ProjectRole, openSourceLicense: true, noGameCheating: true, resourceCopyright: true, status: 'pending',
+        });
+        return json(response, 204);
+      }
+      if (route === licenseQueue || route.startsWith(licenseQueue + '/')) {
+        if (!maintainer) return json(response, 403);
+        if (request.method === 'GET') {
+          const processed = new URL(request.url, 'http://localhost').searchParams.get('processed') === 'true';
+          return json(response, 200, { items: licenseApplications.filter((item) => (item.status !== 'pending') === processed) });
+        }
+        assert.equal(request.headers['x-hutao-csrf'], 'fixture-csrf');
+        const item = licenseApplications.find(({ id }) => route === licenseQueue + '/' + id + '/review');
+        assert.equal(item.status, 'pending');
+        const { Approve, Reason } = await readBody(request);
+        item.status = Approve ? 'approved' : 'rejected';
+        if (Approve) licensedDevelopers.add(item.userId);
+        else item.rejectionReason = Reason;
+        return json(response, 204);
+      }
+      if (route === developerApplications || route.startsWith(developerApplications + '/')) {
+        if (!licensedDevelopers.has(actorId)) return json(response, 403);
+        if (request.method === 'GET') return json(response, 200, appRequests.filter((app) => app.userId === actorId));
+        assert.equal(request.headers['x-hutao-csrf'], 'fixture-csrf');
+        if (route.endsWith('/disable')) {
+          const owned = appRequests.find((app) => app.userId === actorId && route === developerApplications + '/' + app.clientId + '/disable');
+          assert.equal(owned.status, 'approved');
+          owned.status = 'disabled';
+          owned.disabledAt = new Date().toISOString();
+          return json(response, 204);
+        }
+        const { SubmissionId, Application } = await readBody(request);
+        assert.match(SubmissionId, /^[a-f0-9-]{36}$/);
+        assert.deepEqual(Application, {
+          Name: 'Developer Fixture', Publisher: 'Fixture Studio', ProjectUrl: 'https://example.com/developer',
+          RedirectUri: 'http://127.0.0.1/hutao/callback', Scope: 'identity',
+        });
+        appRequests.push({
+          id: SubmissionId, userId: actorId, account: 'fixture@example.com', name: Application.Name, publisher: Application.Publisher,
+          projectUrl: Application.ProjectUrl, redirectUri: Application.RedirectUri, scope: Application.Scope, status: 'pending',
+        });
+        return json(response, 201, { id: SubmissionId });
+      }
+      if (route === desktopManagement + '/requests' || route.startsWith(desktopManagement + '/requests/')) {
+        if (!maintainer) return json(response, 403);
+        if (request.method === 'GET') return json(response, 200, appRequests);
+        assert.equal(request.headers['x-hutao-csrf'], 'fixture-csrf');
+        const item = appRequests.find((app) => route === desktopManagement + '/requests/' + app.id + '/review');
+        assert.equal(item.status, 'pending');
+        const { Approve, Reason } = await readBody(request);
+        item.status = Approve ? 'approved' : 'rejected';
+        if (Approve) item.clientId = developerClientId;
+        else item.rejectionReason = Reason;
         return json(response, 204);
       }
       if (route === bulkGrant || route === users + '/2/benefit-grants') {
@@ -1008,10 +1166,21 @@ async function main() {
   const errors = [];
   try {
     browser = await chromium.launch();
-    if (!sequenceOnly) await checkDesktopAuthorization(browser, local, localCallback, desktopCallbacks, errors);
+    if (!sequenceOnly && !developerOnly) await checkDesktopAuthorization(browser, local, localCallback, desktopCallbacks, errors);
     if (desktopOnly) {
       assert.deepEqual(errors, []);
       return;
+    }
+    if (!sequenceOnly) {
+      await checkDeveloperPlatform(browser, local, errors);
+      if (developerOnly) {
+        assert.deepEqual(errors, []);
+        return;
+      }
+      licenseSubmitted = 0;
+      licenseApplications.length = 0;
+      licensedDevelopers.clear();
+      appRequests.length = 0;
     }
     await checkWishSequence(browser, local, errors);
     await checkWishLuckPreview(browser, local, errors);
@@ -1202,10 +1371,10 @@ async function main() {
     await page.getByRole('button', { name: 'Redeem code' }).click();
     await page.getByText(/Redeemed 7 days/).waitFor();
 
-    await page.getByRole('link', { name: 'Developer license' }).click();
-    await page.getByLabel('Open-source project URL').fill('https://example.com/open-source');
+    await page.getByRole('link', { name: 'Developer', exact: true }).click();
+    await fillLicenseApplication(page);
     await page.getByRole('button', { name: 'Submit application' }).click();
-    await page.getByRole('region', { name: 'Notifications' }).getByRole('status').getByText('Application submitted.').waitFor();
+    await page.getByRole('region', { name: 'Notifications' }).getByRole('status').getByText('Developer license application submitted.').waitFor();
     assert.equal(licenseSubmitted, 1);
 
     assert.equal(await page.getByRole('link', { name: 'User activity' }).count(), 0);
@@ -1386,10 +1555,10 @@ async function main() {
     await page.getByText('Turnstile settings saved.').waitFor();
     assert.equal(await page.getByLabel('Secret Key', { exact: true }).inputValue(), '');
     await page.screenshot({ path: path.join(artifacts, 'portal-turnstile-en-desktop.png'), fullPage: true });
-    await page.getByRole('link', { name: 'Developer license' }).click();
-    await page.getByLabel('Open-source project URL').fill('https://example.com/open-source');
+    await page.getByRole('link', { name: 'Developer', exact: true }).click();
+    await fillLicenseApplication(page);
     await page.getByRole('button', { name: 'Submit application' }).click();
-    await page.getByRole('region', { name: 'Notifications' }).getByRole('status').getByText('Application submitted.').waitFor();
+    await page.getByRole('region', { name: 'Notifications' }).getByRole('status').getByText('Developer license application submitted.').waitFor();
     assert.equal(licenseSubmitted, 2);
 
     await page.getByRole('button', { name: 'Sign out' }).click();

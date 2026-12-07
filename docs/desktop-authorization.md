@@ -4,7 +4,7 @@
 
 ## 登记应用
 
-将应用名称、发布者、项目主页、环回地址和所需权限提交给胡桃云维护者。审核通过后，维护者在「维护者工具 → 桌面应用」登记并提供公开的 `client_id`。桌面应用使用 PKCE，无需打包客户端密钥。
+已取得开发者许可的通行证可在「开发者平台」提交应用名称、发布者、项目主页、环回地址和所需权限。审核通过后，在「我的应用」获取公开的 `client_id`。维护者也可在「维护者工具 → 桌面应用」直接登记已审核的应用。桌面应用使用 PKCE，无需打包客户端密钥。
 
 回调登记为 `http://127.0.0.1/hutao/callback` 或 `http://[::1]/hutao/callback` 这样的固定地址。登记时省略端口，在每次发起登录时填入已成功绑定的本机端口。回调路径和环回 IP 必须与登记一致。
 
@@ -26,7 +26,7 @@
 | 授权参数 | 值 |
 | --- | --- |
 | `response_type` | `code` |
-| `client_id` | 维护者提供的客户端 ID |
+| `client_id` | 应用审核通过后发放的客户端 ID |
 | `redirect_uri` | 当次完整环回 URL，例如 `http://127.0.0.1:49152/hutao/callback` |
 | `scope` | 空格分隔的所需权限，例如 `identity gacha.read gacha.upload` |
 | `state` | 22 至 128 个 Base64URL 字符。示例对 32 个随机字节做 Base64URL 编码 |
@@ -71,7 +71,7 @@
 - 刷新令牌空闲有效期为 30 天，单次授权最长 90 天。检测到已轮换的刷新令牌再次使用时，服务端撤销该次授权。令牌端点明确返回 `429 slow_down` 时，会在消费刷新令牌前拒绝请求，客户端可保留会话并按 `Retry-After` 等待。刷新结果丢失或无法确认时，请让用户重新发起登录。
 - `invalid_grant` 表示授权码或刷新令牌不可用。检查当次地址和 PKCE 参数，或重新授权。资源接口返回 `401 invalid_token` 时检查是否到期或撤销。刷新也失败时重新授权。
 - `403 insufficient_scope` 表示权限缺失，`403 gacha_upload_unavailable` 表示当前账号没有上传权益。其他常见错误包括 `404`（当前账号没有指定 UID 的备份）、`409 uid_limit`、`429`（按 `Retry-After` 等待）和 `503`（稍后重试）。
-- 用户可在「个人中心 → 已授权的桌面应用」撤销应用。维护者可在后台停用应用。撤销或停用完成后，服务端拒绝下一次换码、续期和访问请求。
+- 用户可在「个人中心 → 已授权的桌面应用」撤销应用。开发者可在「我的应用」停用自己创建的应用，维护者可在后台停用任一应用。撤销或停用完成后，服务端拒绝下一次换码、续期和访问请求。
 
 ## 运行 Windows 示例
 
@@ -90,7 +90,7 @@ dotnet run --project samples/DesktopAuthorization -- https://hutao.example $huta
 
 ## 部署
 
-在各服务实例应用 `AddDesktopApplicationAuthorization` 和 `AddDesktopGachaBackups` 迁移后开放接入。沿用胡桃云的 HTTPS、可信代理、Data Protection 和 Redis 配置。入口与应用日志应避开桌面授权请求查询、凭据和祈愿请求正文。
+在各服务实例应用 `AddDesktopApplicationAuthorization`、`AddDesktopGachaBackups` 和 `AddDeveloperPlatform` 迁移后开放接入。开发者平台的单独回滚见 [部署说明](../README.md#开发者平台)。沿用胡桃云的 HTTPS、可信代理、Data Protection 和 Redis 配置。入口与应用日志应避开桌面授权请求查询、凭据和祈愿请求正文。
 
 ### 回滚
 

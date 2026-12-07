@@ -100,7 +100,7 @@
     "overview": "Overview",
     "redeem": "Redeem a code",
     "gacha": "Wish history",
-    "license": "Developer license",
+    "license": "Developer",
     "maintenance": "User-Agent rules",
     "signOut": "Sign out",
     "overviewDetail": "Review your Hutao Cloud services or choose an action.",
@@ -112,7 +112,9 @@
     "licensed": "Licensed",
     "unlicensed": "No license",
     "turnstile": "Turnstile verification",
-    "adminTools": "Maintainer tools"
+    "adminTools": "Maintainer tools",
+    "licenseStatus": "Developer license",
+    "developerLicenses": "Developer license reviews"
   },
   "desktopApps": {
     "identity": "Identify your Hutao Passport",
@@ -144,7 +146,15 @@
     "disableTitle": "Disable {name}?",
     "disableDetail": "The application will immediately lose access for all users.",
     "disabled": "Disabled",
-    "account": "Signed in as"
+    "account": "Signed in as",
+    "requestTitle": "Request a new application",
+    "request": "Submit for review",
+    "submittedForReview": "Application submitted for review.",
+    "myApplications": "My applications",
+    "noSubmissions": "You haven’t submitted any applications yet.",
+    "pendingApps": "Applications awaiting review",
+    "closedApps": "Rejected or closed requests",
+    "owner": "Owner"
   },
   "benefitGrants": {
     "title": "Grant service time",
@@ -269,13 +279,29 @@
     "about": "View the UIGF standard"
   },
   "license": {
-    "title": "Apply for a developer license",
-    "description": "Apply for access to the public API with your Passport account, {account}.",
-    "url": "Open-source project URL",
-    "review": "Enter the main open-source Genshin Impact project you maintain. We will follow up by email.",
+    "title": "Developer platform",
+    "applyTitle": "Apply for a developer license",
+    "applicantName": "What should we call you?",
+    "githubUsername": "Your GitHub ID",
+    "url": "Your project URL",
+    "projectRole": "Your role in this project",
+    "author": "Project author",
+    "coreDeveloper": "Core developer",
+    "itLead": "IT lead",
+    "other": "None of the above",
+    "declarationHeading": "Project declarations",
+    "openSourceLicense": "This project is open source under the MIT, Apache, or GPL license",
+    "noGameCheating": "This project does not modify game memory to provide abilities beyond normal gameplay",
+    "resourceCopyright": "This project provides copyright information for the resources it uses or references",
     "submit": "Submit application",
-    "submitted": "Application submitted. Check your email for a response.",
-    "licensed": "This account already has a developer license."
+    "submitted": "Developer license application submitted.",
+    "pendingDetail": "Your application is under review. Check here for the decision.",
+    "rejectedDetail": "Your previous application was rejected. You can apply again.",
+    "revokedDetail": "Your previous license or application was closed. You can apply again.",
+    "refresh": "Refresh status",
+    "adminTitle": "Developer license reviews",
+    "account": "Applicant account",
+    "legacy": "This application was submitted when only a project URL was required."
   },
   "maintenance": {
     "title": "User-Agent rules",
@@ -414,14 +440,16 @@
     "redeemDbError": "We could not confirm the redemption. Check your service status before trying again.",
     "invalidProjectUrl": "Enter a valid HTTP or HTTPS project URL.",
     "alreadyLicensed": "This account already has a developer license.",
-    "licensePending": "An application is already on file. Please wait for an email response.",
+    "licensePending": "This account already has an application under review.",
     "captchaFailed": "Human verification failed. Complete a new check and try again.",
     "captchaUnavailable": "Human verification is unavailable. Try again.",
     "unavailable": "This service is temporarily unavailable. Try again later.",
     "network": "Could not reach the server. Check your connection and try again.",
     "unexpected": "The action could not be completed. Try again.",
     "turnstileInvalid": "Check the Site Key, Secret Key, and hostnames. All three are required when verification is enabled.",
-    "turnstileConflict": "Another maintainer updated these settings. Review the refreshed values before saving."
+    "turnstileConflict": "Another maintainer updated these settings. Review the refreshed values before saving.",
+    "licenseDeclarationsRequired": "Confirm all three project declarations.",
+    "reviewConflict": "This application’s status has changed. Check the refreshed list."
   },
   "turnstileSettings": {
     "title": "Turnstile verification",
@@ -436,5 +464,24 @@
     "hostsHelp": "Enter one hostname per line, such as cloud.example.com. Use hostnames only.",
     "saved": "Turnstile settings saved.",
     "save": "Save settings"
+  },
+  "review": {
+    "filter": "Review status",
+    "pending": "Under review",
+    "processed": "Reviewed",
+    "approved": "Approved",
+    "rejected": "Rejected",
+    "revoked": "Closed",
+    "approve": "Approve",
+    "reject": "Reject",
+    "reason": "Reason for rejection",
+    "approveTitle": "Approve {name}?",
+    "rejectTitle": "Reject {name}?",
+    "approveDetail": "Approval takes effect immediately.",
+    "rejectDetail": "The applicant can see the reason in the developer platform.",
+    "emptyPending": "No applications are awaiting review.",
+    "emptyProcessed": "No applications have been reviewed yet.",
+    "previous": "Previous page",
+    "next": "Next page"
   }
 }

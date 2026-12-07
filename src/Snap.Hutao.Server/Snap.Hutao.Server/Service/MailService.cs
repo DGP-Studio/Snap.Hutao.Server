@@ -334,6 +334,38 @@ public sealed class MailService : IGachaExportMailer, IAccountRecoveryMailer, IW
         return SendMailAsync(options);
     }
 
+    public Task SendOpenSourceLicenseApplicationNotificationAsync(string applicant, string projectUrl, string language = "CHS")
+    {
+        const string reviewUrl = "https://homa.snapgenshin.cn/account/maintenance/developer-licenses/";
+        string account = HtmlEncoder.Default.Encode(applicant);
+        string project = HtmlEncoder.Default.Encode(projectUrl);
+        MailOptions options = new()
+        {
+            Subject = language == "CHS"
+                ? "胡桃开放平台开发者申请待审核"
+                : "Developer license application awaiting review",
+            Address = smtpOptions.DiagnosticEmailAddress,
+            Title = language == "CHS"
+                ? "胡桃开放平台开发者申请"
+                : "Snap Hutao Open Platform Developer Application",
+            RawContent = language == "CHS"
+                ? $"""
+                <p>申请通行证：<span class="mail-hint">{account}</span></p>
+                <p>项目地址：<a href="{project}">{project}</a></p>
+                <p><a href="{reviewUrl}">打开开发者许可审批队列</a></p>
+                """
+                : $"""
+                <p>Applicant passport: <span class="mail-hint">{account}</span></p>
+                <p>Project URL: <a href="{project}">{project}</a></p>
+                <p><a href="{reviewUrl}">Open the developer license review queue</a></p>
+                """,
+            Footer = language == "CHS"
+                ? "该邮件由 DGP Studio 系统自动生成，请勿回复"
+                : "This email is automatically sent by the DGP Studio system, please do not reply",
+        };
+        return SendMailAsync(options);
+    }
+
     public Task SendOpenSourceLicenseNotificationApprovalAsync(string emailAddress, string language = "CHS")
     {
         MailOptions options = new()
@@ -348,37 +380,6 @@ public sealed class MailService : IGachaExportMailer, IAccountRecoveryMailer, IW
             RawContent = language == "CHS"
                 ? $"""<span class="mail-hint">{emailAddress}</span>，你的开发者许可申请已经通过"""
                 : $"""<span class="mail-hint">{emailAddress}</span>, your developer license application has been approved""",
-            Footer = language == "CHS"
-                ? "该邮件由 DGP Studio 系统自动生成，请勿回复"
-                : "This email is automatically sent by the DGP Studio system, please do not reply",
-        };
-
-        return SendMailAsync(options);
-    }
-
-    public Task SendApproveOpenSourceLicenseNotificationAsync(string userName, string url, string code, string language = "CHS")
-    {
-        MailOptions options = new()
-        {
-            Subject =
-                language == "CHS"
-                ? "胡桃开放平台"
-                : "Hutao Open Platform",
-            Address = smtpOptions.DiagnosticEmailAddress,
-            Title = language == "CHS"
-                ? "胡桃开放平台开发者申请"
-                : "Snap Hutao Open Platform Developer Application",
-            RawContent = language == "CHS"
-                ? $"""
-                <p>申请通行证：<span class="mail-hint">{userName}</span></p>
-                <p>维护网站：<a href="{url}">{url}</a></p>
-                <a href="https://homa.snapgenshin.com/Accession/ApproveOpenSourceLicense?userName={userName}&code={code}">批准</a>
-                """
-                : $"""
-                <p>Application passport: <span class="mail-hint">{userName}</span></p>
-                <p>Maintenance website: <a href="{url}">{url}</a></p>
-                <a href="https://homa.snapgenshin.com/Accession/ApproveOpenSourceLicense?userName={userName}&code={code}">Approve</a>
-                """,
             Footer = language == "CHS"
                 ? "该邮件由 DGP Studio 系统自动生成，请勿回复"
                 : "This email is automatically sent by the DGP Studio system, please do not reply",

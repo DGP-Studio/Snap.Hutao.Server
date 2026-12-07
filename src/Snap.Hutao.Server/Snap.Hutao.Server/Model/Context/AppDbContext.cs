@@ -106,6 +106,8 @@ public sealed class AppDbContext : IdentityDbContext<HutaoUser, IdentityRole<int
 
     public DbSet<DesktopApplication> DesktopApplications { get; set; } = default!;
 
+    public DbSet<DesktopApplicationRequest> DesktopApplicationRequests { get; set; } = default!;
+
     public DbSet<DesktopGrant> DesktopGrants { get; set; } = default!;
 
     public DbSet<DesktopToken> DesktopTokens { get; set; } = default!;

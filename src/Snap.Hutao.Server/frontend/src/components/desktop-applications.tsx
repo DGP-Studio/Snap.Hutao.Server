@@ -12,9 +12,11 @@ import { Label } from '@/components/ui/label';
 import { errorKey, portalJson, web } from '@/lib/portal';
 import { PageHeading } from './account-frame';
 import { ActionProgress, PortalErrorNotice, SuccessNotice } from './portal-feedback';
+import { ReviewDecisionDialog } from './review-decision-dialog';
 
 const accountPath = web + '/account/desktop-applications';
 const maintenancePath = web + '/maintenance/desktop-applications';
+const developerPath = web + '/account/developer-applications';
 
 const permissions = [
   ['identity', 'identity'],
@@ -23,7 +25,13 @@ const permissions = [
 ] as const;
 
 type Grant = { clientId: string; name: string; publisher: string; scope: string };
-type App = Grant & { projectUrl: string; redirectUri: string; disabledAt?: string };
+type AppDetails = Omit<Grant, 'clientId'> & { projectUrl: string; redirectUri: string; clientId?: string | null; owner?: string | null };
+type App = AppDetails & { clientId: string; disabledAt?: string | null };
+type ApplicationRequest = AppDetails & {
+  id: string; account?: string | null;
+  status: 'pending' | 'approved' | 'rejected' | 'revoked' | 'disabled';
+  rejectionReason?: string | null;
+};
 
 export function DesktopPermissions({ scope }: { scope: string }) {
   const t = useTranslations('desktopApps');
@@ -71,15 +79,147 @@ export function DesktopGrantPanel() {
 
 export function DesktopApplicationAdminPanel() {
   const t = useTranslations('desktopApps');
+  const review = useTranslations('review');
   const common = useTranslations('common');
-  const { items, error, reload } = useApplications<App>(maintenancePath);
+  const registered = useApplications<App>(maintenancePath);
+  const requests = useApplications<ApplicationRequest>(maintenancePath + '/requests');
+  const [selected, setSelected] = useState<App>();
+  const [decision, setDecision] = useState<{ request: ApplicationRequest; approve: boolean }>();
+  const [reviewError, setReviewError] = useState<string>();
+  const registeredHeading = useRef<HTMLHeadingElement>(null);
+  const reviewHeading = useRef<HTMLHeadingElement>(null);
+  const focusTarget = useRef<HTMLElement>(null);
+
+  const pending = requests.items?.filter((request) => request.status === 'pending');
+  const closed = requests.items?.filter((request) => request.status === 'rejected' || request.status === 'revoked');
+
+  function reviewed(conflict?: string) {
+    focusTarget.current = reviewHeading.current;
+    setDecision(undefined);
+    setReviewError(conflict);
+    requests.reload();
+    registered.reload();
+  }
+
+  return <>
+    <PageHeading title={t('adminTitle')} />
+    <Card>
+      <CardHeader><CardTitle><h2 ref={reviewHeading} tabIndex={-1}>{t('pendingApps')}</h2></CardTitle></CardHeader>
+      <CardContent className="stack">
+        <PortalErrorNotice code={reviewError} persistent />
+        <PortalErrorNotice code={requests.error} persistent />
+        {requests.error && <Button variant="outline" className="self-start" onClick={requests.reload}>{common('retry')}</Button>}
+        {!requests.error && !requests.items && <p role="status">{common('loading')}</p>}
+        {pending?.length === 0 && <p className="text-sm text-muted-foreground">{review('emptyPending')}</p>}
+        {pending?.map((request) => <ApplicationCard key={request.id} app={{ ...request, owner: request.account }}>
+          {[true, false].map((approve) => <Button key={String(approve)} size="sm" variant={approve ? 'default' : 'outline'}
+            onClick={(event) => {
+              focusTarget.current = event.currentTarget;
+              setReviewError(undefined);
+              setDecision({ request, approve });
+            }}>{review(approve ? 'approve' : 'reject')}</Button>)}
+        </ApplicationCard>)}
+        {!!closed?.length && <details>
+          <summary className="cursor-pointer text-sm font-medium">{t('closedApps')}</summary>
+          <div className="mt-3 space-y-3">
+            {closed.map((request) => <ApplicationCard key={request.id} app={{ ...request, owner: request.account }}
+              status={request.status} reason={request.rejectionReason} />)}
+          </div>
+        </details>}
+      </CardContent>
+    </Card>
+    <Card>
+      <CardHeader><CardTitle><h2 ref={registeredHeading} tabIndex={-1}>{t('registeredApps')}</h2></CardTitle></CardHeader>
+      <CardContent className="stack">
+        <PortalErrorNotice code={registered.error} persistent />
+        {registered.error && <Button variant="outline" className="self-start" onClick={registered.reload}>{common('retry')}</Button>}
+        {!registered.error && !registered.items && <p role="status">{common('loading')}</p>}
+        {registered.items?.length === 0 && <p className="text-sm text-muted-foreground">{t('noApplications')}</p>}
+        {registered.items?.map((app) => <ApplicationCard key={app.clientId} app={app} status={app.disabledAt ? 'disabled' : undefined}>
+          {!app.disabledAt && <Button variant="outline" size="sm" onClick={(event) => {
+            focusTarget.current = event.currentTarget;
+            setSelected(app);
+          }}>{t('disable')}</Button>}
+        </ApplicationCard>)}
+      </CardContent>
+    </Card>
+    <DesktopApplicationForm onSaved={registered.reload} />
+    {selected && <ApplicationConfirmation app={selected} kind="disable" close={() => setSelected(undefined)}
+      restoreFocus={() => (focusTarget.current?.isConnected ? focusTarget.current : registeredHeading.current)?.focus()}
+      onSuccess={() => { focusTarget.current = registeredHeading.current; setSelected(undefined); registered.reload(); }} />}
+    {decision && <ReviewDecisionDialog path={maintenancePath + '/requests/' + decision.request.id + '/review'}
+      name={decision.request.name} approve={decision.approve} onClose={() => setDecision(undefined)} onReviewed={reviewed}
+      restoreFocus={() => (focusTarget.current?.isConnected ? focusTarget.current : reviewHeading.current)?.focus()} />}
+  </>;
+}
+
+export function DeveloperApplications() {
+  const t = useTranslations('desktopApps');
+  const common = useTranslations('common');
+  const { items, error, reload } = useApplications<ApplicationRequest>(developerPath);
+  const [selected, setSelected] = useState<Grant>();
+  const heading = useRef<HTMLHeadingElement>(null);
+  const focusTarget = useRef<HTMLElement>(null);
+
+  return <>
+    <DesktopApplicationForm developer onSaved={reload} />
+    <Card>
+      <CardHeader><CardTitle><h2 ref={heading} tabIndex={-1}>{t('myApplications')}</h2></CardTitle></CardHeader>
+      <CardContent className="stack">
+        <PortalErrorNotice code={error} persistent />
+        {error && <Button variant="outline" className="self-start" onClick={reload}>{common('retry')}</Button>}
+        {!error && !items && <p role="status">{common('loading')}</p>}
+        {items?.length === 0 && <p className="text-sm text-muted-foreground">{t('noSubmissions')}</p>}
+        {items?.map((app) => {
+          const clientId = app.clientId;
+          return <ApplicationCard key={app.id} app={app} status={app.status} reason={app.rejectionReason}>
+            {app.status === 'approved' && clientId && <Button variant="outline" size="sm" onClick={(event) => {
+              focusTarget.current = event.currentTarget;
+              setSelected({ ...app, clientId });
+            }}>{t('disable')}</Button>}
+          </ApplicationCard>;
+        })}
+      </CardContent>
+    </Card>
+    {selected && <ApplicationConfirmation app={selected} kind="disable" disablePath={developerPath} close={() => setSelected(undefined)}
+      restoreFocus={() => (focusTarget.current?.isConnected ? focusTarget.current : heading.current)?.focus()}
+      onSuccess={() => { focusTarget.current = heading.current; setSelected(undefined); reload(); }} />}
+  </>;
+}
+
+function ApplicationCard({ app, status, reason, children }: {
+  app: AppDetails; status?: ApplicationRequest['status']; reason?: string | null; children?: React.ReactNode;
+}) {
+  const t = useTranslations('desktopApps');
+  const review = useTranslations('review');
+
+  return <article className="flex flex-wrap items-start justify-between gap-4 rounded-lg border border-border p-4">
+    <div className="min-w-0 space-y-2">
+      <div className="flex flex-wrap items-center gap-2">
+        <h3 className="break-words font-semibold">{app.name}</h3>
+        {status && <Badge variant="secondary">{status === 'disabled' ? t('disabled') : review(status)}</Badge>}
+      </div>
+      <p className="break-words text-sm text-muted-foreground">{app.publisher}</p>
+      <dl className="grid gap-1 text-sm">
+        {app.owner && <div><dt className="inline font-medium">{t('owner')} </dt><dd className="inline break-all">{app.owner}</dd></div>}
+        {app.clientId && <div><dt className="inline font-medium">Client ID </dt><dd className="inline break-all"><code>{app.clientId}</code></dd></div>}
+        <div><dt className="inline font-medium">{t('redirectUri')} </dt><dd className="inline break-all"><code>{app.redirectUri}</code></dd></div>
+        <div><dt className="inline font-medium">{t('projectUrl')} </dt><dd className="inline break-all">{app.projectUrl}</dd></div>
+        {reason && <div><dt className="inline font-medium">{review('reason')} </dt><dd className="inline whitespace-pre-wrap break-words">{reason}</dd></div>}
+      </dl>
+      <DesktopPermissions scope={app.scope} />
+    </div>
+    <div className="flex flex-wrap gap-2 empty:hidden">{children}</div>
+  </article>;
+}
+
+function DesktopApplicationForm({ developer = false, onSaved }: { developer?: boolean; onSaved: () => void }) {
+  const t = useTranslations('desktopApps');
   const [formError, setFormError] = useState<string>();
   const [pending, setPending] = useState(false);
   const [created, setCreated] = useState<string>();
-  const [selected, setSelected] = useState<App>();
   const busy = useRef(false);
-  const heading = useRef<HTMLHeadingElement>(null);
-  const focusTarget = useRef<HTMLElement>(null);
+  const submission = useRef<{ id: string; payload: string }>(null);
 
   async function register(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -92,18 +232,27 @@ export function DesktopApplicationAdminPanel() {
       return;
     }
 
+    const details = {
+      Name: values.get('name'), Publisher: values.get('publisher'), ProjectUrl: values.get('projectUrl'),
+      RedirectUri: values.get('redirectUri'), Scope: scope,
+    };
     busy.current = true;
     setPending(true);
     setCreated(undefined);
     setFormError(undefined);
     try {
-      const result = await portalJson<{ clientId: string }>(maintenancePath, 'POST', {
-        Name: values.get('name'), Publisher: values.get('publisher'), ProjectUrl: values.get('projectUrl'),
-        RedirectUri: values.get('redirectUri'), Scope: scope,
-      });
+      if (developer) {
+        const payload = JSON.stringify(details);
+        if (submission.current?.payload !== payload) submission.current = { id: crypto.randomUUID(), payload };
+        await portalJson(developerPath, 'POST', { SubmissionId: submission.current.id, Application: details });
+        submission.current = null;
+        setCreated(t('submittedForReview'));
+      } else {
+        const result = await portalJson<{ clientId: string }>(maintenancePath, 'POST', details);
+        setCreated(result.clientId);
+      }
       form.reset();
-      setCreated(result.clientId);
-      reload();
+      onSaved();
     } catch (failure) {
       setFormError(errorKey(failure));
     } finally {
@@ -112,69 +261,38 @@ export function DesktopApplicationAdminPanel() {
     }
   }
 
-  return <>
-    <PageHeading title={t('adminTitle')} />
-    <Card>
-      <CardHeader><CardTitle><h2>{t('registerTitle')}</h2></CardTitle></CardHeader>
-      <CardContent>
-        <form onSubmit={register} className="stack" aria-busy={pending}>
-          <div className="grid gap-4 sm:grid-cols-2">
-            <div className="field"><Label htmlFor="desktop-name">{t('name')}</Label><Input id="desktop-name" name="name" required maxLength={100} disabled={pending} /></div>
-            <div className="field"><Label htmlFor="desktop-publisher">{t('publisher')}</Label><Input id="desktop-publisher" name="publisher" required maxLength={100} disabled={pending} /></div>
-            <div className="field"><Label htmlFor="desktop-project">{t('projectUrl')}</Label><Input id="desktop-project" name="projectUrl" type="url" required maxLength={512} disabled={pending} /></div>
-            <div className="field">
-              <Label htmlFor="desktop-callback">{t('redirectUri')}</Label>
-              <Input id="desktop-callback" name="redirectUri" type="url" required maxLength={200} placeholder="http://127.0.0.1/hutao/callback"
-                aria-describedby="desktop-callback-help" disabled={pending} />
-              <p id="desktop-callback-help" className="form-help">{t('redirectHelp')}</p>
-            </div>
+  return <Card>
+    <CardHeader><CardTitle><h2>{t(developer ? 'requestTitle' : 'registerTitle')}</h2></CardTitle></CardHeader>
+    <CardContent>
+      <form onSubmit={register} className="stack" aria-busy={pending}>
+        <div className="grid gap-4 sm:grid-cols-2">
+          <div className="field"><Label htmlFor="desktop-name">{t('name')}</Label><Input id="desktop-name" name="name" required maxLength={100} disabled={pending} /></div>
+          <div className="field"><Label htmlFor="desktop-publisher">{t('publisher')}</Label><Input id="desktop-publisher" name="publisher" required maxLength={100} disabled={pending} /></div>
+          <div className="field"><Label htmlFor="desktop-project">{t('projectUrl')}</Label><Input id="desktop-project" name="projectUrl" type="url" required maxLength={512} disabled={pending} /></div>
+          <div className="field">
+            <Label htmlFor="desktop-callback">{t('redirectUri')}</Label>
+            <Input id="desktop-callback" name="redirectUri" type="url" required maxLength={200} placeholder="http://127.0.0.1/hutao/callback"
+              aria-describedby="desktop-callback-help" disabled={pending} />
+            <p id="desktop-callback-help" className="form-help">{t('redirectHelp')}</p>
           </div>
-          <fieldset className="space-y-2" disabled={pending}>
-            <legend className="mb-2 text-sm font-medium">{t('permissions')}</legend>
-            {permissions.map(([value, label]) => <label key={value} className="flex items-center gap-2 text-sm">
-              <input type="checkbox" name="scope" value={value} defaultChecked={value === 'identity'} className="size-4 accent-primary" />
-              {t(label)}
-            </label>)}
-          </fieldset>
-          <PortalErrorNotice code={formError} persistent />
-          <Button type="submit" className="self-start" disabled={pending}>{pending && <ActionProgress />}{t('register')}</Button>
-          {created && <p role="status" className="flex flex-wrap gap-2 break-all text-sm font-medium">
-            {t('registeredId')} <code>{created}</code>
-          </p>}
-        </form>
-      </CardContent>
-    </Card>
-    <Card>
-      <CardHeader><CardTitle><h2 ref={heading} tabIndex={-1}>{t('registeredApps')}</h2></CardTitle></CardHeader>
-      <CardContent className="stack">
-        <PortalErrorNotice code={error} persistent />
-        {error && <Button variant="outline" onClick={reload}>{common('retry')}</Button>}
-        {!error && !items && <p role="status">{common('loading')}</p>}
-        {items?.length === 0 && <p className="text-sm text-muted-foreground">{t('noApplications')}</p>}
-        {items?.map((app) => <div key={app.clientId} className="flex flex-wrap items-start justify-between gap-4 rounded-lg border border-border p-4">
-          <div className="min-w-0 space-y-2">
-            <div className="flex flex-wrap items-center gap-2"><h3 className="break-words font-semibold">{app.name}</h3>
-              {app.disabledAt && <Badge variant="secondary">{t('disabled')}</Badge>}
-            </div>
-            <p className="break-words text-sm text-muted-foreground">{app.publisher}</p>
-            <dl className="grid gap-1 text-sm">
-              <div><dt className="inline font-medium">Client ID </dt><dd className="inline break-all"><code>{app.clientId}</code></dd></div>
-              <div><dt className="inline font-medium">{t('redirectUri')} </dt><dd className="inline break-all"><code>{app.redirectUri}</code></dd></div>
-              <div><dt className="inline font-medium">{t('projectUrl')} </dt><dd className="inline break-all">{app.projectUrl}</dd></div>
-            </dl>
-            <DesktopPermissions scope={app.scope} />
-          </div>
-          {!app.disabledAt && <Button variant="outline" size="sm" onClick={(event) => {
-            focusTarget.current = event.currentTarget;
-            setSelected(app);
-          }}>{t('disable')}</Button>}
-        </div>)}
-      </CardContent>
-    </Card>
-    {selected && <ApplicationConfirmation app={selected} kind="disable" close={() => setSelected(undefined)}
-      restoreFocus={() => (focusTarget.current?.isConnected ? focusTarget.current : heading.current)?.focus()}
-      onSuccess={() => { focusTarget.current = heading.current; setSelected(undefined); reload(); }} />}
-  </>;
+        </div>
+        <fieldset className="space-y-2" disabled={pending}>
+          <legend className="mb-2 text-sm font-medium">{t('permissions')}</legend>
+          {permissions.map(([value, label]) => <label key={value} className="flex items-center gap-2 text-sm">
+            <input type="checkbox" name="scope" value={value} defaultChecked={value === 'identity'} className="size-4 accent-primary" />
+            {t(label)}
+          </label>)}
+        </fieldset>
+        <PortalErrorNotice code={formError} persistent />
+        <Button type="submit" className="self-start" disabled={pending}>
+          {pending && <ActionProgress />}{t(developer ? 'request' : 'register')}
+        </Button>
+        {created && <p role="status" className="flex flex-wrap gap-2 break-all text-sm font-medium">
+          {developer ? created : <>{t('registeredId')} <code>{created}</code></>}
+        </p>}
+      </form>
+    </CardContent>
+  </Card>;
 }
 
 function useApplications<T>(endpoint: string) {
@@ -202,8 +320,8 @@ function useApplications<T>(endpoint: string) {
   return { items, error, reload };
 }
 
-function ApplicationConfirmation({ app, kind, close, onSuccess, restoreFocus }: {
-  app: Grant; kind: 'disable' | 'revoke'; close: () => void; onSuccess: () => void; restoreFocus: () => void;
+function ApplicationConfirmation({ app, kind, close, onSuccess, restoreFocus, disablePath = maintenancePath }: {
+  app: Grant; kind: 'disable' | 'revoke'; disablePath?: string; close: () => void; onSuccess: () => void; restoreFocus: () => void;
 }) {
   const common = useTranslations('common');
   const t = useTranslations('desktopApps');
@@ -217,7 +335,7 @@ function ApplicationConfirmation({ app, kind, close, onSuccess, restoreFocus }: 
     setPending(true);
     setError(undefined);
     try {
-      if (kind === 'disable') await portalJson(maintenancePath + '/' + app.clientId + '/disable', 'POST');
+      if (kind === 'disable') await portalJson(disablePath + '/' + app.clientId + '/disable', 'POST');
       else await portalJson(accountPath + '/' + app.clientId, 'DELETE');
       onSuccess();
     } catch (failure) {

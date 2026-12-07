@@ -25,7 +25,7 @@ const accountLinks = [
 
 const maintainerLinks = [
   ['maintenance', ShieldCheck], ['turnstile', ShieldHalf], ['users', UsersRound], ['userActivity', Activity],
-  ['desktopApps', Monitor],
+  ['developerLicenses', FileCheck2], ['desktopApps', Monitor],
 ] as const;
 
 export function useAccount() {
@@ -211,7 +211,7 @@ export function Overview() {
             const date = new Date(expiry);
             return <div key={name}><dt>{name}</dt><dd>{date.getTime() > 0 ? t('expires', { date: format.dateTime(date, { dateStyle: 'medium', timeZone: 'UTC' }) }) : t('inactive')}</dd></div>;
           })}
-          <div><dt>{t('license')}</dt><dd>{session.isLicensedDeveloper ? t('licensed') : t('unlicensed')}</dd></div>
+          <div><dt>{t('licenseStatus')}</dt><dd>{session.isLicensedDeveloper ? t('licensed') : t('unlicensed')}</dd></div>
         </dl>
       </CardContent>
     </Card>

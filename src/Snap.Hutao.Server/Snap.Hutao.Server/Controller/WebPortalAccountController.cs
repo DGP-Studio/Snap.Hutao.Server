@@ -125,34 +125,42 @@ public sealed class WebPortalAccountController : ControllerBase
         }
     }
 
+    [HttpGet("developer-license")]
+    [SwaggerOperation(Summary = "查询当前账号的开发者许可", Description = "使用网页会话查询许可、最新申请的处理结果和可预填的 GitHub 用户名。")]
+    public async Task<IActionResult> GetLicenseAsync(CancellationToken cancellationToken)
+    {
+        HutaoUser user = WebPortalAuthentication.CurrentUser(HttpContext);
+        return Ok(await accession.ReadAsync(user, cancellationToken).ConfigureAwait(false));
+    }
+
     [HttpPost("developer-license")]
-    [RequestSizeLimit(8192)]
-    [SwaggerOperation(Summary = "为当前胡桃通行证申请开发者许可", Description = "使用网页会话，提交 ProjectUrl 和网页表单令牌。请等待邮件审批。")]
+    [RequestSizeLimit(16384)]
+    [SwaggerOperation(Summary = "为当前胡桃通行证申请开发者许可", Description = """
+        提供 ApplicantName、GithubUsername、ProjectUrl、ProjectRole 和网页表单令牌。
+        OpenSourceLicense、NoGameCheating、ResourceCopyright 均须确认。
+        待审核期间请在开发者平台查看状态。
+        """)]
     public async Task<IActionResult> ApplyForLicenseAsync([FromBody] WebLicenseRequest request, CancellationToken cancellationToken)
     {
-        if (!Uri.TryCreate(request.ProjectUrl.Trim(), UriKind.Absolute, out Uri? project)
+        if (!request.OpenSourceLicense || !request.NoGameCheating || !request.ResourceCopyright)
+        {
+            return BadRequest(new { error = "licenseDeclarationsRequired" });
+        }
+
+        string url = request.ProjectUrl.Trim();
+        if (!Uri.TryCreate(url, UriKind.Absolute, out Uri? project)
             || (project.Scheme != Uri.UriSchemeHttps && project.Scheme != Uri.UriSchemeHttp)
-            || project.UserInfo.Length != 0)
+            || project.UserInfo.Length != 0 || string.IsNullOrEmpty(project.Host))
         {
             return BadRequest(new { error = "invalidProjectUrl" });
         }
 
-        HutaoUser user = WebPortalAuthentication.CurrentUser(HttpContext);
-        if (user.IsLicensedDeveloper)
+        int userId = WebPortalAuthentication.CurrentUser(HttpContext).Id;
+        return await accession.SubmitAsync(userId, request, url, cancellationToken).ConfigureAwait(false) switch
         {
-            return Conflict(new { error = "alreadyLicensed" });
-        }
-
-        ApplicationProcessResult result = await accession.ProcessApplicationAsync(new()
-        {
-            UserName = user.UserName!,
-            ProjectUrl = project.AbsoluteUri,
-        }, cancellationToken, accountId: user.Id).ConfigureAwait(false);
-
-        return result switch
-        {
-            ApplicationProcessResult.Ok => NoContent(),
-            ApplicationProcessResult.AlreadyApplied => Conflict(new { error = "licensePending" }),
+            ApplicationProcessResult.Success => NoContent(),
+            ApplicationProcessResult.AlreadyLicensed => Conflict(new { error = "alreadyLicensed" }),
+            ApplicationProcessResult.Pending => Conflict(new { error = "licensePending" }),
             _ => Unauthorized(),
         };
     }

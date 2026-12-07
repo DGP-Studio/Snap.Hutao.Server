@@ -17,6 +17,7 @@ public sealed class ExportTelemetryTests
     [InlineData("https://example.com/GachaLog/Retrieve")]
     [InlineData("https://example.com/GachaLog/%57ebExport/SendCode")]
     [InlineData("https://example.com/Accession/ApplyOpenSourceLicense")]
+    [InlineData("https://example.com/Accession/ApproveOpenSourceLicense")]
     [InlineData("https://example.com/Redeem/Use")]
     [InlineData("https://example.com/OAuth/Auth")]
     [InlineData("https://example.com/OAuth/Register")]

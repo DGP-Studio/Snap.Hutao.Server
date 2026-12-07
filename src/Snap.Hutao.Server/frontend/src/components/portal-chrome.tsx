@@ -135,6 +135,7 @@ export function PortalShell({ children }: { children: React.ReactNode }) {
   const redeem = useTranslations('redeem');
   const wish = useTranslations('wish');
   const license = useTranslations('license');
+  const desktopApps = useTranslations('desktopApps');
   const maintenance = useTranslations('maintenance');
   const turnstile = useTranslations('turnstileSettings');
 
@@ -145,12 +146,22 @@ export function PortalShell({ children }: { children: React.ReactNode }) {
       : path === '/account/redeem' ? redeem('title')
       : path === '/account/gacha-export' ? wish('title')
       : path === '/account/developer-license' ? license('title')
+      : path === '/account/maintenance/developer-licenses' ? license('adminTitle')
+      : path === '/account/maintenance/desktop-applications' ? desktopApps('adminTitle')
       : path === '/account/maintenance/user-agent' ? maintenance('title')
       : path === '/account/maintenance/turnstile' ? turnstile('title')
       : common('brand');
-    document.title = title === common('brand') ? title : `${title} · ${common('brand')}`;
+    const localizedTitle = title === common('brand') ? title : `${title} · ${common('brand')}`;
+    function applyTitle() {
+      if (document.title !== localizedTitle) document.title = localizedTitle;
+    }
+    applyTitle();
+    // Next can replace the static title when its navigation payload finishes loading.
+    const observer = new MutationObserver(applyTitle);
+    observer.observe(document.head, { childList: true, characterData: true, subtree: true });
     document.querySelector('meta[name="description"]')?.setAttribute('content', common('siteDescription'));
-  }, [account, common, wish, license, locale, maintenance, pathname, redeem, turnstile]);
+    return () => observer.disconnect();
+  }, [account, common, desktopApps, wish, license, locale, maintenance, pathname, redeem, turnstile]);
 
   const isAccount = pathname === '/account' || pathname.startsWith('/account/');
   return <>

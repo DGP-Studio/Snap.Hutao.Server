@@ -8,7 +8,6 @@ namespace Snap.Hutao.Server.Service.Turnstile;
 public sealed class TurnstileService
 {
     public const string GachaExportAction = "gacha_export";
-    public const string LicenseApplicationAction = "license_application";
     public const string LoginAction = "web_login";
     public const string PasswordResetAction = "web_password_reset";
     public const string RedeemAction = "redeem";

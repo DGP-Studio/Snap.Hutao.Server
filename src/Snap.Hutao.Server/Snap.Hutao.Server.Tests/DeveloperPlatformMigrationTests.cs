@@ -1,0 +1,81 @@
+// Copyright (c) DGP Studio. All rights reserved.
+// Licensed under the MIT license.
+
+using Microsoft.EntityFrameworkCore;
+using MySqlConnector;
+using Snap.Hutao.Server.Model.Context;
+using Snap.Hutao.Server.Model.DesktopAuth;
+using Snap.Hutao.Server.Model.Entity;
+using Snap.Hutao.Server.Model.Entity.Passport;
+using Xunit;
+
+namespace Snap.Hutao.Server.Tests;
+
+public sealed class DeveloperPlatformMigrationTests
+{
+    [ExportIntegrationFact("HUTAO_EXPORT_TEST_MYSQL")]
+    public async Task MigrationPreservesLegacyApplicationsAndResumesAfterCommittedDdl()
+    {
+        const string previous = "20261207172740_AddDesktopGachaBackups";
+        const string latest = "20261207190149_AddDeveloperPlatform";
+        string isolatedServer = Environment.GetEnvironmentVariable("HUTAO_EXPORT_TEST_MYSQL")
+            ?? throw new InvalidOperationException("Set HUTAO_EXPORT_TEST_MYSQL to an isolated test server.");
+        MySqlConnectionStringBuilder connection = new(isolatedServer)
+        {
+            Database = "hutao_devplatform_" + Guid.NewGuid().ToString("N")[..20],
+        };
+        DbContextOptions<AppDbContext> options = new DbContextOptionsBuilder<AppDbContext>()
+            .UseMySql(connection.ConnectionString, new MySqlServerVersion(new Version(8, 4, 0))).Options;
+        using AppDbContext database = new(options);
+        try
+        {
+            await database.Database.MigrateAsync(previous);
+            HutaoUser owner = new() { UserName = "applicant@example.com" };
+            database.Users.Add(owner);
+            Guid clientId = Guid.NewGuid();
+            database.DesktopApplications.Add(new()
+            {
+                Id = clientId, Name = "Fixture", Publisher = "Fixture", ProjectUrl = "https://example.com",
+                RedirectUri = "http://127.0.0.1/hutao/callback", SubjectKey = new string('A', 43),
+                Scopes = DesktopScope.Identity, CreatedAt = DateTime.UtcNow, DisabledAt = DateTime.UtcNow,
+            });
+            await database.SaveChangesAsync();
+            await database.Database.ExecuteSqlAsync($"""
+                INSERT INTO license_application_records (UserId, ProjectUrl, ApprovalCode, IsApproved, IsRevoked)
+                VALUES ({owner.Id}, 'https://example.com/success', 'retired', 1, 0),
+                       ({owner.Id}, 'https://example.com/revoked', 'retired', 1, 1),
+                       ({owner.Id}, 'https://example.com/duplicate', 'retired', 0, 0),
+                       ({owner.Id}, 'https://example.com/pending', 'retired', 0, 0);
+                """);
+
+            await database.Database.MigrateAsync();
+            Assert.False(database.Database.HasPendingModelChanges());
+            var licenses = await database.Licenses.AsNoTracking().OrderBy(item => item.PrimaryId).ToListAsync();
+            Assert.Equal([ReviewStatus.Approved, ReviewStatus.Revoked, ReviewStatus.Revoked, ReviewStatus.Pending], licenses.Select(item => item.Status).ToArray());
+            Assert.All(licenses, item =>
+            {
+                Assert.Null(item.ApplicantName);
+                Assert.Null(item.SubmittedAt);
+                Assert.False(item.ResourceCopyright);
+            });
+            Assert.NotNull((await database.DesktopApplications.AsNoTracking().SingleAsync(item => item.Id == clientId)).DisabledAt);
+
+            await database.Licenses.Where(item => item.Status == ReviewStatus.Pending).ExecuteUpdateAsync(setters => setters
+                .SetProperty(item => item.Status, ReviewStatus.Rejected).SetProperty(item => item.RejectionReason, "Fixture review"));
+            await database.Database.ExecuteSqlAsync($"DELETE FROM __EFMigrationsHistory WHERE MigrationId = {latest}");
+            await database.Database.MigrateAsync();
+            Assert.Equal("Fixture review", await database.Licenses.Where(item => item.Status == ReviewStatus.Rejected).Select(item => item.RejectionReason).SingleAsync());
+
+            await database.Database.MigrateAsync(previous);
+            Assert.DoesNotContain(latest, await database.Database.GetAppliedMigrationsAsync());
+            Assert.Equal(4, await database.Database.SqlQueryRaw<int>("SELECT COUNT(*) AS Value FROM license_application_records WHERE ApprovalCode = ''").SingleAsync());
+            await database.Database.MigrateAsync();
+            Assert.Equal(4, await database.Licenses.CountAsync());
+            Assert.True(await database.DesktopApplications.AnyAsync(item => item.Id == clientId));
+        }
+        finally
+        {
+            await database.Database.EnsureDeletedAsync();
+        }
+    }
+}

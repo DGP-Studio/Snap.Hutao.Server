@@ -5,6 +5,7 @@ using Snap.Hutao.Server.Model.Context;
 using Snap.Hutao.Server.Model.Entity;
 using Snap.Hutao.Server.Model.Entity.Passport;
 using Snap.Hutao.Server.Model.WebPortal;
+using Snap.Hutao.Server.Service.Authorization;
 using Snap.Hutao.Server.Service.OAuth;
 
 namespace Snap.Hutao.Server.Service.WebPortal;
@@ -14,11 +15,13 @@ public sealed class AccountManagementService
     private const int PageSize = 25;
     private readonly AppDbContext db;
     private readonly UserManager<HutaoUser> users;
+    private readonly PassportService passports;
 
-    public AccountManagementService(AppDbContext db, UserManager<HutaoUser> users)
+    public AccountManagementService(AppDbContext db, UserManager<HutaoUser> users, PassportService passports)
     {
         this.db = db;
         this.users = users;
+        this.passports = passports;
     }
 
     public async Task<object> SearchAsync(UserSearch search, CancellationToken cancellationToken)
@@ -115,28 +118,38 @@ public sealed class AccountManagementService
     public async Task<AccountManagementResult> SetDeveloperAsync(int actorId, int userId, DeveloperIdentityUpdate update, CancellationToken cancellationToken)
     {
         using var transaction = await db.Database.BeginTransactionAsync(cancellationToken).ConfigureAwait(false);
-        await db.LockAccountAsync(userId).ConfigureAwait(false);
-        HutaoUser? user = await db.Users.SingleOrDefaultAsync(candidate => candidate.Id == userId, cancellationToken).ConfigureAwait(false);
+        HutaoUser? user = await passports.LoadAccountForUpdateAsync(userId).ConfigureAwait(false);
         if (user is null)
         {
             return AccountManagementResult.NotFound;
         }
 
         bool enabled = update.Enabled!.Value;
-        IQueryable<LicenseApplicationRecord> activeApplications = db.Licenses.Where(application => application.UserId == userId && !application.IsRevoked);
+        DateTime now = DateTime.UtcNow;
+        IQueryable<LicenseApplicationRecord> licenseRequests = db.Licenses.Where(application => application.UserId == userId
+            && (application.Status == ReviewStatus.Pending || (!enabled && application.Status == ReviewStatus.Approved)));
+        IQueryable<DesktopApplicationRequest> pendingApps = db.DesktopApplicationRequests
+            .Where(application => application.UserId == userId && application.Status == ReviewStatus.Pending);
+
         if (!string.Equals(user.ConcurrencyStamp, update.Revision, StringComparison.Ordinal))
         {
             bool alreadyApplied = user.IsLicensedDeveloper == enabled
-                && (enabled || !await activeApplications.AnyAsync(cancellationToken).ConfigureAwait(false));
+                && !await licenseRequests.AnyAsync(cancellationToken).ConfigureAwait(false)
+                && (enabled || !await pendingApps.AnyAsync(cancellationToken).ConfigureAwait(false));
             return alreadyApplied ? AccountManagementResult.Success : AccountManagementResult.Conflict;
         }
 
-        bool revokedApplications = !enabled && await activeApplications
-            .ExecuteUpdateAsync(setters => setters.SetProperty(application => application.IsRevoked, true)
-                .SetProperty(application => application.ApprovalCode, string.Empty), cancellationToken)
-            .ConfigureAwait(false) > 0;
+        int resolvedLicenses = await licenseRequests.ExecuteUpdateAsync(setters => setters
+            .SetProperty(item => item.Status, enabled ? ReviewStatus.Approved : ReviewStatus.Revoked)
+            .SetProperty(item => item.ReviewedAt, item => item.ReviewedAt ?? now)
+            .SetProperty(item => item.ReviewerId, item => item.ReviewerId ?? actorId), cancellationToken).ConfigureAwait(false);
 
-        if (user.IsLicensedDeveloper == enabled && !revokedApplications)
+        int closedApps = enabled ? 0 : await pendingApps.ExecuteUpdateAsync(setters => setters
+            .SetProperty(item => item.Status, ReviewStatus.Revoked)
+            .SetProperty(item => item.ReviewedAt, now)
+            .SetProperty(item => item.ReviewerId, actorId), cancellationToken).ConfigureAwait(false);
+
+        if (user.IsLicensedDeveloper == enabled && resolvedLicenses == 0 && closedApps == 0)
         {
             return AccountManagementResult.Success;
         }

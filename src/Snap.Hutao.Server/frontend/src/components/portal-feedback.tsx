@@ -6,7 +6,7 @@ import { useEffect, useRef, type ReactNode } from 'react';
 import { useToast, type ToastLevel } from './toast-provider';
 
 const warningCodes = new Set([
-  'captchaUnavailable', 'conflict', 'csrf', 'licensePending', 'policyConflict', 'rateLimited', 'sessionExpired', 'turnstileConflict',
+  'captchaUnavailable', 'conflict', 'csrf', 'licensePending', 'policyConflict', 'rateLimited', 'reviewConflict', 'sessionExpired', 'turnstileConflict',
 ]);
 
 export function PortalErrorNotice({ code, persistent = false, toast = true }: { code?: string; persistent?: boolean; toast?: boolean }) {

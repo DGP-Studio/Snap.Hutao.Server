@@ -191,7 +191,7 @@ public sealed class WebPortalHttpTests
         });
         environment.Context.Licenses.Add(new LicenseApplicationRecord
         {
-            UserId = 1, ProjectUrl = "https://example.com/fixture", ApprovalCode = "fixture-approval-code",
+            UserId = 1, ProjectUrl = "https://example.com/fixture",
         });
         await environment.Context.SaveChangesAsync();
         await using WebApplication app = await CreateServerAsync(environment);
@@ -218,7 +218,7 @@ public sealed class WebPortalHttpTests
         Assert.Equal(HttpStatusCode.OK, redeem.StatusCode);
         Assert.Equal(1, await environment.Context.RedeemCodeUseItems.Select(item => item.UsedBy).SingleAsync());
 
-        using HttpResponseMessage license = await browser.WriteAsync(HttpMethod.Post, "/api/web/account/developer-license", new { ProjectUrl = "https://example.com/project" });
+        using HttpResponseMessage license = await browser.WriteAsync(HttpMethod.Post, "/api/web/account/developer-license", LicenseApplicationFixture());
         Assert.Equal(HttpStatusCode.Conflict, license.StatusCode);
         Assert.Equal("licensePending", (await license.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("error").GetString());
         Assert.Equal(loginChecks, environment.Handler.Calls);
@@ -520,7 +520,7 @@ public sealed class WebPortalHttpTests
     {
         using ExportTestEnvironment environment = new();
         await environment.Context.Users.Where(user => user.Id == 1).ExecuteUpdateAsync(setters => setters.SetProperty(user => user.IsMaintainer, true));
-        environment.Context.Licenses.Add(new() { UserId = 2, ProjectUrl = "https://example.com", ApprovalCode = "old-fixture-link" });
+        environment.Context.Licenses.Add(new() { UserId = 2, ProjectUrl = "https://example.com" });
         await environment.Context.SaveChangesAsync();
         environment.Handler.Payload = LoginCaptcha;
         await using WebApplication app = await CreateServerAsync(environment);
@@ -547,7 +547,7 @@ public sealed class WebPortalHttpTests
         var staleRevocation = new { Enabled = false, Revision = Guid.NewGuid().ToString(), Reason = "License withdrawn" };
         using HttpResponseMessage pendingRevocation = await browser.WriteAsync(HttpMethod.Put, route + "/2/developer", staleRevocation);
         Assert.Equal(HttpStatusCode.Conflict, pendingRevocation.StatusCode);
-        Assert.False(await environment.Context.Licenses.Where(item => item.UserId == 2).Select(item => item.IsRevoked).SingleAsync());
+        Assert.Equal(ReviewStatus.Pending, await environment.Context.Licenses.Where(item => item.UserId == 2).Select(item => item.Status).SingleAsync());
 
         var change = new { Enabled = true, Revision = revision, Reason = "Review verified", IsMaintainer = true };
         using HttpResponseMessage withoutCsrf = await browser.SendAsync(HttpMethod.Put, route + "/2/developer", change);
@@ -565,11 +565,8 @@ public sealed class WebPortalHttpTests
             Enabled = false, Revision = after.GetProperty("account").GetProperty("revision").GetString(), Reason = "License withdrawn",
         });
         revoke.EnsureSuccessStatusCode();
-        using IServiceScope scope = app.Services.CreateScope();
-        AccessionService licensing = scope.ServiceProvider.GetRequiredService<AccessionService>();
-        Assert.Equal("NoSuchApplication", (await licensing.ApproveApplicationAsync("other@example.com", "old-fixture-link")).ToString());
         Assert.False(await environment.Context.Users.Where(user => user.Id == 2).Select(user => user.IsLicensedDeveloper).SingleAsync());
-        Assert.True(await environment.Context.Licenses.Where(item => item.UserId == 2).Select(item => item.IsRevoked).SingleAsync());
+        Assert.Equal(ReviewStatus.Revoked, await environment.Context.Licenses.Where(item => item.UserId == 2).Select(item => item.Status).SingleAsync());
         using HttpResponseMessage repeatRevocation = await browser.WriteAsync(HttpMethod.Put, route + "/2/developer", staleRevocation);
         Assert.Equal(HttpStatusCode.NoContent, repeatRevocation.StatusCode);
         Assert.Equal(2, await environment.Context.AccountManagementAudits.CountAsync(item => item.UserId == 2));
@@ -577,6 +574,85 @@ public sealed class WebPortalHttpTests
         await environment.Context.Users.Where(user => user.Id == 1).ExecuteUpdateAsync(setters => setters.SetProperty(user => user.IsMaintainer, false));
         using HttpResponseMessage revoked = await browser.SendAsync(HttpMethod.Get, route + "/2");
         Assert.Equal(HttpStatusCode.Forbidden, revoked.StatusCode);
+    }
+
+    [ExportIntegrationFact("HUTAO_EXPORT_TEST_MYSQL")]
+    public async Task DeveloperLicenseReviewAllowsRetryAndSerializesCompetingWrites()
+    {
+        const string license = "/api/web/account/developer-license";
+        const string queue = "/api/web/maintenance/developer-licenses";
+        using ExportTestEnvironment environment = new(mysql: true);
+        environment.Handler.Payload = LoginCaptcha;
+        await environment.Context.Users.Where(user => user.Id == 1).ExecuteUpdateAsync(setters => setters.SetProperty(user => user.IsMaintainer, true));
+        environment.Context.OAuthBindIdentities.Add(new()
+        {
+            UserId = 2, ProviderKind = OAuthProviderKind.Github, ProviderId = "fixture-developer", DisplayName = "linked-developer", RefreshToken = string.Empty,
+        });
+        await environment.Context.SaveChangesAsync();
+        await using WebApplication app = await CreateServerAsync(environment);
+        using (IServiceScope scope = app.Services.CreateScope())
+        {
+            UserManager<HutaoUser> users = scope.ServiceProvider.GetRequiredService<UserManager<HutaoUser>>();
+            Assert.True((await users.AddPasswordAsync((await users.FindByNameAsync("other@example.com"))!, Password)).Succeeded);
+        }
+
+        using Browser applicant = new(app.GetTestServer());
+        using Browser applicantTab = new(app.GetTestServer());
+        using Browser maintainer = new(app.GetTestServer());
+        using Browser maintainerTab = new(app.GetTestServer());
+        await SignInAsync(applicant, "other@example.com");
+        await SignInAsync(applicantTab, "other@example.com");
+        await SignInAsync(maintainer, Owner);
+        await SignInAsync(maintainerTab, Owner);
+
+        using HttpResponseMessage own = await applicant.SendAsync(HttpMethod.Get, license);
+        Assert.Equal("linked-developer", (await own.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("githubUsername").GetString());
+        using HttpResponseMessage forbidden = await applicant.SendAsync(HttpMethod.Get, queue);
+        Assert.Equal(HttpStatusCode.Forbidden, forbidden.StatusCode);
+        using HttpResponseMessage withoutCsrf = await applicant.SendAsync(HttpMethod.Post, license, LicenseApplicationFixture());
+        Assert.Equal(HttpStatusCode.BadRequest, withoutCsrf.StatusCode);
+        using HttpResponseMessage incomplete = await applicant.WriteAsync(HttpMethod.Post, license, new { ProjectUrl = "https://example.com/project" });
+        Assert.Equal(HttpStatusCode.BadRequest, incomplete.StatusCode);
+        using HttpResponseMessage missingDeclaration = await applicant.WriteAsync(HttpMethod.Post, license, LicenseApplicationFixture(declarations: false));
+        Assert.Equal(HttpStatusCode.BadRequest, missingDeclaration.StatusCode);
+
+        HttpResponseMessage[] submissions = await Task.WhenAll(
+            applicant.WriteAsync(HttpMethod.Post, license, LicenseApplicationFixture()),
+            applicantTab.WriteAsync(HttpMethod.Post, license, LicenseApplicationFixture()));
+        using HttpResponseMessage first = submissions[0];
+        using HttpResponseMessage second = submissions[1];
+        Assert.Equal([HttpStatusCode.NoContent, HttpStatusCode.Conflict], submissions.Select(response => response.StatusCode).Order().ToArray());
+
+        using HttpResponseMessage pending = await maintainer.SendAsync(HttpMethod.Get, queue);
+        JsonElement application = Assert.Single((await pending.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("items").EnumerateArray());
+        Assert.False(application.GetProperty("legacy").GetBoolean());
+        Assert.Equal("editable-developer", application.GetProperty("githubUsername").GetString());
+        Assert.Equal("other", application.GetProperty("projectRole").GetString());
+        string decision = queue + "/" + application.GetProperty("id").GetString() + "/review";
+        using HttpResponseMessage noReason = await maintainer.WriteAsync(HttpMethod.Post, decision, new { Approve = false });
+        Assert.Equal(HttpStatusCode.BadRequest, noReason.StatusCode);
+        using HttpResponseMessage reject = await maintainer.WriteAsync(HttpMethod.Post, decision, new { Approve = false, Reason = "Please add attribution." });
+        Assert.Equal(HttpStatusCode.NoContent, reject.StatusCode);
+        using HttpResponseMessage rejected = await applicantTab.SendAsync(HttpMethod.Get, license);
+        var rejectedApplication = (await rejected.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("application");
+        Assert.Equal("rejected", rejectedApplication.GetProperty("status").GetString());
+        Assert.Equal("Please add attribution.", rejectedApplication.GetProperty("rejectionReason").GetString());
+
+        using HttpResponseMessage retry = await applicant.WriteAsync(HttpMethod.Post, license, LicenseApplicationFixture());
+        Assert.Equal(HttpStatusCode.NoContent, retry.StatusCode);
+        using HttpResponseMessage nextPending = await maintainer.SendAsync(HttpMethod.Get, queue);
+        JsonElement next = Assert.Single((await nextPending.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("items").EnumerateArray());
+        string nextDecision = queue + "/" + next.GetProperty("id").GetString() + "/review";
+        HttpResponseMessage[] reviews = await Task.WhenAll(
+            maintainer.WriteAsync(HttpMethod.Post, nextDecision, new { Approve = true }),
+            maintainerTab.WriteAsync(HttpMethod.Post, nextDecision, new { Approve = true }));
+        using HttpResponseMessage firstReview = reviews[0];
+        using HttpResponseMessage secondReview = reviews[1];
+        Assert.Equal([HttpStatusCode.NoContent, HttpStatusCode.Conflict], reviews.Select(response => response.StatusCode).Order().ToArray());
+
+        using HttpResponseMessage approved = await applicant.SendAsync(HttpMethod.Get, license);
+        Assert.True((await approved.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("isLicensedDeveloper").GetBoolean());
+        Assert.Equal(2, await environment.Context.Licenses.CountAsync());
     }
 
     [Fact]
@@ -1037,7 +1113,7 @@ public sealed class WebPortalHttpTests
         environment.Options.RedisAddress = redis.ConnectionString;
         environment.Handler.Payload = LoginCaptcha;
         await environment.Context.Users.Where(user => user.Id == 1)
-            .ExecuteUpdateAsync(setters => setters.SetProperty(user => user.IsMaintainer, true));
+            .ExecuteUpdateAsync(setters => setters.SetProperty(user => user.IsMaintainer, true).SetProperty(user => user.IsLicensedDeveloper, true));
         await environment.Context.Users.Where(user => user.Id == 2)
             .ExecuteUpdateAsync(setters => setters.SetProperty(user => user.GachaLogExpireAt, DateTimeOffset.UtcNow.AddDays(1).ToUnixTimeSeconds()));
         await using WebApplication app = await CreateServerAsync(environment, desktopRedisPrefix: redis.Prefix);
@@ -1057,6 +1133,7 @@ public sealed class WebPortalHttpTests
 
         const string management = "/api/web/maintenance/desktop-applications";
         const string grants = "/api/web/account/desktop-applications";
+        const string developer = "/api/web/account/developer-applications";
         const string api = "/api/desktop-auth/";
         const string redirectUri = "http://127.0.0.1:49152/hutao/callback";
         const string allScopes = "identity gacha.read gacha.upload";
@@ -1071,7 +1148,25 @@ public sealed class WebPortalHttpTests
         Assert.Equal(HttpStatusCode.BadRequest, missingCsrf.StatusCode);
         using HttpResponseMessage registered = await admin.WriteAsync(HttpMethod.Post, management, registration);
         Assert.Equal(HttpStatusCode.Created, registered.StatusCode);
-        string clientId = (await registered.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("clientId").GetString()!;
+        string registeredId = (await registered.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("clientId").GetString()!;
+        using HttpResponseMessage ownerless = await admin.WriteAsync(HttpMethod.Post, developer + "/" + registeredId + "/disable");
+        Assert.Equal(HttpStatusCode.NotFound, ownerless.StatusCode);
+
+        var submission = new { SubmissionId = Guid.NewGuid(), Application = registration };
+        using HttpResponseMessage unlicensed = await user.WriteAsync(HttpMethod.Post, developer, submission);
+        Assert.Equal(HttpStatusCode.Forbidden, unlicensed.StatusCode);
+        using HttpResponseMessage submitted = await admin.WriteAsync(HttpMethod.Post, developer, submission);
+        Assert.Equal(HttpStatusCode.Created, submitted.StatusCode);
+        string requestId = (await submitted.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("id").GetString()!;
+        using HttpResponseMessage duplicate = await admin.WriteAsync(HttpMethod.Post, developer, submission);
+        Assert.Equal(HttpStatusCode.OK, duplicate.StatusCode);
+        Assert.Equal(requestId, (await duplicate.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("id").GetString());
+        using HttpResponseMessage pendingApps = await admin.SendAsync(HttpMethod.Get, management + "/requests");
+        JsonElement draft = Assert.Single((await pendingApps.Content.ReadFromJsonAsync<JsonElement>()).EnumerateArray());
+        Assert.Equal("pending", draft.GetProperty("status").GetString());
+        Assert.False(draft.TryGetProperty("clientId", out _));
+        Assert.Equal(1, await environment.Context.DesktopApplications.CountAsync());
+        string clientId = requestId;
 
         string state = WebEncoders.Base64UrlEncode(RandomNumberGenerator.GetBytes(32));
         string verifier = WebEncoders.Base64UrlEncode(RandomNumberGenerator.GetBytes(32));
@@ -1085,6 +1180,43 @@ public sealed class WebPortalHttpTests
                 ["state"] = state, ["code_challenge"] = challenge, ["code_challenge_method"] = "S256",
             });
         }
+
+        using HttpResponseMessage unavailable = await user.SendAsync(HttpMethod.Get, AuthorizePath("identity", redirectUri));
+        Assert.Equal(HttpStatusCode.BadRequest, unavailable.StatusCode);
+        string reviewPath = management + "/requests/" + requestId + "/review";
+        using HttpResponseMessage approvedApp = await admin.WriteAsync(HttpMethod.Post, reviewPath, new { Approve = true });
+        Assert.Equal(HttpStatusCode.NoContent, approvedApp.StatusCode);
+        using HttpResponseMessage staleReview = await admin.WriteAsync(HttpMethod.Post, reviewPath, new { Approve = false, Reason = "Outdated" });
+        Assert.Equal(HttpStatusCode.Conflict, staleReview.StatusCode);
+        using HttpResponseMessage ownApps = await admin.SendAsync(HttpMethod.Get, developer);
+        JsonElement owned = Assert.Single((await ownApps.Content.ReadFromJsonAsync<JsonElement>()).EnumerateArray());
+        Assert.Equal("approved", owned.GetProperty("status").GetString());
+        clientId = owned.GetProperty("clientId").GetString()!;
+        Assert.NotEqual(requestId, clientId);
+
+        using HttpResponseMessage secondApplication = await admin.WriteAsync(HttpMethod.Post, developer, new { SubmissionId = Guid.NewGuid(), Application = registration });
+        Assert.Equal(HttpStatusCode.Created, secondApplication.StatusCode);
+        string secondId = (await secondApplication.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("id").GetString()!;
+        string secondReview = management + "/requests/" + secondId + "/review";
+        using HttpResponseMessage missingReason = await admin.WriteAsync(HttpMethod.Post, secondReview, new { Approve = false });
+        Assert.Equal(HttpStatusCode.BadRequest, missingReason.StatusCode);
+        using HttpResponseMessage rejectedApp = await admin.WriteAsync(HttpMethod.Post, secondReview, new { Approve = false, Reason = "Please document the requested scopes." });
+        Assert.Equal(HttpStatusCode.NoContent, rejectedApp.StatusCode);
+        using HttpResponseMessage afterRejection = await admin.SendAsync(HttpMethod.Get, developer);
+        JsonElement rejected = (await afterRejection.Content.ReadFromJsonAsync<JsonElement>()).EnumerateArray()
+            .Single(item => item.GetProperty("id").GetString() == secondId);
+        Assert.Equal("rejected", rejected.GetProperty("status").GetString());
+        Assert.Equal("Please document the requested scopes.", rejected.GetProperty("rejectionReason").GetString());
+        Assert.False(rejected.TryGetProperty("clientId", out _));
+
+        await environment.Context.Users.Where(candidate => candidate.Id == 2)
+            .ExecuteUpdateAsync(setters => setters.SetProperty(candidate => candidate.IsLicensedDeveloper, true));
+        using HttpResponseMessage otherApps = await user.SendAsync(HttpMethod.Get, developer);
+        Assert.Empty((await otherApps.Content.ReadFromJsonAsync<JsonElement>()).EnumerateArray());
+        using HttpResponseMessage otherDisable = await user.WriteAsync(HttpMethod.Post, developer + "/" + clientId + "/disable");
+        Assert.Equal(HttpStatusCode.NotFound, otherDisable.StatusCode);
+        await environment.Context.Users.Where(candidate => candidate.Id == 2)
+            .ExecuteUpdateAsync(setters => setters.SetProperty(candidate => candidate.IsLicensedDeveloper, false));
 
         async Task<string> StartConsentAsync(string scope)
         {
@@ -1234,7 +1366,29 @@ public sealed class WebPortalHttpTests
         using HttpResponseMessage issuedBeforeDisable = await ExchangeAsync(await ApproveAsync("identity"), verifier);
         issuedBeforeDisable.EnsureSuccessStatusCode();
         var disabledCredential = (await issuedBeforeDisable.Content.ReadFromJsonAsync<DesktopTokenResponse>())!;
-        using HttpResponseMessage disabled = await admin.WriteAsync(HttpMethod.Post, management + "/" + clientId + "/disable");
+        using HttpResponseMessage anotherApp = await admin.WriteAsync(HttpMethod.Post, developer, new { SubmissionId = Guid.NewGuid(), Application = registration });
+        Assert.Equal(HttpStatusCode.Created, anotherApp.StatusCode);
+        string pendingId = (await anotherApp.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("id").GetString()!;
+        const string accountPath = "/api/web/maintenance/users/1";
+        using HttpResponseMessage ownerBefore = await admin.SendAsync(HttpMethod.Get, accountPath);
+        string? ownerRevision = (await ownerBefore.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("account").GetProperty("revision").GetString();
+        using HttpResponseMessage revokeLicense = await admin.WriteAsync(HttpMethod.Put, accountPath + "/developer",
+            new { Enabled = false, Revision = ownerRevision, Reason = "Fixture revocation" });
+        Assert.Equal(HttpStatusCode.NoContent, revokeLicense.StatusCode);
+        using HttpResponseMessage stopWithoutLicense = await admin.WriteAsync(HttpMethod.Post, developer + "/" + clientId + "/disable");
+        Assert.Equal(HttpStatusCode.Forbidden, stopWithoutLicense.StatusCode);
+        using HttpResponseMessage reviewClosed = await admin.WriteAsync(HttpMethod.Post, management + "/requests/" + pendingId + "/review", new { Approve = true });
+        Assert.Equal(HttpStatusCode.Conflict, reviewClosed.StatusCode);
+        Assert.Equal(ReviewStatus.Revoked, await environment.Context.DesktopApplicationRequests.Where(item => item.Id == Guid.Parse(pendingId)).Select(item => item.Status).SingleAsync());
+        using HttpResponseMessage afterLicenseRevocation = await ResourceAsync(disabledCredential.AccessToken, api + "me");
+        Assert.Equal(HttpStatusCode.OK, afterLicenseRevocation.StatusCode);
+        using HttpResponseMessage ownerAfter = await admin.SendAsync(HttpMethod.Get, accountPath);
+        string? nextRevision = (await ownerAfter.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("account").GetProperty("revision").GetString();
+        using HttpResponseMessage restoredLicense = await admin.WriteAsync(HttpMethod.Put, accountPath + "/developer",
+            new { Enabled = true, Revision = nextRevision, Reason = "Fixture grant" });
+        Assert.Equal(HttpStatusCode.NoContent, restoredLicense.StatusCode);
+
+        using HttpResponseMessage disabled = await admin.WriteAsync(HttpMethod.Post, developer + "/" + clientId + "/disable");
         Assert.Equal(HttpStatusCode.NoContent, disabled.StatusCode);
         using HttpResponseMessage disabledAccess = await ResourceAsync(disabledCredential.AccessToken, api + "me");
         using HttpResponseMessage disabledRefresh = await RefreshAsync(disabledCredential.RefreshToken);
@@ -1249,6 +1403,26 @@ public sealed class WebPortalHttpTests
         response.EnsureSuccessStatusCode();
         string url = (await response.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("url").GetString()!;
         return QueryHelpers.ParseQuery(new Uri(url).Query);
+    }
+
+    private static WebLicenseRequest LicenseApplicationFixture(bool declarations = true)
+    {
+        return new()
+        {
+            ApplicantName = "Fixture Developer",
+            GithubUsername = "editable-developer",
+            ProjectUrl = "https://example.com/project",
+            ProjectRole = "other",
+            OpenSourceLicense = declarations,
+            NoGameCheating = true,
+            ResourceCopyright = true,
+        };
+    }
+
+    private static async Task SignInAsync(Browser browser, string account)
+    {
+        using HttpResponseMessage login = await browser.WriteAsync(HttpMethod.Post, Auth + "/login", new { UserName = account, Password, TurnstileToken });
+        login.EnsureSuccessStatusCode();
     }
 
     private static async Task<WebApplication> CreateServerAsync(ExportTestEnvironment environment, GithubHandler? github = null,
@@ -1275,6 +1449,7 @@ public sealed class WebPortalHttpTests
         services.AddAuthentication("Bearer").AddJwtBearer();
         services.AddWebPortal();
         services.AddScoped<DesktopTokenService>();
+        services.AddScoped<DesktopApplicationService>();
         services.AddSingleton(provider => desktopRedisPrefix is null
             ? new DesktopFlowStore(provider.GetRequiredService<RedisWebPortalStore>())
             : new DesktopFlowStore(provider.GetRequiredService<RedisWebPortalStore>(), desktopRedisPrefix));

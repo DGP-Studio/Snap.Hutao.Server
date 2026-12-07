@@ -100,7 +100,7 @@
     "overview": "账号概览",
     "redeem": "兑换码",
     "gacha": "祈愿记录",
-    "license": "开发者许可",
+    "license": "开发者",
     "maintenance": "UA 规则管理",
     "signOut": "退出登录",
     "overviewDetail": "查看胡桃云服务状态，或选择一项操作。",
@@ -112,7 +112,9 @@
     "licensed": "已获得许可",
     "unlicensed": "尚未获得许可",
     "turnstile": "Turnstile 验证",
-    "adminTools": "维护者工具"
+    "adminTools": "维护者工具",
+    "licenseStatus": "开发者许可",
+    "developerLicenses": "开发者许可审批"
   },
   "desktopApps": {
     "identity": "识别你的胡桃通行证",
@@ -144,7 +146,15 @@
     "disableTitle": "停用「{name}」？",
     "disableDetail": "此应用将立即失去对所有用户账号的访问权限。",
     "disabled": "已停用",
-    "account": "当前登录账号"
+    "account": "当前登录账号",
+    "requestTitle": "申请创建应用",
+    "request": "提交审核",
+    "submittedForReview": "应用申请已提交。",
+    "myApplications": "我的应用",
+    "noSubmissions": "你还没有提交过应用。",
+    "pendingApps": "待审核的应用",
+    "closedApps": "已拒绝或关闭的申请",
+    "owner": "所有者"
   },
   "benefitGrants": {
     "title": "发放服务时长",
@@ -269,13 +279,29 @@
     "about": "查看 UIGF 标准"
   },
   "license": {
-    "title": "申请开发者许可",
-    "description": "为当前胡桃通行证 {account} 申请使用开放 API。",
-    "url": "开源项目地址",
-    "review": "填写你维护的主要原神开源项目，提交后请等待邮件答复。",
+    "title": "开发者平台",
+    "applyTitle": "申请开发者许可",
+    "applicantName": "我们应该如何称呼你",
+    "githubUsername": "你的 GitHub ID",
+    "url": "你的项目地址",
+    "projectRole": "你在本项目中的身份",
+    "author": "项目作者",
+    "coreDeveloper": "核心开发者",
+    "itLead": "IT 负责人",
+    "other": "以上均不是",
+    "declarationHeading": "项目声明",
+    "openSourceLicense": "本项目以 MIT、Apache 或 GPL 协议开源",
+    "noGameCheating": "本项目不是一个通过修改游戏内存而取得超出正常玩法能力的游戏作弊器",
+    "resourceCopyright": "本项目声明了可引用的必要资源的版权信息",
     "submit": "提交申请",
-    "submitted": "申请已提交，请留意邮件。",
-    "licensed": "此账号已获得开发者许可。"
+    "submitted": "开发者许可申请已提交。",
+    "pendingDetail": "申请正在审核中。审核完成后，可在此查看结果。",
+    "rejectedDetail": "上一次申请未获批准。你可以再次申请。",
+    "revokedDetail": "先前的开发者许可申请或许可已关闭。你可以再次申请。",
+    "refresh": "刷新状态",
+    "adminTitle": "开发者许可审批",
+    "account": "申请账号",
+    "legacy": "这是旧版申请。提交时只要求提供项目地址。"
   },
   "maintenance": {
     "title": "UA 规则管理",
@@ -414,14 +440,16 @@
     "redeemDbError": "暂时无法确认兑换结果。请核对服务状态后再试。",
     "invalidProjectUrl": "请输入有效的 HTTP 或 HTTPS 项目地址。",
     "alreadyLicensed": "此账号已获得开发者许可。",
-    "licensePending": "已提交过申请，请等待邮件答复。",
+    "licensePending": "该账号已有一份待审核申请。",
     "captchaFailed": "人机验证未通过，请完成新的验证后重试。",
     "captchaUnavailable": "人机验证暂不可用，请重试。",
     "unavailable": "服务暂不可用，请稍后重试。",
     "network": "无法连接服务器，请检查网络后重试。",
     "unexpected": "操作未能完成，请重试。",
     "turnstileInvalid": "请核对 Site Key、Secret Key 与域名。启用时三项都必须设置。",
-    "turnstileConflict": "其他维护者已更新配置。请核对已刷新内容后再保存。"
+    "turnstileConflict": "其他维护者已更新配置。请核对已刷新内容后再保存。",
+    "licenseDeclarationsRequired": "请确认全部三项项目声明。",
+    "reviewConflict": "此申请的状态已改变。请查看更新后的列表。"
   },
   "turnstileSettings": {
     "title": "Turnstile 验证",
@@ -436,5 +464,24 @@
     "hostsHelp": "每行填写一个域名，例如 cloud.example.com。只填写域名。",
     "saved": "Turnstile 配置已保存。",
     "save": "保存设置"
+  },
+  "review": {
+    "filter": "审核状态",
+    "pending": "待审核",
+    "processed": "已处理",
+    "approved": "已批准",
+    "rejected": "已拒绝",
+    "revoked": "已关闭",
+    "approve": "批准",
+    "reject": "拒绝",
+    "reason": "拒绝原因",
+    "approveTitle": "批准「{name}」？",
+    "rejectTitle": "拒绝「{name}」？",
+    "approveDetail": "确认后立即生效。",
+    "rejectDetail": "申请者可在开发者平台查看拒绝原因。",
+    "emptyPending": "暂无待审核申请。",
+    "emptyProcessed": "暂无已处理申请。",
+    "previous": "上一页",
+    "next": "下一页"
   }
 }

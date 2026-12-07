@@ -73,6 +73,12 @@
 - 同一功能不要在标题、按钮和说明文字中重复表达。首页用简短主文案建立服务定位，用清晰入口覆盖账号用户、开源开发者与管理员；具体资格或登录限制放在相关操作旁说明。
 - 修改界面时检查中英文文案是否都准确、简洁；不能为了追求短而删除必要的条件与恢复信息。
 
+## 开发者平台
+
+- `/account/developer-license/` 使用 `/api/web/account/developer-license`，提交称呼、GitHub 用户名、项目地址、项目身份及三项声明。已绑定的 GitHub 用户名只用于可修改的预填。每个通行证至多一份待审申请，拒绝后可再次申请。申请入库后向 `App__Smtp__DiagnosticEmailAddress` 发送审核提醒，链接指向 `https://homa.snapgenshin.cn/account/maintenance/developer-licenses/`。维护者登录后台审批，批准邮件在数据库提交后发送。邮件投递失败时保留已提交的状态。
+- 有许可的开发者使用 `/api/web/account/developer-applications` 提交和查看自己的应用，按 Client ID 停用已获批应用。重试同一提交时复用 SubmissionId。审核使用现有维护者桌面应用后台，批准时在同一事务创建正式应用；待审记录还没有 Client ID。个人中心的 `/api/web/account/desktop-applications` 仍用于管理当前账号授予第三方的授权。
+- `AddDeveloperPlatform` 将旧申请迁入新审批队列并移除邮件审批凭证。旧匿名 POST 返回 HTTP 410，旧批准 GET 跳转维护者队列。升级和回滚见 [部署说明](README.md#开发者平台)。本地隔离测试可以运行 `DeveloperPlatformMigrationTests` 和 `WebPortalHttpTests`，构建静态站点后可运行 `node portal.cjs --developer-platform`。
+
 ## 第三方桌面授权
 
 - `/api/desktop-auth` 提供系统浏览器授权、PKCE S256 换码、刷新和限权资源访问。只允许已登记的环回 IP 和固定路径，端口随请求指定。授权页复用密码和已绑定 GitHub 网页登录。浏览器凭据和授权码均短期有效，访问与刷新令牌通过 HTTPS 兑换。
@@ -112,13 +118,13 @@
 
 ## 网页统一 Turnstile
 
-- 网页密码登录及原维护者登录入口使用 `web_login` Turnstile action。网页 GitHub OAuth 发起不要求 Turnstile，仍执行 IP 限流并绑定一次性状态、PKCE 和浏览器 Cookie。旧匿名兑换、许可申请和验证码导出继续验证各自的 action。登录后的开发者许可申请由网页会话确定胡桃通行证，并校验 CSRF。
+- 网页密码登录及原维护者登录入口使用 `web_login` Turnstile action。网页 GitHub OAuth 发起不要求 Turnstile，仍执行 IP 限流并绑定一次性状态、PKCE 和浏览器 Cookie。旧匿名兑换和验证码导出继续验证各自的 action。
 - 维护者通过各语言后台的 `/account/maintenance/turnstile/` 设置验证开关、Site Key、Secret Key 和允许域名。设置保存在 MySQL，写入需要 CSRF 与当前修订号。密钥须来自同一 Cloudflare Widget，Secret Key 使用 Data Protection 加密保存，读取接口仅显示是否已配置。允许域名需精确匹配浏览器访问域名。
 - `AddTurnstileSettings` 初始化为继承部署配置。首次保存后台策略前，`App:Turnstile:Enabled` 默认开启，可显式设置为 false 启动尚未配置 Widget 的网站。后台策略保存后立即生效。Widget 字段优先使用整组 `App:Turnstile`，整组未配置时兼容 `App:GachaWebExport`。Secret Key 留空时保留当前有效值。保留并备份持久化 Data Protection 密钥。
 - Turnstile 使用 `appearance: interaction-only`，只有 Cloudflare 要求交互验证时才占用可见页面空间；页面容器仍保留 65px 高度，避免交互验证出现时内容突跳。
 - `GET /Turnstile/Config` 无需登录，返回 `Required`、组件可用状态 `Enabled` 和公开 `SiteKey`。只有明确关闭时 `Required` 为 false；缺失或无法读取配置时保持要求验证。`/GachaLog/WebExport/Config` 的 `Enabled` 表示导出服务可用，`CaptchaRequired` 表示是否需要人机验证。
-- 验证开启时，服务端检查成功状态、域名及操作对应的 `web_login`、`license_application`、`redeem` 或 `gacha_export`。GitHub OAuth 发起不参与人机验证。超时、网络故障和缺失配置均拒绝通过。不要缓存或代理 Cloudflare 的 `api.js`。验证令牌只能使用一次，密码登录失败后刷新令牌。
-- 匿名 `/Redeem/Use` 提供 username 和 code，人机验证开启时也需提供 Token。已登录桌面客户端省略 username 并携带有效 Bearer 凭证。旧匿名许可申请与邮箱验证码导出的 Turnstile 字段也随开关启用。修改 Turnstile 设置不会使已经发送的邮箱验证码失效。
+- 验证开启时，服务端检查成功状态、域名及操作对应的 `web_login`、`redeem` 或 `gacha_export`。GitHub OAuth 发起不参与人机验证。超时、网络故障和缺失配置均拒绝通过。不要缓存或代理 Cloudflare 的 `api.js`。验证令牌只能使用一次，密码登录失败后刷新令牌。
+- 匿名 `/Redeem/Use` 提供 username 和 code，人机验证开启时也需提供 Token。已登录桌面客户端省略 username 并携带有效 Bearer 凭证。邮箱验证码导出的 Turnstile 字段也随开关启用。修改 Turnstile 设置不会使已经发送的邮箱验证码失效。
 - Sentry 丢弃导出、许可证申请、兑换接口的事件与事务，避免记录令牌。不得在服务端日志中写入令牌或密钥。
 - 环境变量配置示例（填入实际值，不要将密钥写入仓库）：
 
@@ -174,7 +180,7 @@
 - 单人权益发放由用户详情提交，维护者工具「用户活动」位于 `/account/maintenance/user-activity/`，支持向所有当前通行证发放。两个入口使用维护者会话和 CSRF，每次为一种权益增加正整数天，从原到期时间与发放时间的较晚值起算。
 - 权益更新与 `benefit_grants` 记录在同一事务提交。同一维护者重试相同请求时复用原操作 UUID。页面按维护者 ID 和发放范围保存待确认的请求，并可查询本人最近的发放记录。降级时保留发放记录，以便重新升级后识别重试。
 - `/account/maintenance/users/` 使用 `/api/web/maintenance/users`。权限来自当前数据库中的 `IsMaintainer`。维护者身份可查询和筛选，属于只读数据。身份修改仅支持 `IsLicensedDeveloper`。组合筛选通过带 CSRF 的 POST 发送，避免邮箱进入 URL。
-- 开发者身份撤销与邮件审批按用户行串行化。撤销使该账号现有审批链接失效，保留申请记录和独立云权益。升级所有实例后再使用身份管理。
+- 开发者身份授予、撤销与申请审批按用户行串行化。撤销关闭待审核应用申请并收回所有者管理权限，保留已批准应用、申请历史和独立云权益。升级所有实例后再使用身份管理。
 - 普通账号邮箱恢复使用数据库中的单次凭证摘要。确认页位于 `/email-recovery/`，凭证在邮件链接的片段中，提交时放入带 CSRF 的请求体。发起和确认时检查维护者目标限制；确认还要求原账号凭证与发起时一致。恢复不改账号 ID、密码或 GitHub 绑定，生效时更新登录邮箱及安全戳、撤销刷新令牌并清除相关旧验证码。
 - `account_management_audit` 记录操作人和目标 ID、时间、动作及原因。避免把邮箱全文、验证码或凭证放入日志。回滚 `AddWebAccountManagement` 会删除恢复和审计表，文档见 README。测试可用隔离 MySQL、Redis 与模拟邮件收件器。
 

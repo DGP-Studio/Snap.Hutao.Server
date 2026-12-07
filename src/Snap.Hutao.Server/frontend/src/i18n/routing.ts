@@ -13,6 +13,7 @@ export const accountPaths = {
   users: 'account/maintenance/users/',
   userActivity: 'account/maintenance/user-activity/',
   desktopApps: 'account/maintenance/desktop-applications/',
+  developerLicenses: 'account/maintenance/developer-licenses/',
 } as const;
 
 export const desktopConsentPath = '/desktop-authorize/';
