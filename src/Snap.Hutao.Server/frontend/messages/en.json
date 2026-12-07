@@ -90,6 +90,7 @@
     "passwordChanged": "Your password changed. Sign in with your new password."
   },
   "account": {
+    "desktopApps": "Desktop applications",
     "profile": "Profile",
     "users": "User management",
     "userActivity": "User activity",
@@ -112,6 +113,38 @@
     "unlicensed": "No license",
     "turnstile": "Turnstile verification",
     "adminTools": "Maintainer tools"
+  },
+  "desktopApps": {
+    "identity": "Identify your Hutao Passport",
+    "gachaRead": "Read cloud wish records",
+    "gachaUpload": "Upload wish records",
+    "authorize": "Authorize a desktop application",
+    "authorizeTitle": "Authorize {name}",
+    "publisher": "Publisher",
+    "permissions": "Permissions",
+    "approve": "Authorize",
+    "switchAccount": "Switch account",
+    "authorizedApps": "Authorized desktop applications",
+    "noGrants": "You have no active desktop application authorizations.",
+    "revoke": "Revoke access",
+    "revokeTitle": "Revoke access for {name}?",
+    "revokeDetail": "This application will lose access to your account immediately.",
+    "revoked": "Application access revoked.",
+    "adminTitle": "Desktop applications",
+    "registerTitle": "Register an approved application",
+    "name": "Application name",
+    "projectUrl": "Project website",
+    "redirectUri": "Loopback callback",
+    "redirectHelp": "Use 127.0.0.1 or [::1] with a fixed path. The application selects the port when it starts.",
+    "register": "Register application",
+    "registeredId": "Client ID",
+    "registeredApps": "Registered applications",
+    "noApplications": "No applications registered.",
+    "disable": "Disable",
+    "disableTitle": "Disable {name}?",
+    "disableDetail": "The application will immediately lose access for all users.",
+    "disabled": "Disabled",
+    "account": "Signed in as"
   },
   "benefitGrants": {
     "title": "Grant service time",
@@ -342,6 +375,8 @@
     "signIn": "Sign in"
   },
   "errors": {
+    "desktopRequestExpired": "This authorization request has expired or the application is unavailable. Start again from the desktop application.",
+    "desktopAccountChanged": "The signed-in account changed. Reload this page to review the current account before authorizing.",
     "grantOperationConflict": "This grant ID belongs to a different operation. Review the details before submitting a new grant.",
     "invalidAccountCode": "This code is incorrect, expired, or already used. Check it or request a new one.",
     "emailUnavailable": "Choose a different email address that’s available.",

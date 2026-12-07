@@ -14,6 +14,14 @@ const account = '/api/web/account';
 const ua = '/admin/user-agent/api';
 const users = '/api/web/maintenance/users';
 const bulkGrant = '/api/web/maintenance/user-activity/benefit-grants';
+const desktopManagement = '/api/web/maintenance/desktop-applications';
+const desktopGrants = account + '/desktop-applications';
+const desktopRequest = 'p'.repeat(43);
+const desktopApprovalRequest = 'q'.repeat(43);
+const desktopPage = '/desktop-authorize/?request=' + desktopRequest;
+const desktopApprovalPage = '/desktop-authorize/?request=' + desktopApprovalRequest;
+const desktopConsent = '/api/web/desktop-authorization/';
+const desktopClientId = '716acc5a-b183-4dcb-a48e-105322193ce7';
 const metadataHost = 'https://hutao-metadata-pages.snapgenshin.cn';
 const untrustedBanner = 'https://untrusted-wish-assets.example/banner.png';
 const wishRecord = (id, item, type, time) => ({
@@ -27,6 +35,7 @@ const archive = [
   wishRecord(29, 11301, 500, '2025-01-01T02:00:00Z'),
 ].reverse();
 const sequenceOnly = process.argv.includes('--wish-sequence');
+const desktopOnly = process.argv.includes('--desktop-auth');
 
 function sequenceArchive() {
   let id = 0;
@@ -613,6 +622,79 @@ async function checkAccountLayout(browser, local) {
   }
 }
 
+async function checkDesktopAuthorization(browser, local, localCallback, callbacks, errors) {
+  const administrator = await browser.newPage({ locale: 'en-US' });
+  const user = await browser.newPage({ locale: 'en-US' });
+  for (const page of [administrator, user]) page.on('pageerror', (failure) => errors.push(failure.message));
+
+  try {
+    await administrator.context().addCookies([{ name: 'fixture', value: 'admin', url: local }]);
+    await administrator.goto(local + '/account/maintenance/desktop-applications/');
+    await administrator.getByLabel('Application name').fill('Wish Fixture');
+    await administrator.getByLabel('Publisher').fill('Test Publisher');
+    await administrator.getByLabel('Project website').fill('https://example.com/wish');
+    await administrator.getByLabel('Loopback callback').fill('http://127.0.0.1/hutao/callback');
+    await administrator.getByLabel('Read cloud wish records', { exact: true }).check();
+    await administrator.getByLabel('Upload wish records', { exact: true }).check();
+    await administrator.getByRole('button', { name: 'Register application' }).click();
+    await administrator.getByRole('status').filter({ hasText: desktopClientId }).waitFor();
+
+    await user.goto(local + desktopPage);
+    await user.waitForURL((url) => url.searchParams.get('returnTo') === desktopPage);
+    await user.getByLabel('Email', { exact: true }).fill('fixture@example.com');
+    await user.getByLabel('Password', { exact: true }).fill('fixture-password');
+    await user.getByRole('button', { name: 'Sign in', exact: true }).click();
+    await user.getByRole('heading', { name: 'Authorize Wish Fixture' }).waitFor();
+    await user.getByText('Test Publisher', { exact: true }).waitFor();
+    await user.getByText('Upload wish records', { exact: true }).waitFor();
+    await user.getByRole('button', { name: 'Switch language to 简体中文' }).click();
+    await user.getByText('当前登录账号', { exact: true }).waitFor();
+    await user.getByRole('button', { name: '切换到英语' }).click();
+    await user.getByRole('button', { name: 'Switch account' }).click();
+    await user.waitForURL((url) => url.searchParams.get('returnTo') === desktopPage);
+    await user.getByRole('button', { name: 'Continue with GitHub' }).click();
+    await user.getByRole('heading', { name: 'Authorize Wish Fixture' }).waitFor();
+
+    await user.getByRole('button', { name: 'Cancel', exact: true }).click();
+    await user.waitForURL(localCallback + '?error=access_denied&state=fixture-state');
+    await user.goto(local + desktopPage);
+    await user.getByRole('alert').getByText(/This authorization request has expired/).waitFor();
+    assert.equal(await user.getByRole('button', { name: 'Authorize', exact: true }).count(), 0);
+    await user.goto(local + desktopApprovalPage);
+    await user.getByRole('button', { name: 'Authorize', exact: true }).click();
+    await user.waitForURL(localCallback + '?code=fixture-code&state=fixture-state');
+    assert.deepEqual(callbacks, [
+      '/hutao/callback?error=access_denied&state=fixture-state',
+      '/hutao/callback?code=fixture-code&state=fixture-state',
+    ]);
+
+    await user.goto(local + '/account/profile/');
+    const authorization = user.getByRole('heading', { name: 'Authorized desktop applications' });
+    await authorization.waitFor();
+    const revoke = user.getByRole('button', { name: 'Revoke access', exact: true });
+    await revoke.press('Enter');
+    await user.getByRole('alertdialog').getByRole('button', { name: 'Cancel' }).click();
+    await user.waitForFunction(() => document.activeElement?.textContent === 'Revoke access');
+    await revoke.press('Enter');
+    await user.getByRole('alertdialog').getByRole('button', { name: 'Revoke access' }).click();
+    await user.getByText('You have no active desktop application authorizations.').waitFor();
+    await user.waitForFunction(() => document.activeElement?.textContent === 'Authorized desktop applications');
+
+    const disable = administrator.getByRole('button', { name: 'Disable', exact: true });
+    await disable.press('Enter');
+    await administrator.getByRole('alertdialog').getByRole('button', { name: 'Cancel' }).click();
+    await administrator.waitForFunction(() => document.activeElement?.textContent === 'Disable');
+    await disable.press('Enter');
+    await administrator.getByRole('alertdialog').getByRole('button', { name: 'Disable', exact: true }).click();
+    await administrator.getByText('Disabled', { exact: true }).waitFor();
+    await administrator.waitForFunction(() => document.activeElement?.textContent === 'Registered applications');
+    console.log('Desktop application registration, browser sign-in, loopback, revocation and disable passed.');
+  } finally {
+    await administrator.close();
+    await user.close();
+  }
+}
+
 async function main() {
   await fs.access(path.join(output, 'index.html'));
   await fs.mkdir(artifacts, { recursive: true });
@@ -640,6 +722,16 @@ async function main() {
   const recoveryCode = 'A'.repeat(64);
   const grantReceipts = new Map();
   const bulkRequests = [];
+  let desktopApp;
+  let desktopGrant = false;
+  const desktopRequests = new Set([desktopRequest, desktopApprovalRequest]);
+  const desktopCallbacks = [];
+  const callback = http.createServer((request, response) => {
+    if (request.url.startsWith('/hutao/callback?')) desktopCallbacks.push(request.url);
+    response.writeHead(200, { 'Content-Type': 'text/plain' }).end('Desktop callback received');
+  });
+  await new Promise((resolve) => callback.listen(0, '127.0.0.1', resolve));
+  const localCallback = 'http://127.0.0.1:' + callback.address().port + '/hutao/callback';
   const server = http.createServer(async (request, response) => {
     try {
       const url = new URL(request.url, 'http://localhost');
@@ -695,11 +787,54 @@ async function main() {
       if (route === auth + '/github') {
         assert.equal(request.headers['x-hutao-csrf'], 'fixture-csrf');
         const body = await readBody(request);
+        if (body.ReturnTo === desktopPage) return json(response, 200, { url: '/fixture/desktop-github' });
         assert.equal(body.ReturnTo, '/account/gacha-export/');
         assert.equal(body.TurnstileToken, undefined);
         return json(response, 200, { url: '/?oauth=cancelled&returnTo=%2Faccount%2Fgacha-export%2F' });
       }
       if (route === auth + '/logout') return json(response, 204, undefined, { 'Set-Cookie': 'fixture=; Path=/; Max-Age=0' });
+      if (route === '/fixture/desktop-github') {
+        return response.writeHead(302, { Location: desktopPage, 'Set-Cookie': 'fixture=user; Path=/; HttpOnly' }).end();
+      }
+      if (route === desktopManagement || route === desktopManagement + '/' + desktopClientId + '/disable') {
+        if (!maintainer) return json(response, 403);
+        if (request.method === 'GET') return json(response, 200, desktopApp ? [desktopApp] : []);
+        assert.equal(request.headers['x-hutao-csrf'], 'fixture-csrf');
+        if (route.endsWith('/disable')) {
+          desktopApp.disabledAt = new Date().toISOString();
+          return json(response, 204);
+        }
+        const body = await readBody(request);
+        assert.deepEqual(body, {
+          Name: 'Wish Fixture', Publisher: 'Test Publisher', ProjectUrl: 'https://example.com/wish',
+          RedirectUri: 'http://127.0.0.1/hutao/callback', Scope: 'identity gacha.read gacha.upload',
+        });
+        desktopApp = {
+          clientId: desktopClientId, name: body.Name, publisher: body.Publisher, projectUrl: body.ProjectUrl,
+          redirectUri: body.RedirectUri, scope: body.Scope,
+        };
+        return json(response, 201, { clientId: desktopClientId });
+      }
+      if (route === desktopGrants || route === desktopGrants + '/' + desktopClientId) {
+        if (!signedIn) return json(response, 401);
+        if (request.method === 'GET') return json(response, 200, desktopGrant ? [desktopApp] : []);
+        assert.equal(request.headers['x-hutao-csrf'], 'fixture-csrf');
+        assert.equal(request.method, 'DELETE');
+        desktopGrant = false;
+        return json(response, 204);
+      }
+      if (route.startsWith(desktopConsent)) {
+        if (!signedIn) return json(response, 401);
+        const authorizationId = route.slice(desktopConsent.length);
+        if (!desktopRequests.has(authorizationId)) return json(response, 404, { error: 'desktopRequestExpired' });
+        if (request.method === 'GET') return json(response, 200, { ...desktopApp, userId: actorId, userName: 'fixture@example.com' });
+        assert.equal(request.headers['x-hutao-csrf'], 'fixture-csrf');
+        const body = await readBody(request);
+        assert.equal(body.UserId, actorId);
+        desktopRequests.delete(authorizationId);
+        desktopGrant = body.Approve;
+        return json(response, 200, { callback: localCallback + (body.Approve ? '?code=fixture-code' : '?error=access_denied') + '&state=fixture-state' });
+      }
       if (route.startsWith(account + '/profile')) {
         if (!signedIn) return json(response, 401);
         if (request.method !== 'GET') assert.equal(request.headers['x-hutao-csrf'], 'fixture-csrf');
@@ -873,6 +1008,11 @@ async function main() {
   const errors = [];
   try {
     browser = await chromium.launch();
+    if (!sequenceOnly) await checkDesktopAuthorization(browser, local, localCallback, desktopCallbacks, errors);
+    if (desktopOnly) {
+      assert.deepEqual(errors, []);
+      return;
+    }
     await checkWishSequence(browser, local, errors);
     await checkWishLuckPreview(browser, local, errors);
     if (sequenceOnly) {
@@ -1093,8 +1233,14 @@ async function main() {
     await page.reload();
     await maintainerTools.waitFor();
     await page.setViewportSize({ width: 390, height: 844 });
-    assert.ok((await maintainerTools.boundingBox()).y > (await regularTools.boundingBox()).y);
+    await page.getByRole('button', { name: 'Account navigation' }).click();
+    const accountDrawer = page.getByRole('dialog', { name: 'Your account' });
+    const mobileMaintainerTools = accountDrawer.getByRole('navigation', { name: 'Maintainer tools' });
+    const mobileRegularTools = accountDrawer.getByRole('navigation', { name: 'Account navigation' });
+    await mobileMaintainerTools.getByRole('link', { name: 'Desktop applications' }).waitFor();
+    assert.ok((await mobileMaintainerTools.boundingBox()).y > (await mobileRegularTools.boundingBox()).y);
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), true);
+    await accountDrawer.getByRole('button', { name: 'Close account navigation' }).click();
     await page.setViewportSize({ width: 1440, height: 930 });
     await page.getByLabel('Search methods or routes').fill('GachaLog');
     assert.equal(await page.getByText('POST /Redeem/Use', { exact: true }).count(), 0);
@@ -1279,6 +1425,7 @@ async function main() {
       await browser?.close();
     } finally {
       await new Promise((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
+      await new Promise((resolve, reject) => callback.close((error) => error ? reject(error) : resolve()));
     }
   }
 }

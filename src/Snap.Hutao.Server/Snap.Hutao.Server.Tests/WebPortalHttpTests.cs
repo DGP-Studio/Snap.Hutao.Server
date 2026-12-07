@@ -13,17 +13,21 @@ using Microsoft.Extensions.DependencyInjection;
 using Snap.Hutao.Server.Controller;
 using Snap.Hutao.Server.Controller.Filter;
 using Snap.Hutao.Server.Model.Context;
+using Snap.Hutao.Server.Model.DesktopAuth;
 using Snap.Hutao.Server.Model.Entity;
 using Snap.Hutao.Server.Model.Entity.GachaLog;
 using Snap.Hutao.Server.Model.Entity.Passport;
 using Snap.Hutao.Server.Model.Entity.Redeem;
 using Snap.Hutao.Server.Model.Metadata;
 using Snap.Hutao.Server.Model.Redeem;
+using Snap.Hutao.Server.Model.Response;
 using Snap.Hutao.Server.Model.WebPortal;
 using Snap.Hutao.Server.Service;
 using Snap.Hutao.Server.Service.Afdian;
 using Snap.Hutao.Server.Service.Authorization;
 using Snap.Hutao.Server.Service.ClientUserAgent;
+using Snap.Hutao.Server.Service.DesktopAuth;
+using Snap.Hutao.Server.Service.GachaLog;
 using Snap.Hutao.Server.Service.Expire;
 using Snap.Hutao.Server.Service.Github;
 using Snap.Hutao.Server.Service.Licensing;
@@ -1025,6 +1029,221 @@ public sealed class WebPortalHttpTests
         Assert.True(await environment.Context.AccountManagementAudits.AnyAsync(item => item.UserId == 2 && item.Action == "emailCompleted"));
     }
 
+    [ExportIntegrationFact("HUTAO_EXPORT_TEST_MYSQL", "HUTAO_EXPORT_TEST_REDIS")]
+    public async Task DesktopAuthorizationLimitsAccessAndRevokesCredentialsImmediately()
+    {
+        await using WebAccountRedisNamespace redis = new();
+        using ExportTestEnvironment environment = new(mysql: true);
+        environment.Options.RedisAddress = redis.ConnectionString;
+        environment.Handler.Payload = LoginCaptcha;
+        await environment.Context.Users.Where(user => user.Id == 1)
+            .ExecuteUpdateAsync(setters => setters.SetProperty(user => user.IsMaintainer, true));
+        await environment.Context.Users.Where(user => user.Id == 2)
+            .ExecuteUpdateAsync(setters => setters.SetProperty(user => user.GachaLogExpireAt, DateTimeOffset.UtcNow.AddDays(1).ToUnixTimeSeconds()));
+        await using WebApplication app = await CreateServerAsync(environment, desktopRedisPrefix: redis.Prefix);
+        using (IServiceScope scope = app.Services.CreateScope())
+        {
+            UserManager<HutaoUser> manager = scope.ServiceProvider.GetRequiredService<UserManager<HutaoUser>>();
+            Assert.True((await manager.AddPasswordAsync((await manager.FindByNameAsync("other@example.com"))!, Password)).Succeeded);
+        }
+
+        using Browser admin = new(app.GetTestServer());
+        using Browser user = new(app.GetTestServer());
+        using HttpClient desktop = app.GetTestClient();
+        using HttpResponseMessage adminLogin = await admin.WriteAsync(HttpMethod.Post, Auth + "/login", new { UserName = Owner, Password, TurnstileToken });
+        using HttpResponseMessage userLogin = await user.WriteAsync(HttpMethod.Post, Auth + "/login", new { UserName = "other@example.com", Password, TurnstileToken });
+        adminLogin.EnsureSuccessStatusCode();
+        userLogin.EnsureSuccessStatusCode();
+
+        const string management = "/api/web/maintenance/desktop-applications";
+        const string grants = "/api/web/account/desktop-applications";
+        const string api = "/api/desktop-auth/";
+        const string redirectUri = "http://127.0.0.1:49152/hutao/callback";
+        const string allScopes = "identity gacha.read gacha.upload";
+        var registration = new
+        {
+            Name = "Wish Fixture", Publisher = "Test Publisher", ProjectUrl = "https://example.com/wish",
+            RedirectUri = "http://127.0.0.1/hutao/callback", Scope = allScopes,
+        };
+        using HttpResponseMessage denied = await user.WriteAsync(HttpMethod.Post, management, registration);
+        Assert.Equal(HttpStatusCode.Forbidden, denied.StatusCode);
+        using HttpResponseMessage missingCsrf = await admin.SendAsync(HttpMethod.Post, management, registration);
+        Assert.Equal(HttpStatusCode.BadRequest, missingCsrf.StatusCode);
+        using HttpResponseMessage registered = await admin.WriteAsync(HttpMethod.Post, management, registration);
+        Assert.Equal(HttpStatusCode.Created, registered.StatusCode);
+        string clientId = (await registered.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("clientId").GetString()!;
+
+        string state = WebEncoders.Base64UrlEncode(RandomNumberGenerator.GetBytes(32));
+        string verifier = WebEncoders.Base64UrlEncode(RandomNumberGenerator.GetBytes(32));
+        string challenge = WebEncoders.Base64UrlEncode(SHA256.HashData(Encoding.ASCII.GetBytes(verifier)));
+
+        string AuthorizePath(string scope, string redirect)
+        {
+            return QueryHelpers.AddQueryString(api + "authorize", new Dictionary<string, string?>
+            {
+                ["response_type"] = "code", ["client_id"] = clientId, ["redirect_uri"] = redirect, ["scope"] = scope,
+                ["state"] = state, ["code_challenge"] = challenge, ["code_challenge_method"] = "S256",
+            });
+        }
+
+        async Task<string> StartConsentAsync(string scope)
+        {
+            using HttpResponseMessage start = await user.SendAsync(HttpMethod.Get, AuthorizePath(scope, redirectUri));
+            Assert.Equal(HttpStatusCode.Redirect, start.StatusCode);
+            Assert.True(start.Headers.CacheControl?.NoStore);
+            Uri page = new(new Uri("https://localhost"), Assert.IsType<Uri>(start.Headers.Location, exactMatch: false));
+            Assert.Equal(page.PathAndQuery, WebPortalRoutes.GetDestination(page.PathAndQuery));
+            return "/api/web/desktop-authorization/" + QueryHelpers.ParseQuery(page.Query)["request"];
+        }
+
+        async Task<string> ApproveAsync(string scope)
+        {
+            string path = await StartConsentAsync(scope);
+            using HttpResponseMessage unbound = await admin.SendAsync(HttpMethod.Get, path);
+            Assert.Equal(HttpStatusCode.NotFound, unbound.StatusCode);
+            using HttpResponseMessage displayed = await user.SendAsync(HttpMethod.Get, path);
+            JsonElement details = await displayed.Content.ReadFromJsonAsync<JsonElement>();
+            Assert.Equal("Wish Fixture", details.GetProperty("name").GetString());
+            Assert.Equal("other@example.com", details.GetProperty("userName").GetString());
+            Assert.Equal(scope, details.GetProperty("scope").GetString());
+            using HttpResponseMessage changed = await user.WriteAsync(HttpMethod.Post, path, new { UserId = 1, Approve = true });
+            Assert.Equal(HttpStatusCode.Conflict, changed.StatusCode);
+            using HttpResponseMessage approved = await user.WriteAsync(HttpMethod.Post, path, new { UserId = 2, Approve = true });
+            approved.EnsureSuccessStatusCode();
+            Uri callback = new((await approved.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("callback").GetString()!);
+            Assert.Equal(redirectUri, callback.GetLeftPart(UriPartial.Path));
+            var query = QueryHelpers.ParseQuery(callback.Query);
+            Assert.Equal(state, query["state"].ToString());
+            Assert.Equal(2, query.Count);
+            return query["code"].ToString();
+        }
+
+        async Task<HttpResponseMessage> ExchangeAsync(string code, string suppliedVerifier)
+        {
+            using FormUrlEncodedContent form = new(new Dictionary<string, string>
+            {
+                ["grant_type"] = "authorization_code", ["client_id"] = clientId, ["redirect_uri"] = redirectUri,
+                ["code"] = code, ["code_verifier"] = suppliedVerifier,
+            });
+            return await desktop.PostAsync(api + "token", form);
+        }
+
+        async Task<HttpResponseMessage> RefreshAsync(string refreshToken)
+        {
+            using FormUrlEncodedContent form = new(new Dictionary<string, string>
+            {
+                ["grant_type"] = "refresh_token", ["client_id"] = clientId, ["refresh_token"] = refreshToken,
+            });
+            return await desktop.PostAsync(api + "token", form);
+        }
+
+        async Task<HttpResponseMessage> ResourceAsync(string token, string path, object? body = null)
+        {
+            using HttpRequestMessage request = new(body is null ? HttpMethod.Get : HttpMethod.Post, path);
+            request.Headers.Authorization = new("Bearer", token);
+            request.Content = body is null ? null : JsonContent.Create(body);
+            return await desktop.SendAsync(request);
+        }
+
+        using HttpResponseMessage badRedirect = await desktop.GetAsync(AuthorizePath(allScopes, "http://127.0.0.1:49152/other"));
+        using HttpResponseMessage externalRedirect = await desktop.GetAsync(AuthorizePath(allScopes, "https://example.com/hutao/callback"));
+        Assert.Equal(HttpStatusCode.BadRequest, badRedirect.StatusCode);
+        Assert.Equal(HttpStatusCode.BadRequest, externalRedirect.StatusCode);
+        Assert.Null(externalRedirect.Headers.Location);
+
+        string cancelledPath = await StartConsentAsync(allScopes);
+        using HttpResponseMessage cancelled = await user.WriteAsync(HttpMethod.Post, cancelledPath, new { UserId = 2, Approve = false });
+        Uri cancelledCallback = new((await cancelled.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("callback").GetString()!);
+        Assert.Equal("access_denied", QueryHelpers.ParseQuery(cancelledCallback.Query)["error"].ToString());
+
+        string code = await ApproveAsync(allScopes);
+        using HttpResponseMessage wrongVerifier = await ExchangeAsync(code, new string('A', 43));
+        Assert.Equal(HttpStatusCode.BadRequest, wrongVerifier.StatusCode);
+        HttpResponseMessage[] exchanges = await Task.WhenAll(ExchangeAsync(code, verifier), ExchangeAsync(code, verifier));
+        using HttpResponseMessage issued = Assert.Single(exchanges, response => response.StatusCode == HttpStatusCode.OK);
+        using HttpResponseMessage consumed = Assert.Single(exchanges, response => response.StatusCode == HttpStatusCode.BadRequest);
+        var first = (await issued.Content.ReadFromJsonAsync<DesktopTokenResponse>())!;
+        Assert.True(issued.Headers.CacheControl?.NoStore);
+        Assert.Equal(allScopes, first.Scope);
+
+        using HttpResponseMessage account = await ResourceAsync(first.AccessToken, api + "me");
+        JsonElement subject = await account.Content.ReadFromJsonAsync<JsonElement>();
+        Assert.NotEmpty(subject.GetProperty("sub").GetString()!);
+        Assert.Single(subject.EnumerateObject());
+        using HttpResponseMessage legacy = await ResourceAsync(first.AccessToken, "/GachaLog/Entries");
+        Assert.Equal((int)ReturnCode.LoginFail, (await legacy.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("retcode").GetInt32());
+        using HttpResponseMessage crossAccount = await ResourceAsync(first.AccessToken, api + "gacha/records/100000001");
+        Assert.Equal(HttpStatusCode.NotFound, crossAccount.StatusCode);
+
+        DateTimeOffset storedAt = new(2026, 12, 7, 12, 0, 0, TimeSpan.Zero);
+        var upload = new
+        {
+            Uid = "100000003",
+            Items = new[] { new { Id = "9007199254740997", ItemId = 10000002, GachaType = 400, QueryType = 301, Time = storedAt } },
+        };
+        var invalidUpload = upload with { Items = [upload.Items[0], upload.Items[0] with { Id = "9007199254740998", QueryType = 400 }] };
+        using HttpResponseMessage incompatible = await ResourceAsync(first.AccessToken, api + "gacha/records", invalidUpload);
+        Assert.Equal(HttpStatusCode.BadRequest, incompatible.StatusCode);
+        Assert.Equal("invalid_records", (await incompatible.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("error").GetString());
+        Assert.False(await environment.Context.DesktopGachaItems.AnyAsync(item => item.UserId == 2 && item.Uid == upload.Uid));
+        using HttpResponseMessage saved = await ResourceAsync(first.AccessToken, api + "gacha/records", upload);
+        saved.EnsureSuccessStatusCode();
+        Assert.Equal(1, (await saved.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("saveCount").GetInt32());
+        var differentTime = upload with { Items = [upload.Items[0] with { Time = storedAt.AddHours(1) }] };
+        using HttpResponseMessage retry = await ResourceAsync(first.AccessToken, api + "gacha/records", differentTime);
+        Assert.Equal(0, (await retry.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("saveCount").GetInt32());
+        using HttpResponseMessage archive = await ResourceAsync(first.AccessToken, api + "gacha/records/100000003");
+        JsonElement record = (await archive.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("Items")[0];
+        Assert.Equal("9007199254740997", record.GetProperty("Id").GetString());
+        Assert.Equal(storedAt, record.GetProperty("Time").GetDateTimeOffset());
+        var exported = await environment.Service.ExportAsync(new(2, "OTHER@EXAMPLE.COM"), [upload.Uid], default);
+        var exportedRecords = Assert.Single(exported.Entries).Items;
+        Assert.Equal(2, exportedRecords.Count);
+        var exportedRecord = Assert.Single(exportedRecords, item => item.Id == "9007199254740997");
+        Assert.Equal("400", exportedRecord.GachaType);
+        Assert.Equal("301", exportedRecord.QueryType);
+
+        using HttpResponseMessage rotated = await RefreshAsync(first.RefreshToken);
+        rotated.EnsureSuccessStatusCode();
+        var refreshed = (await rotated.Content.ReadFromJsonAsync<DesktopTokenResponse>())!;
+        Assert.NotEqual(first.RefreshToken, refreshed.RefreshToken);
+        using HttpResponseMessage refreshedAccount = await ResourceAsync(refreshed.AccessToken, api + "me");
+        Assert.Equal(subject.GetProperty("sub").GetString(), (await refreshedAccount.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("sub").GetString());
+        using HttpResponseMessage replay = await RefreshAsync(first.RefreshToken);
+        Assert.Equal(HttpStatusCode.BadRequest, replay.StatusCode);
+        using HttpResponseMessage replayRevoked = await ResourceAsync(refreshed.AccessToken, api + "me");
+        Assert.Equal(HttpStatusCode.Unauthorized, replayRevoked.StatusCode);
+
+        using HttpResponseMessage scoped = await ExchangeAsync(await ApproveAsync("identity"), verifier);
+        scoped.EnsureSuccessStatusCode();
+        var limited = (await scoped.Content.ReadFromJsonAsync<DesktopTokenResponse>())!;
+        using HttpResponseMessage scopeDenied = await ResourceAsync(limited.AccessToken, api + "gacha/records", upload);
+        Assert.Equal(HttpStatusCode.Forbidden, scopeDenied.StatusCode);
+        using HttpResponseMessage listed = await user.SendAsync(HttpMethod.Get, grants);
+        Assert.Equal(clientId, Assert.Single((await listed.Content.ReadFromJsonAsync<JsonElement>()).EnumerateArray()).GetProperty("clientId").GetString());
+        string pending = await ApproveAsync(allScopes);
+        using HttpResponseMessage revoked = await user.WriteAsync(HttpMethod.Delete, grants + "/" + clientId);
+        Assert.Equal(HttpStatusCode.NoContent, revoked.StatusCode);
+        using HttpResponseMessage revokedAccess = await ResourceAsync(limited.AccessToken, api + "me");
+        using HttpResponseMessage revokedRefresh = await RefreshAsync(limited.RefreshToken);
+        using HttpResponseMessage revokedCode = await ExchangeAsync(pending, verifier);
+        Assert.Equal(HttpStatusCode.Unauthorized, revokedAccess.StatusCode);
+        Assert.Equal(HttpStatusCode.BadRequest, revokedRefresh.StatusCode);
+        Assert.Equal(HttpStatusCode.BadRequest, revokedCode.StatusCode);
+
+        using HttpResponseMessage issuedBeforeDisable = await ExchangeAsync(await ApproveAsync("identity"), verifier);
+        issuedBeforeDisable.EnsureSuccessStatusCode();
+        var disabledCredential = (await issuedBeforeDisable.Content.ReadFromJsonAsync<DesktopTokenResponse>())!;
+        using HttpResponseMessage disabled = await admin.WriteAsync(HttpMethod.Post, management + "/" + clientId + "/disable");
+        Assert.Equal(HttpStatusCode.NoContent, disabled.StatusCode);
+        using HttpResponseMessage disabledAccess = await ResourceAsync(disabledCredential.AccessToken, api + "me");
+        using HttpResponseMessage disabledRefresh = await RefreshAsync(disabledCredential.RefreshToken);
+        using HttpResponseMessage disabledStart = await desktop.GetAsync(AuthorizePath("identity", redirectUri));
+        Assert.Equal(HttpStatusCode.Unauthorized, disabledAccess.StatusCode);
+        Assert.Equal(HttpStatusCode.BadRequest, disabledRefresh.StatusCode);
+        Assert.Equal(HttpStatusCode.BadRequest, disabledStart.StatusCode);
+    }
+
     private static async Task<Dictionary<string, Microsoft.Extensions.Primitives.StringValues>> GetGithubQueryAsync(HttpResponseMessage response)
     {
         response.EnsureSuccessStatusCode();
@@ -1033,7 +1252,8 @@ public sealed class WebPortalHttpTests
     }
 
     private static async Task<WebApplication> CreateServerAsync(ExportTestEnvironment environment, GithubHandler? github = null,
-        IAccountRecoveryMailer? recoveryMailer = null, (ProfileMailer Mailer, WebAccountRedisNamespace Redis)? profile = null)
+        IAccountRecoveryMailer? recoveryMailer = null, (ProfileMailer Mailer, WebAccountRedisNamespace Redis)? profile = null,
+        string? desktopRedisPrefix = null)
     {
         WebApplicationBuilder builder = WebApplication.CreateBuilder();
         builder.WebHost.UseTestServer();
@@ -1054,6 +1274,12 @@ public sealed class WebPortalHttpTests
         services.AddIdentityCore<HutaoUser>().AddEntityFrameworkStores<AppDbContext>();
         services.AddAuthentication("Bearer").AddJwtBearer();
         services.AddWebPortal();
+        services.AddScoped<DesktopTokenService>();
+        services.AddSingleton(provider => desktopRedisPrefix is null
+            ? new DesktopFlowStore(provider.GetRequiredService<RedisWebPortalStore>())
+            : new DesktopFlowStore(provider.GetRequiredService<RedisWebPortalStore>(), desktopRedisPrefix));
+        services.AddScoped<GachaLogService>();
+        services.AddMemoryCache();
         services.AddSingleton<IWebPortalStore, MemoryWebPortalStore>();
         services.AddClientUserAgentManagement(environment.Options.ClientUserAgentAdmin);
         services.AddCors();

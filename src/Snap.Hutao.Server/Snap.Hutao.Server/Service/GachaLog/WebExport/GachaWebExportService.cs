@@ -2,8 +2,8 @@
 // Licensed under the MIT license.
 
 using Snap.Hutao.Server.Model.Context;
-using Snap.Hutao.Server.Model.Entity.GachaLog;
 using Snap.Hutao.Server.Model.Entity.Passport;
+using Snap.Hutao.Server.Model.GachaLog;
 using Snap.Hutao.Server.Model.GachaLog.WebExport;
 using Snap.Hutao.Server.Model.Metadata;
 using Snap.Hutao.Server.Model.Response;
@@ -134,8 +134,8 @@ public sealed class GachaWebExportService
 
     public async Task<WebGachaRecordPage?> GetRecordsAsync(ExportIdentity identity, string uid, long? beforeId, CancellationToken cancellationToken)
     {
-        IQueryable<EntityGachaItem> archive = QueryItems(identity).Where(item => item.Uid == uid);
-        IQueryable<EntityGachaItem> page = beforeId is long cursor ? archive.Where(item => item.Id < cursor) : archive;
+        IQueryable<GachaBackupItem> archive = QueryItems(identity).Where(item => item.Uid == uid);
+        IQueryable<GachaBackupItem> page = beforeId is long cursor ? archive.Where(item => item.Id < cursor) : archive;
         var items = await page
             .OrderByDescending(item => item.Id)
             .Select(item => new { item.Id, item.ItemId, item.GachaType, item.QueryType, item.Time })
@@ -169,7 +169,7 @@ public sealed class GachaWebExportService
         }
 
         string[] selected = uids.Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal).ToArray();
-        List<EntityGachaItem> items = await QueryItems(identity)
+        List<GachaBackupItem> items = await QueryItems(identity)
             .Where(item => selected.Contains(item.Uid))
             .OrderBy(item => item.Uid)
             .ThenBy(item => item.Id)
@@ -180,8 +180,7 @@ public sealed class GachaWebExportService
             throw new WebExportException(403, ReturnCode.InvalidQueryString, "所选 UID 不属于此账号，或记录已不存在，请刷新列表后重试。");
         }
 
-        if (items.Any(item => item.Id <= 0 || item.ItemId <= 0 || !Enum.IsDefined(item.GachaType)
-            || !Enum.IsDefined(item.QueryType) || item.QueryType == GachaConfigType.SpeicalActivityAvatar))
+        if (items.Any(item => !CanExportRecord(item.Id, item.ItemId, item.GachaType, item.QueryType)))
         {
             throw new WebExportException(422, ReturnCode.InvalidGachaLogItems, "所选记录包含无法转换为 UIGF 的数据，请联系管理员。");
         }
@@ -216,6 +215,12 @@ public sealed class GachaWebExportService
         }
     }
 
+    internal static bool CanExportRecord(long id, int itemId, GachaConfigType gachaType, GachaConfigType queryType)
+    {
+        return id > 0 && itemId > 0 && Enum.IsDefined(gachaType)
+            && Enum.IsDefined(queryType) && queryType != GachaConfigType.SpeicalActivityAvatar;
+    }
+
     private static WebExportException Unauthorized()
     {
         return new(401, ReturnCode.LoginFail, "导出验证已失效，请重新验证邮箱。");
@@ -243,8 +248,9 @@ public sealed class GachaWebExportService
         return context.Users.AsNoTracking().AnyAsync(user => user.Id == identity.UserId && user.NormalizedUserName == identity.NormalizedUserName, cancellationToken);
     }
 
-    private IQueryable<EntityGachaItem> QueryItems(ExportIdentity identity)
+    private IQueryable<GachaBackupItem> QueryItems(ExportIdentity identity)
     {
-        return context.GachaItems.AsNoTracking().Where(item => item.UserId == identity.UserId && item.User.NormalizedUserName == identity.NormalizedUserName);
+        return GachaLogService.QueryBackups(context, identity.UserId)
+            .Where(_ => context.Users.Any(user => user.Id == identity.UserId && user.NormalizedUserName == identity.NormalizedUserName));
     }
 }
