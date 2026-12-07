@@ -9,6 +9,7 @@ using Microsoft.AspNetCore.HttpOverrides;
 using Snap.Hutao.Server.Model.Entity.Passport;
 using Snap.Hutao.Server.Option;
 using Snap.Hutao.Server.Service.ClientUserAgent;
+using Snap.Hutao.Server.Service.DesktopAuth;
 using System.Net;
 using System.Security.Claims;
 using System.Security.Cryptography;
@@ -117,6 +118,8 @@ public static class WebPortalAuthentication
         {
             PathString path = context.Request.Path;
             if (!path.StartsWithSegments(ApiPath, StringComparison.OrdinalIgnoreCase)
+                && !path.StartsWithSegments(DesktopProtocol.ApiPath, StringComparison.OrdinalIgnoreCase)
+                && !path.Equals(DesktopProtocol.PagePath, StringComparison.OrdinalIgnoreCase)
                 && !path.StartsWithSegments(ClientUserAgentAdminAuthentication.ApiPath, StringComparison.OrdinalIgnoreCase)
                 && !(path.Equals("/OAuth/Callback/GitHub", StringComparison.OrdinalIgnoreCase)
                     && WebPortalSignIn.IsWebState(context.Request.Query["state"])))

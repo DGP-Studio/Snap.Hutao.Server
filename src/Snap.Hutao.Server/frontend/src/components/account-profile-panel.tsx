@@ -15,6 +15,7 @@ import { useAccountCode } from '@/lib/account-code';
 import { errorKey, portalJson, web } from '@/lib/portal';
 import { CodeInput, PasswordInputs, SendCodeButton } from './account-code-field';
 import { PageHeading } from './account-frame';
+import { DesktopGrantPanel } from './desktop-applications';
 import { ActionProgress, PortalErrorNotice, SuccessNotice } from './portal-feedback';
 
 const endpoint = web + '/account/profile';
@@ -177,6 +178,7 @@ export function AccountProfilePanel() {
         <EmailChangeForm />
         <PasswordChangeForm hasPassword={profile.hasPassword} />
       </div>
+      <DesktopGrantPanel />
     </>}
   </>;
 }

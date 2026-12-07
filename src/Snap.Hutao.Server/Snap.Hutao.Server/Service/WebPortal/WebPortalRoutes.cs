@@ -1,6 +1,8 @@
 // Copyright (c) DGP Studio. All rights reserved.
 // Licensed under the MIT license.
 
+using Snap.Hutao.Server.Service.DesktopAuth;
+
 namespace Snap.Hutao.Server.Service.WebPortal;
 
 public static class WebPortalRoutes
@@ -16,6 +18,7 @@ public static class WebPortalRoutes
         "account/maintenance/turnstile/",
         "account/maintenance/users/",
         "account/maintenance/user-activity/",
+        "account/maintenance/desktop-applications/",
     }.ToFrozenSet(StringComparer.Ordinal);
 
     public static string GetDestination(string? returnTo)
@@ -28,6 +31,13 @@ public static class WebPortalRoutes
         else if (destination?.StartsWith("/en/", StringComparison.Ordinal) == true)
         {
             destination = destination["/en".Length..];
+        }
+
+        const string desktopRequest = DesktopProtocol.PagePath + "?request=";
+        if (destination?.StartsWith(desktopRequest, StringComparison.Ordinal) == true
+            && DesktopProtocol.IsHandle(destination[desktopRequest.Length..]))
+        {
+            return destination;
         }
 
         return destination is not null && destination.StartsWith("/", StringComparison.Ordinal)

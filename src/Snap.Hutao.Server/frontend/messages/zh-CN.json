@@ -90,6 +90,7 @@
     "passwordChanged": "密码已更新，请用新密码登录。"
   },
   "account": {
+    "desktopApps": "桌面应用",
     "profile": "个人中心",
     "users": "用户管理",
     "userActivity": "用户活动",
@@ -112,6 +113,38 @@
     "unlicensed": "尚未获得许可",
     "turnstile": "Turnstile 验证",
     "adminTools": "维护者工具"
+  },
+  "desktopApps": {
+    "identity": "识别你的胡桃通行证",
+    "gachaRead": "读取云端祈愿记录",
+    "gachaUpload": "上传祈愿记录",
+    "authorize": "授权桌面应用",
+    "authorizeTitle": "授权「{name}」",
+    "publisher": "发布者",
+    "permissions": "权限",
+    "approve": "授权",
+    "switchAccount": "切换账号",
+    "authorizedApps": "已授权的桌面应用",
+    "noGrants": "当前没有生效的桌面应用授权。",
+    "revoke": "撤销授权",
+    "revokeTitle": "撤销「{name}」的授权？",
+    "revokeDetail": "此应用将立即失去对你账号的访问权限。",
+    "revoked": "已撤销应用授权。",
+    "adminTitle": "桌面应用",
+    "registerTitle": "登记已审核的应用",
+    "name": "应用名称",
+    "projectUrl": "项目主页",
+    "redirectUri": "本机回调地址",
+    "redirectHelp": "使用 127.0.0.1 或 [::1] 和固定路径，应用发起登录时会指定端口。",
+    "register": "登记应用",
+    "registeredId": "客户端 ID",
+    "registeredApps": "已登记的应用",
+    "noApplications": "尚未登记应用。",
+    "disable": "停用",
+    "disableTitle": "停用「{name}」？",
+    "disableDetail": "此应用将立即失去对所有用户账号的访问权限。",
+    "disabled": "已停用",
+    "account": "Signed in as"
   },
   "benefitGrants": {
     "title": "发放服务时长",
@@ -342,6 +375,8 @@
     "signIn": "登录"
   },
   "errors": {
+    "desktopRequestExpired": "授权请求已失效或应用已停用。请回到桌面应用重新发起。",
+    "desktopAccountChanged": "当前登录账号已变更。请刷新页面并核对账号后再授权。",
     "grantOperationConflict": "此发放编号已用于其他操作。请核对后再发起新的发放。",
     "invalidAccountCode": "验证码错误、已过期或已使用，请核对验证码或重新获取。",
     "emailUnavailable": "请填写另一个可用的邮箱地址。",

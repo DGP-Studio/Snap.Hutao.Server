@@ -12,7 +12,10 @@ export const accountPaths = {
   turnstile: 'account/maintenance/turnstile/',
   users: 'account/maintenance/users/',
   userActivity: 'account/maintenance/user-activity/',
+  desktopApps: 'account/maintenance/desktop-applications/',
 } as const;
+
+export const desktopConsentPath = '/desktop-authorize/';
 
 export function localPath(page = '') {
   return page ? '/' + page.replace(/^\/+/, '') : '/';
@@ -20,6 +23,8 @@ export function localPath(page = '') {
 
 export function accountDestination(value?: string | null) {
   const destination = value?.replace(/^\/(?:zh-CN|en)(?=\/|$)/i, '') ?? null;
+  const consent = desktopConsentPath + '?request=';
+  if (destination?.startsWith(consent) && /^[A-Za-z0-9_-]{43}$/.test(destination.slice(consent.length))) return destination;
   return Object.values(accountPaths).map((page) => localPath(page))
     .find((path) => path === destination) ?? localPath(accountPaths.overview);
 }

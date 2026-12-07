@@ -101,6 +101,12 @@ public sealed class AppDbContext : IdentityDbContext<HutaoUser, IdentityRole<int
     public DbSet<AccountManagementAudit> AccountManagementAudits { get; set; } = default!;
 
     public DbSet<BenefitGrant> BenefitGrants { get; set; } = default!;
+
+    public DbSet<DesktopApplication> DesktopApplications { get; set; } = default!;
+
+    public DbSet<DesktopGrant> DesktopGrants { get; set; } = default!;
+
+    public DbSet<DesktopToken> DesktopTokens { get; set; } = default!;
     #endregion
 
     internal Task LockAccountAsync(int userId)

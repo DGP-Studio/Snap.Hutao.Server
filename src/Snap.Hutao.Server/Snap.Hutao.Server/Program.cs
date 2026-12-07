@@ -21,6 +21,7 @@ using Snap.Hutao.Server.Service.Afdian;
 using Snap.Hutao.Server.Service.Announcement;
 using Snap.Hutao.Server.Service.Authorization;
 using Snap.Hutao.Server.Service.ClientUserAgent;
+using Snap.Hutao.Server.Service.DesktopAuth;
 using Snap.Hutao.Server.Service.Discord;
 using Snap.Hutao.Server.Service.Distribution;
 using Snap.Hutao.Server.Service.Expire;
@@ -104,6 +105,7 @@ public static class Program
             .AddQuartz(config =>
             {
                 config.ScheduleJob<GachaLogStatisticsRefreshJob>(t => t.StartNow().WithCronSchedule("0 30 */1 * * ?"));
+                config.ScheduleJob<DesktopAuthorizationCleanupJob>(t => t.WithCronSchedule("0 25 3 * * ?"));
                 config.ScheduleJob<LegacyStatisticsRefreshJob>(t => t.StartNow().WithCronSchedule("0 5 */1 * * ?"));
                 config.ScheduleJob<SpiralAbyssRecordCleanJob>(t => t.StartNow().WithCronSchedule("0 0 4 16 * ?"));
                 config.ScheduleJob<RoleCombatStatisticsRefreshJob>(t => t.StartNow().WithCronSchedule("0 10 */1 * * ?"));
@@ -143,6 +145,7 @@ public static class Program
                 options.SwaggerDoc("SpiralAbyss", new() { Version = "1.0", Title = "深渊统计", Description = "深渊统计数据" });
                 options.SwaggerDoc("RoleCombat", new() { Version = "1.0", Title = "剧演统计", Description = "幻想真境剧诗" });
                 options.SwaggerDoc("Passport", new() { Version = "1.0", Title = "胡桃通行证", Description = "胡桃通行证" });
+                options.SwaggerDoc("DesktopAuthorization", new() { Version = "1.0", Title = "第三方桌面授权", Description = "网页登录、令牌续期和已授权的祈愿接口" });
                 options.SwaggerDoc("GachaLog", new() { Version = "1.0", Title = "祈愿记录", Description = "账户祈愿记录管理" });
                 options.SwaggerDoc("Distribution", new() { Version = "1.0", Title = "分发管理", Description = "胡桃分发管理" });
                 options.SwaggerDoc("Services", new() { Version = "1.0", Title = "服务管理", Description = "维护专用管理接口，调用需要维护权限" });
@@ -153,7 +156,7 @@ public static class Program
                 // 添加JWT Bearer认证支持
                 options.AddSecurityDefinition("Bearer", new OpenApiSecurityScheme
                 {
-                    Description = "JWT Authorization header using the Bearer scheme. Example: \"Authorization: Bearer {token}\"",
+                    Description = "Authorization header using the Bearer scheme. Example: \"Authorization: Bearer {token}\"",
                     Name = "Authorization",
                     In = ParameterLocation.Header,
                     Type = SecuritySchemeType.ApiKey,
@@ -195,6 +198,18 @@ public static class Program
             .AddAuthentication(JwtBearerDefaults.AuthenticationScheme)
             .AddJwtBearer(JwtBearerDefaults.AuthenticationScheme, options =>
             {
+                options.Events.OnMessageReceived = context =>
+                {
+                    string header = context.Request.Headers.Authorization.ToString();
+                    if (context.Request.Path.StartsWithSegments(DesktopProtocol.ApiPath, StringComparison.OrdinalIgnoreCase)
+                        || header.StartsWith("Bearer " + DesktopProtocol.AccessPrefix, StringComparison.OrdinalIgnoreCase)
+                        || header.StartsWith("Bearer " + DesktopProtocol.RefreshPrefix, StringComparison.OrdinalIgnoreCase))
+                    {
+                        context.NoResult();
+                    }
+
+                    return Task.CompletedTask;
+                };
                 options.TokenValidationParameters = new()
                 {
                     ValidateIssuerSigningKey = true,
@@ -210,6 +225,8 @@ public static class Program
 
         services.AddClientUserAgentManagement(appOptions.ClientUserAgentAdmin);
         services.AddWebPortal();
+        services.AddScoped<DesktopTokenService>();
+        services.AddSingleton<DesktopFlowStore>();
         services.AddScoped<AccountManagementService>();
         services.AddScoped<BenefitGrantService>();
         services.AddScoped<AccountEmailRecoveryService>();
@@ -336,6 +353,7 @@ public static class Program
             option.SwaggerEndpoint("/swagger/SpiralAbyss/swagger.json", "深渊统计");
             option.SwaggerEndpoint("/swagger/RoleCombat/swagger.json", "剧演统计");
             option.SwaggerEndpoint("/swagger/Passport/swagger.json", "胡桃通行证");
+            option.SwaggerEndpoint("/swagger/DesktopAuthorization/swagger.json", "第三方桌面授权");
             option.SwaggerEndpoint("/swagger/GachaLog/swagger.json", "祈愿记录");
             option.SwaggerEndpoint("/swagger/Distribution/swagger.json", "分发管理");
             option.SwaggerEndpoint("/swagger/Redeem/swagger.json", "兑换码");

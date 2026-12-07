@@ -1,6 +1,7 @@
 ﻿// Copyright (c) DGP Studio. All rights reserved.
 // Licensed under the MIT license.
 
+using Microsoft.EntityFrameworkCore.Storage;
 using Snap.Hutao.Server.Extension;
 using Snap.Hutao.Server.Model.Context;
 using Snap.Hutao.Server.Model.Entity.GachaLog;
@@ -127,28 +128,7 @@ public sealed class GachaLogService
 
     public async ValueTask<GachaLogSaveResult> SaveGachaItemsAsync(int userId, string uid, List<SimpleGachaItem> gachaItems)
     {
-        if (await appDbContext.GachaItems.Where(i => i.UserId == userId && i.Uid != uid).Select(i => i.Uid).Distinct().CountAsync().ConfigureAwait(false) >= UidPerUserLimit)
-        {
-            return new(GachaLogSaveResultKind.UidPerUserLimitExceeded);
-        }
-
-        if (!ValidateGachaItems(gachaItems))
-        {
-            return new(GachaLogSaveResultKind.InvalidGachaItemDetected);
-        }
-
-        try
-        {
-            List<EntityGachaItem> entities = [];
-            AppendModelsToEntities(gachaItems, entities, userId, uid, true);
-            int count = await appDbContext.GachaItems.AddRangeAndSaveAsync(entities).ConfigureAwait(false);
-
-            return new(GachaLogSaveResultKind.Ok, count);
-        }
-        catch
-        {
-            return new(GachaLogSaveResultKind.DatebaseOperationFailed);
-        }
+        return await SaveGachaItemsCoreAsync(userId, uid, gachaItems, isTrusted: true).ConfigureAwait(false);
     }
 
     public async ValueTask<int> DeleteGachaItemsAsync(int userId, string uid)
@@ -180,6 +160,28 @@ public sealed class GachaLogService
 
         T? tdata = JsonSerializer.Deserialize<T>(statistics.Data);
         return memoryCache.Set(name, tdata);
+    }
+
+    internal async Task<GachaLogSaveResult> SaveDesktopGachaItemsAsync(int userId, UidAndItems request, CancellationToken cancellationToken)
+    {
+        using IDbContextTransaction transaction = await appDbContext.Database.BeginTransactionAsync(cancellationToken).ConfigureAwait(false);
+        await appDbContext.LockAccountAsync(userId).ConfigureAwait(false);
+
+        // A retry may include records already committed by this account. Preserve the stored records.
+        List<long> ids = request.Items.Select(item => item.Id).Distinct().ToList();
+        List<long> existing = await appDbContext.GachaItems.AsNoTracking()
+            .Where(item => item.UserId == userId && item.Uid == request.Uid && ids.Contains(item.Id))
+            .Select(item => item.Id)
+            .ToListAsync(cancellationToken).ConfigureAwait(false);
+        HashSet<long> seen = existing.ToHashSet();
+        List<SimpleGachaItem> pending = request.Items.Where(item => seen.Add(item.Id)).ToList();
+        GachaLogSaveResult result = await SaveGachaItemsCoreAsync(userId, request.Uid, pending, isTrusted: false).ConfigureAwait(false);
+        if (result.Kind == GachaLogSaveResultKind.Ok)
+        {
+            await transaction.CommitAsync(cancellationToken).ConfigureAwait(false);
+        }
+
+        return result;
     }
 
     private static void AppendEntitiesToModels(List<EntityGachaItem> entities, List<SimpleGachaItem> models)
@@ -230,5 +232,31 @@ public sealed class GachaLogService
         }
 
         return true;
+    }
+
+    private async ValueTask<GachaLogSaveResult> SaveGachaItemsCoreAsync(int userId, string uid, List<SimpleGachaItem> gachaItems, bool isTrusted)
+    {
+        if (await appDbContext.GachaItems.Where(i => i.UserId == userId && i.Uid != uid).Select(i => i.Uid).Distinct().CountAsync().ConfigureAwait(false) >= UidPerUserLimit)
+        {
+            return new(GachaLogSaveResultKind.UidPerUserLimitExceeded);
+        }
+
+        if (!ValidateGachaItems(gachaItems))
+        {
+            return new(GachaLogSaveResultKind.InvalidGachaItemDetected);
+        }
+
+        try
+        {
+            List<EntityGachaItem> entities = [];
+            AppendModelsToEntities(gachaItems, entities, userId, uid, isTrusted);
+            int count = await appDbContext.GachaItems.AddRangeAndSaveAsync(entities).ConfigureAwait(false);
+
+            return new(GachaLogSaveResultKind.Ok, count);
+        }
+        catch
+        {
+            return new(GachaLogSaveResultKind.DatebaseOperationFailed);
+        }
     }
 }

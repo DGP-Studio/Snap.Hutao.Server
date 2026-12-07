@@ -34,6 +34,11 @@ public sealed class ValidateGachaLogPermission : IAsyncActionFilter
         ActionExecutedContext result = await next().ConfigureAwait(false);
     }
 
+    internal static bool CanUpload(HutaoUser user)
+    {
+        return user.IsLicensedDeveloper || user.GachaLogExpireAt > DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+    }
+
     private async Task<bool> CanUseGachaLogServiceAsync(int userId)
     {
         HutaoUser? user = await appDbContext.Users
@@ -41,11 +46,6 @@ public sealed class ValidateGachaLogPermission : IAsyncActionFilter
             .SingleOrDefaultAsync(user => user.Id == userId)
             .ConfigureAwait(false);
 
-        if (user is null)
-        {
-            return false;
-        }
-
-        return user.IsLicensedDeveloper || user.GachaLogExpireAt > DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+        return user is not null && CanUpload(user);
     }
 }

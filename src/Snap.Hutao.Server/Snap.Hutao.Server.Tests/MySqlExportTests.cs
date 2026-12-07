@@ -53,7 +53,7 @@ public sealed class MySqlExportTests
             Assert.Equal(expiry, issued.Grant?.ExpiresAt);
 
             await context.GetService<IMigrator>().MigrateAsync(previous);
-            Assert.Equal(["20261206153125_AddWebAccountManagement", "20261207000000_AddBenefitGrants"],
+            Assert.Equal(["20261206153125_AddWebAccountManagement", "20261207000000_AddBenefitGrants", "20261207163608_AddDesktopApplicationAuthorization"],
                 await context.Database.GetPendingMigrationsAsync());
             await context.Database.MigrateAsync();
             Assert.Empty(await context.Database.GetPendingMigrationsAsync());

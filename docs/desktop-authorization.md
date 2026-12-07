@@ -1,0 +1,93 @@
+# 胡桃通行证桌面授权
+
+桌面应用通过系统浏览器登录胡桃云，通过本机 HTTP 环回接收一次性授权码，再通过 HTTPS 换取可续期的访问凭据。用户可以使用通行证密码或已绑定的 GitHub 登录，并在胡桃云确认账号、应用和权限。
+
+## 登记应用
+
+将应用名称、发布者、项目主页、环回地址和所需权限提交给胡桃云维护者。审核通过后，维护者在「维护者工具 → 桌面应用」登记并提供公开的 `client_id`。桌面应用使用 PKCE，无需打包客户端密钥。
+
+回调登记为 `http://127.0.0.1/hutao/callback` 或 `http://[::1]/hutao/callback` 这样的固定地址。登记时省略端口，在每次发起登录时填入已成功绑定的本机端口。回调路径和环回 IP 必须与登记一致。
+
+| 权限 | 可调用的功能 |
+| --- | --- |
+| `identity` | 获取当前用户在本应用中的稳定标识 |
+| `gacha.read` | 查询当前用户的祈愿备份并分页读取 |
+| `gacha.upload` | 为当前用户上传祈愿记录。服务端同时验证账号权益 |
+
+## 发起授权与换取令牌
+
+接口以下统一使用胡桃云站点的 HTTPS 地址，只有回到客户端的最后一跳使用 HTTP 环回。
+
+1. 只监听环回接口，使用系统分配的空闲端口。生成至少 128 位随机 `state` 和 43 至 128 个字符的 PKCE `code_verifier`，保存在当前登录操作中。对 verifier 计算 SHA-256，再进行无填充的 Base64URL 编码，得到 `code_challenge`。
+2. 用系统浏览器打开 `GET /api/desktop-auth/authorize`，按下表发送查询参数。对每个值做查询字符串编码。
+3. 核对回调中的 `state`。成功返回 `code`，用户取消时返回 `error=access_denied`。等待超时或浏览器被关闭时，结束本地监听并允许用户重新发起。
+4. 使用 `POST /api/desktop-auth/token` 和 `application/x-www-form-urlencoded` 提交 `grant_type=authorization_code`、`client_id`、原始 `redirect_uri`、`code`、`code_verifier`。授权码签发后两分钟内可使用一次。HTTPS 响应返回 `access_token`、`refresh_token`、`token_type`、`expires_in`（秒）和实际取得的 `scope`。
+
+| 授权参数 | 值 |
+| --- | --- |
+| `response_type` | `code` |
+| `client_id` | 维护者提供的客户端 ID |
+| `redirect_uri` | 当次完整环回 URL，例如 `http://127.0.0.1:49152/hutao/callback` |
+| `scope` | 空格分隔的所需权限，例如 `identity gacha.read gacha.upload` |
+| `state` | 22 至 128 个 Base64URL 字符。示例对 32 个随机字节做 Base64URL 编码 |
+| `code_challenge_method` | `S256` |
+| `code_challenge` | 由当前 verifier 计算的 PKCE challenge |
+
+[原生应用的环回回调和 PKCE](https://www.rfc-editor.org/rfc/rfc8252.html#section-7.3)
+
+## 同步祈愿记录
+
+将访问凭据放在 `Authorization: Bearer <access_token>`。第三方资源接口位于 `/api/desktop-auth` 下。
+
+| 请求 | 权限 | 结果 |
+| --- | --- | --- |
+| `GET /me` | `identity` | `sub` 是用户在同一个 `client_id` 下的稳定标识，可用作客户端的账号键 |
+| `GET /gacha/entries` | `gacha.read` | 当前账号的 `Uid`、`ItemCount` 与 `Excluded` |
+| `GET /gacha/records/{uid}` | `gacha.read` | 最多 1,000 条，按记录 ID 降序。若返回 `NextBeforeId`，作为下一次查询的 `beforeId` |
+| `POST /gacha/records` | `gacha.upload` | 提交一个 UID 和 1 至 5,000 条记录，返回本次新增的 `saveCount` |
+
+云服务到期后，应用仍可读取用户保留的备份。上传沿用祈愿云权益、UID 数量及数据校验。同一账号对已保存记录 ID 的重试保留已存记录。分页、比较或保存 ID 时使用十进制字符串或 64 位整数，避免 JavaScript `number` 精度丢失。
+
+上传请求示例中的记录仅演示字段格式。
+
+```json
+{
+  "Uid": "100000003",
+  "Items": [
+    {
+      "Id": "9007199254740997",
+      "GachaType": 301,
+      "QueryType": 301,
+      "ItemId": 10000002,
+      "Time": "2026-12-07T12:00:00+08:00"
+    }
+  ]
+}
+```
+
+## 持续登录与错误处理
+
+- 访问令牌有效期最多 10 分钟。在到期前，用同一个 HTTPS 表单端点提交 `grant_type=refresh_token`、`client_id` 和当前 `refresh_token`。每次续期成功后，立即保存新刷新令牌。对同一授权串行续期，并使用操作系统的安全凭据存储。
+- 刷新令牌空闲有效期为 30 天，单次授权最长 90 天。检测到已轮换的刷新令牌再次使用时，服务端撤销该次授权。如果刷新结果丢失，请让用户重新发起登录，以免再次提交已经消费的凭据。
+- `invalid_grant` 表示授权码或刷新令牌不可用。检查当次地址和 PKCE 参数，或重新授权。资源接口返回 `401 invalid_token` 时检查是否到期或撤销。刷新也失败时重新授权。
+- `403 insufficient_scope` 表示权限缺失，`403 gacha_upload_unavailable` 表示当前账号没有上传权益。其他常见错误包括 `404`（当前账号没有指定 UID 的备份）、`409 uid_limit`、`429`（按 `Retry-After` 等待）和 `503`（稍后重试）。
+- 用户可在「个人中心 → 已授权的桌面应用」撤销应用。维护者可在后台停用应用。撤销或停用完成后，服务端拒绝下一次换码、续期和访问请求。
+
+## 运行 Windows 示例
+
+使用 .NET 11 SDK。请为示例登记 `http://127.0.0.1/hutao/callback`，授予上表中的三项权限，并使用隔离测试账号。示例通过 Windows DPAPI 保存凭据，使用真实的临时环回端口和默认浏览器。
+
+```powershell
+$hutaoClientId = '替换为维护者发放的客户端 ID'
+dotnet run --project samples/DesktopAuthorization -- https://hutao.example $hutaoClientId sign-in
+dotnet run --project samples/DesktopAuthorization -- https://hutao.example $hutaoClientId me
+dotnet run --project samples/DesktopAuthorization -- https://hutao.example $hutaoClientId entries
+dotnet run --project samples/DesktopAuthorization -- https://hutao.example $hutaoClientId read 100000003
+dotnet run --project samples/DesktopAuthorization -- https://hutao.example $hutaoClientId upload wishes.json
+```
+
+执行 `read` 会将记录逐条输出为 JSON 行，`upload` 接受上一节的 JSON 结构。示例需要系统信任胡桃云站点的 HTTPS 证书。
+
+## 部署
+
+在各服务实例应用 `AddDesktopApplicationAuthorization` 迁移后开放接入。沿用胡桃云的 HTTPS、可信代理、Data Protection 和 Redis 配置。入口与应用日志应避开桌面授权请求查询、凭据和祈愿请求正文。回滚该迁移会删除桌面应用登记、授权及令牌。

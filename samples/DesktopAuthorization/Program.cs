@@ -1,0 +1,228 @@
+// Copyright (c) DGP Studio. All rights reserved.
+// Licensed under the MIT license.
+
+using Microsoft.AspNetCore.DataProtection;
+using Microsoft.AspNetCore.WebUtilities;
+using System.Diagnostics;
+using System.Net;
+using System.Net.Http.Headers;
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.Json;
+
+if (!OperatingSystem.IsWindows())
+{
+    Console.Error.WriteLine("This sample uses Windows DPAPI to store credentials.");
+    return 1;
+}
+
+if (args.Length is < 3 or > 4 || !Uri.TryCreate(args[0], UriKind.Absolute, out Uri? origin)
+    || origin.Scheme != Uri.UriSchemeHttps || origin.AbsolutePath != "/" || origin.Query.Length != 0
+    || origin.Fragment.Length != 0 || origin.UserInfo.Length != 0 || !Guid.TryParse(args[1], out Guid applicationId))
+{
+    Console.Error.WriteLine("Usage: DesktopAuthorization https://hutao.example <client-id> sign-in|me|entries|read <uid>|upload <file>");
+    return 1;
+}
+
+const string Api = "/api/desktop-auth/";
+const string CallbackPath = "/hutao/callback";
+using HttpClient http = new(new HttpClientHandler { AllowAutoRedirect = false, UseCookies = false }) { BaseAddress = origin };
+string clientId = applicationId.ToString("D");
+string storageDirectory = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "HutaoDesktopAuthorizationSample");
+Directory.CreateDirectory(storageDirectory);
+string storageKey = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(origin.AbsoluteUri + clientId)));
+string sessionPath = Path.Combine(storageDirectory, storageKey + ".json");
+IDataProtector protector = DataProtectionProvider.Create(new DirectoryInfo(Path.Combine(storageDirectory, "keys")),
+    builder => builder.ProtectKeysWithDpapi()).CreateProtector("desktop-session", storageKey);
+
+try
+{
+    // Keep one process from rotating the same stored refresh token while another is using it.
+    using FileStream sessionLock = new(sessionPath + ".lock", FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
+    if (args[2] == "sign-in")
+    {
+        StoreSession(await SignInAsync());
+        Console.WriteLine("Authorization complete. Try 'me' or 'entries'.");
+        return 0;
+    }
+
+    StoredSession session = await GetSessionAsync();
+    http.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", session.AccessToken);
+    switch (args[2])
+    {
+        case "me":
+            await PrintAsync("me");
+            break;
+        case "entries":
+            await PrintAsync("gacha/entries");
+            break;
+        case "read" when args.Length == 4:
+            await ReadArchiveAsync(args[3]);
+            break;
+        case "upload" when args.Length == 4:
+            using (Stream input = File.OpenRead(args[3]))
+            using (StreamContent body = new(input))
+            {
+                body.Headers.ContentType = new MediaTypeHeaderValue("application/json");
+                using HttpResponseMessage response = await http.PostAsync(Api + "gacha/records", body);
+                response.EnsureSuccessStatusCode();
+                Console.WriteLine(await response.Content.ReadAsStringAsync());
+            }
+
+            break;
+        default:
+            Console.Error.WriteLine("Use sign-in, me, entries, read <uid>, or upload <file>.");
+            return 1;
+    }
+
+    return 0;
+}
+catch (Exception error) when (error is HttpRequestException or InvalidOperationException or IOException or CryptographicException
+    or TimeoutException or System.ComponentModel.Win32Exception)
+{
+    Console.Error.WriteLine(error.Message);
+    return 1;
+}
+
+async Task<TokenReply> SignInAsync()
+{
+    string state = WebEncoders.Base64UrlEncode(RandomNumberGenerator.GetBytes(32));
+    string verifier = WebEncoders.Base64UrlEncode(RandomNumberGenerator.GetBytes(32));
+    string challenge = WebEncoders.Base64UrlEncode(SHA256.HashData(Encoding.ASCII.GetBytes(verifier)));
+    TaskCompletionSource<string?> completed = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+    WebApplicationBuilder builder = WebApplication.CreateSlimBuilder();
+    builder.Logging.ClearProviders();
+    builder.WebHost.ConfigureKestrel(options => options.Listen(IPAddress.Loopback, 0));
+    await using WebApplication listener = builder.Build();
+    listener.MapGet(CallbackPath, (HttpContext context) =>
+    {
+        context.Response.Headers.CacheControl = "no-store";
+        context.Response.Headers["Referrer-Policy"] = "no-referrer";
+        var parameters = context.Request.Query;
+        if (parameters["state"].Count != 1 || !string.Equals(parameters["state"], state, StringComparison.Ordinal))
+        {
+            return Results.BadRequest("This callback does not match the current sign-in.");
+        }
+
+        if (parameters["error"] == "access_denied")
+        {
+            completed.TrySetResult(null);
+            return Results.Text("Authorization cancelled. You can close this tab.");
+        }
+
+        if (parameters["code"].Count != 1 || parameters["code"].ToString().Length != 43)
+        {
+            return Results.BadRequest("No valid authorization code was received.");
+        }
+
+        completed.TrySetResult(parameters["code"].ToString());
+        return Results.Text("Authorization received. Return to the desktop application.");
+    });
+    await listener.StartAsync();
+
+    string redirectUri = listener.Urls.Single() + CallbackPath;
+    string authorize = QueryHelpers.AddQueryString(new Uri(origin, Api + "authorize").AbsoluteUri, new Dictionary<string, string?>
+    {
+        ["response_type"] = "code",
+        ["client_id"] = clientId,
+        ["redirect_uri"] = redirectUri,
+        ["scope"] = "identity gacha.read gacha.upload",
+        ["state"] = state,
+        ["code_challenge"] = challenge,
+        ["code_challenge_method"] = "S256",
+    });
+    using Process? browser = Process.Start(new ProcessStartInfo(authorize) { UseShellExecute = true });
+    Console.WriteLine("Complete authorization in your system browser.");
+
+    string? code = await completed.Task.WaitAsync(TimeSpan.FromMinutes(10));
+    await listener.StopAsync();
+    if (code is null)
+    {
+        throw new InvalidOperationException("Authorization was cancelled.");
+    }
+
+    return await PostTokenAsync(new()
+    {
+        ["grant_type"] = "authorization_code",
+        ["client_id"] = clientId,
+        ["redirect_uri"] = redirectUri,
+        ["code"] = code,
+        ["code_verifier"] = verifier,
+    });
+}
+
+async Task<StoredSession> GetSessionAsync()
+{
+    if (!File.Exists(sessionPath))
+    {
+        throw new InvalidOperationException("Run sign-in first.");
+    }
+
+    StoredSession session = JsonSerializer.Deserialize<StoredSession>(protector.Unprotect(File.ReadAllText(sessionPath)))!;
+    if (session.ExpiresAt > DateTimeOffset.UtcNow.AddSeconds(15))
+    {
+        return session;
+    }
+
+    TokenReply reply = await PostTokenAsync(new()
+    {
+        ["grant_type"] = "refresh_token",
+        ["client_id"] = clientId,
+        ["refresh_token"] = session.RefreshToken,
+    });
+    return StoreSession(reply);
+}
+
+async Task<TokenReply> PostTokenAsync(Dictionary<string, string> parameters)
+{
+    using FormUrlEncodedContent content = new(parameters);
+    using HttpResponseMessage response = await http.PostAsync(Api + "token", content);
+    if (response.StatusCode == HttpStatusCode.BadRequest)
+    {
+        throw new InvalidOperationException("The authorization has expired or is invalid. Run sign-in again.");
+    }
+
+    response.EnsureSuccessStatusCode();
+    return await response.Content.ReadFromJsonAsync<TokenReply>() ?? throw new InvalidOperationException("The token response was empty.");
+}
+
+StoredSession StoreSession(TokenReply reply)
+{
+    StoredSession session = new()
+    {
+        AccessToken = reply.AccessToken,
+        RefreshToken = reply.RefreshToken,
+        ExpiresAt = DateTimeOffset.UtcNow.AddSeconds(reply.ExpiresIn),
+    };
+    string temporary = sessionPath + ".tmp";
+    File.WriteAllText(temporary, protector.Protect(JsonSerializer.Serialize(session)));
+    File.Move(temporary, sessionPath, overwrite: true);
+    return session;
+}
+
+async Task PrintAsync(string path)
+{
+    using HttpResponseMessage response = await http.GetAsync(Api + path);
+    response.EnsureSuccessStatusCode();
+    Console.WriteLine(await response.Content.ReadAsStringAsync());
+}
+
+async Task ReadArchiveAsync(string uid)
+{
+    string path = Api + "gacha/records/" + Uri.EscapeDataString(uid);
+    string? cursor = null;
+    do
+    {
+        using HttpResponseMessage response = await http.GetAsync(cursor is null ? path : QueryHelpers.AddQueryString(path, "beforeId", cursor));
+        response.EnsureSuccessStatusCode();
+        using JsonDocument page = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+        foreach (JsonElement item in page.RootElement.GetProperty("Items").EnumerateArray())
+        {
+            Console.WriteLine(JsonSerializer.Serialize(item));
+        }
+
+        cursor = page.RootElement.TryGetProperty("NextBeforeId", out JsonElement next) ? next.GetString() : null;
+    }
+    while (cursor is not null);
+}

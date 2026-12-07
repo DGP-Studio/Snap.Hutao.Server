@@ -3,6 +3,7 @@
 
 using Sentry;
 using Snap.Hutao.Server.Service.ClientUserAgent;
+using Snap.Hutao.Server.Service.DesktopAuth;
 using Snap.Hutao.Server.Service.WebPortal;
 
 namespace Snap.Hutao.Server.Service.GachaLog.WebExport;
@@ -50,6 +51,8 @@ public static class ExportTelemetry
             || url.Contains("/OAuth/Callback/", StringComparison.OrdinalIgnoreCase)
             || url.Contains("/Redeem/Use", StringComparison.OrdinalIgnoreCase)
             || url.Contains(WebPortalAuthentication.ApiPath, StringComparison.OrdinalIgnoreCase)
+            || url.Contains(DesktopProtocol.ApiPath, StringComparison.OrdinalIgnoreCase)
+            || url.Contains(DesktopProtocol.PagePath, StringComparison.OrdinalIgnoreCase)
             || url.Contains(ClientUserAgentAdminAuthentication.ApiPath, StringComparison.OrdinalIgnoreCase);
     }
 }
