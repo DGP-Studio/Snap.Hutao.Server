@@ -174,11 +174,9 @@ function WishPoolItems({ items, metadata, limit, view }: {
       const color = item ? wishItemColor(item.name) : undefined;
       const time = format.dateTime(new Date(record.Time), dateFormat);
       const pullProgress = pulls === null ? 0 : Math.min(pulls / limit, 1);
-      const pullColorHue = Math.round(140 * (1 - Math.max(0, pullProgress - 0.4) / 0.6));
       const style: CSSProperties = {
         ...(color ? { '--wish-item-color': color } : {}),
         '--wish-pull-progress': `${pullProgress * 100}%`,
-        '--wish-pull-color': `hsl(${pullColorHue} 72% 60%)`,
       } as CSSProperties;
       return <li key={record.Id} data-rarity={item?.rarity} data-up={featured === true} data-guaranteed={guaranteed} title={`${name} · ${time}`} style={style}>
         <span className="wish-pool-item-icon">{src && <WishImage src={src} />}</span>

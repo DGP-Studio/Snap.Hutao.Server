@@ -278,7 +278,7 @@ body:has(> .account-viewport) { min-height: 0; overflow: hidden; }
 .wish-pool-item-name { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 .wish-pool-items.is-list { grid-template-columns: 1fr; gap: 4px; }
 .wish-pool-items.is-list > li { position: relative; display: flex; flex-direction: row; gap: 8px; min-height: 40px; overflow: hidden; padding-right: 8px; border: 1px solid color-mix(in srgb, var(--border) 74%, transparent); border-radius: 7px; background: transparent; }
-.wish-pool-items.is-list > li::before { position: absolute; inset: 0 auto 0 0; width: var(--wish-pull-progress, 0%); border-radius: inherit; background: var(--wish-pull-color, #48ff7a); opacity: .2; content: ''; }
+.wish-pool-items.is-list > li::before { position: absolute; inset: 0; border-radius: inherit; background: linear-gradient(to right, hsl(140 72% 60%), hsl(0 72% 60%)); clip-path: inset(0 calc(100% - var(--wish-pull-progress, 0%)) 0 0); opacity: .2; content: ''; }
 .wish-pool-items.is-list > li > span { position: relative; z-index: 1; }
 .wish-pool-items.is-list .wish-pool-item-icon { width: 34px; flex: 0 0 34px; border-radius: 6px 0 0 6px; background: transparent; }
 .wish-pool-items.is-list .wish-pool-item-count { order: 3; width: 28px; flex: 0 0 28px; text-align: center; }
