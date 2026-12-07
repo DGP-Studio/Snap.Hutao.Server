@@ -73,11 +73,30 @@ async function writeCache(key: string, value: unknown) {
 }
 
 async function readJson<T>(locale: string, file: string, cache: RequestCache): Promise<T> {
-  const response = await fetch(`${metadataOrigin}/${locale}/${file}.json`, {
-    cache, credentials: 'omit', referrerPolicy: 'no-referrer', signal: AbortSignal.timeout(12_000),
-  });
-  if (!response.ok) throw new Error('Metadata request failed');
-  return response.json() as Promise<T>;
+  for (let attempt = 0; attempt < 2; attempt += 1) {
+    let response: Response;
+    try {
+      response = await fetch(`${metadataOrigin}/${locale}/${file}.json`, {
+        cache, credentials: 'omit', referrerPolicy: 'no-referrer', signal: AbortSignal.timeout(12_000),
+      });
+    } catch (error) {
+      if (attempt === 1) throw error;
+      await new Promise((resolve) => window.setTimeout(resolve, 300));
+      continue;
+    }
+
+    if (response.ok) {
+      try {
+        return await response.json() as T;
+      } catch (error) {
+        if (attempt === 1) throw error;
+      }
+    } else if (attempt === 1 || (response.status !== 429 && response.status < 500)) {
+      throw new Error('Metadata request failed');
+    }
+    await new Promise((resolve) => window.setTimeout(resolve, 300));
+  }
+  throw new Error('Metadata request failed');
 }
 
 async function refreshManifest(locale: string) {
