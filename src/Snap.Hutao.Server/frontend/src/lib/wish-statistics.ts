@@ -26,6 +26,10 @@ export const pools = [
   { type: 500, name: 'chronicled', limit: 90 },
 ] as const;
 
+export function wishPoolType(type: number) {
+  return type === 400 ? 301 : type;
+}
+
 type FiveStar = {
   record: WishRecord;
   pulls: number | null;
@@ -133,7 +137,6 @@ export function matchWishEvents(events: readonly WishEvent[]) {
 export function summarizeWishes(records: readonly WishRecord[], metadata: WishMetadata) {
   const summaries = pools.map(createPool);
   const poolByType = new Map<number, ReturnType<typeof createPool>>(summaries.map((pool) => [pool.type, pool]));
-  poolByType.set(400, summaries[0]);
   const matchEvent = matchWishEvents(metadata.events);
 
   const history = new Map<WishEvent, EventCount>();
@@ -144,7 +147,7 @@ export function summarizeWishes(records: readonly WishRecord[], metadata: WishMe
   for (let index = records.length - 1; index >= 0; index -= 1) {
     const record = records[index];
     const item = metadata.items.get(record.ItemId);
-    const pool = poolByType.get(record.GachaType);
+    const pool = poolByType.get(wishPoolType(record.GachaType));
     const isEventWish = record.GachaType !== 100 && record.GachaType !== 200;
     const event = matchEvent(record);
     if (event) {
