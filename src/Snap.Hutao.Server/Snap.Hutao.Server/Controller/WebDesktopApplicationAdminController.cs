@@ -81,13 +81,13 @@ public sealed class WebDesktopApplicationAdminController : ControllerBase
 
     [HttpPost]
     [RequestSizeLimit(8192)]
-    [SwaggerOperation(Summary = "登记已获审核的桌面应用", Description = "提交 Name、Publisher、ProjectUrl、无端口的环回 RedirectUri 和 Scope。需要维护者会话和网页表单令牌。成功返回 clientId。")]
+    [SwaggerOperation(Summary = "登记已获审核的桌面应用", Description = "提交 Name、Publisher、ProjectUrl、环回 RedirectUri 和 Scope。登记会省略回调端口。需要维护者会话和网页表单令牌。成功返回 clientId。")]
     public async Task<IActionResult> RegisterAsync([FromBody] RegisterDesktopApplication request, CancellationToken cancellationToken)
     {
-        Guid? clientId = await applications.RegisterAsync(request, cancellationToken).ConfigureAwait(false);
+        var (clientId, error) = await applications.RegisterAsync(request, cancellationToken).ConfigureAwait(false);
         return clientId.HasValue
             ? StatusCode(StatusCodes.Status201Created, new { clientId })
-            : BadRequest(new { error = "invalidRequest" });
+            : BadRequest(new { error });
     }
 
     [HttpPost("{clientId:guid}/disable")]

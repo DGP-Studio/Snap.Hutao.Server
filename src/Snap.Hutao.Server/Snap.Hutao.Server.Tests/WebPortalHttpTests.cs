@@ -1181,6 +1181,10 @@ public sealed class WebPortalHttpTests
             });
         }
 
+        using HttpResponseMessage portless = await user.SendAsync(HttpMethod.Get, AuthorizePath("identity", "http://127.0.0.1/hutao/callback"));
+        Assert.Equal(HttpStatusCode.BadRequest, portless.StatusCode);
+        Assert.Equal("invalid_request", (await portless.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("error").GetString());
+
         using HttpResponseMessage unavailable = await user.SendAsync(HttpMethod.Get, AuthorizePath("identity", redirectUri));
         Assert.Equal(HttpStatusCode.BadRequest, unavailable.StatusCode);
         string reviewPath = management + "/requests/" + requestId + "/review";
@@ -1396,6 +1400,57 @@ public sealed class WebPortalHttpTests
         Assert.Equal(HttpStatusCode.Unauthorized, disabledAccess.StatusCode);
         Assert.Equal(HttpStatusCode.BadRequest, disabledRefresh.StatusCode);
         Assert.Equal(HttpStatusCode.BadRequest, disabledStart.StatusCode);
+    }
+
+    [Fact]
+    public async Task DesktopApplicationRegistrationNormalizesLoopbackPortsAndExplainsInvalidCallbacks()
+    {
+        const string developer = "/api/web/account/developer-applications";
+        const string maintenance = "/api/web/maintenance/desktop-applications";
+        using ExportTestEnvironment environment = new();
+        environment.Handler.Payload = LoginCaptcha;
+        await environment.Context.Users.Where(user => user.Id == 1)
+            .ExecuteUpdateAsync(setters => setters.SetProperty(user => user.IsMaintainer, true).SetProperty(user => user.IsLicensedDeveloper, true));
+
+        await using WebApplication app = await CreateServerAsync(environment);
+        using Browser browser = new(app.GetTestServer());
+        await SignInAsync(browser, Owner);
+        Guid submissionId = Guid.NewGuid();
+        var registration = new
+        {
+            Name = "Fixture application", Publisher = "Fixture publisher", ProjectUrl = "https://example.com/project",
+            RedirectUri = "http://127.0.0.1:4500/callback", Scope = "identity gacha.read gacha.upload",
+        };
+        using HttpResponseMessage submitted = await browser.WriteAsync(HttpMethod.Post, developer, new { SubmissionId = submissionId, Application = registration });
+        string submissionBody = await submitted.Content.ReadAsStringAsync();
+        Assert.True(submitted.StatusCode == HttpStatusCode.Created, submissionBody);
+        using JsonDocument accepted = JsonDocument.Parse(submissionBody);
+        Guid requestId = accepted.RootElement.GetProperty("id").GetGuid();
+
+        using HttpResponseMessage retry = await browser.WriteAsync(HttpMethod.Post, developer, new
+        {
+            SubmissionId = submissionId, Application = registration with { RedirectUri = "http://127.0.0.1/callback" },
+        });
+        Assert.Equal(HttpStatusCode.OK, retry.StatusCode);
+        Assert.Equal(requestId, (await retry.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("id").GetGuid());
+        Assert.Equal("http://127.0.0.1/callback", await environment.Context.DesktopApplicationRequests.Select(item => item.RedirectUri).SingleAsync());
+
+        using HttpResponseMessage registered = await browser.WriteAsync(HttpMethod.Post, maintenance,
+            registration with { RedirectUri = "http://[::1]:4500/callback" });
+        Assert.Equal(HttpStatusCode.Created, registered.StatusCode);
+        Assert.Equal("http://[::1]/callback", await environment.Context.DesktopApplications.Select(item => item.RedirectUri).SingleAsync());
+
+        using HttpResponseMessage invalidDeveloper = await browser.WriteAsync(HttpMethod.Post, developer, new
+        {
+            SubmissionId = Guid.NewGuid(), Application = registration with { RedirectUri = "http://127.0.0.1:65536/callback" },
+        });
+        Assert.Equal(HttpStatusCode.BadRequest, invalidDeveloper.StatusCode);
+        Assert.Equal("desktopInvalidRedirect", (await invalidDeveloper.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("error").GetString());
+
+        using HttpResponseMessage invalidMaintenance = await browser.WriteAsync(HttpMethod.Post, maintenance,
+            registration with { RedirectUri = "https://example.com/callback" });
+        Assert.Equal(HttpStatusCode.BadRequest, invalidMaintenance.StatusCode);
+        Assert.Equal("desktopInvalidRedirect", (await invalidMaintenance.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("error").GetString());
     }
 
     [ExportIntegrationFact("HUTAO_EXPORT_TEST_MYSQL")]

@@ -52,7 +52,7 @@ internal static partial class DesktopProtocol
         return scope != 0;
     }
 
-    internal static bool TryGetRegisteredRedirect(string? value, bool portRequired, out string registered)
+    internal static bool TryGetRegisteredRedirect(string? value, bool requirePort, out string registered)
     {
         registered = string.Empty;
         if (value is null or { Length: > 206 })
@@ -66,9 +66,8 @@ internal static partial class DesktopProtocol
             return false;
         }
 
-        Group port = match.Groups["port"];
         string path = match.Groups["path"].Value;
-        if (port.Success != portRequired || !string.Equals(path, uri.AbsolutePath, StringComparison.Ordinal))
+        if ((requirePort && !match.Groups["port"].Success) || !string.Equals(path, uri.AbsolutePath, StringComparison.Ordinal))
         {
             return false;
         }

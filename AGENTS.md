@@ -81,7 +81,7 @@
 
 ## 第三方桌面授权
 
-- `/api/desktop-auth` 提供系统浏览器授权、PKCE S256 换码、刷新和限权资源访问。只允许已登记的环回 IP 和固定路径，端口随请求指定。授权页复用密码和已绑定 GitHub 网页登录。浏览器凭据和授权码均短期有效，访问与刷新令牌通过 HTTPS 兑换。
+- `/api/desktop-auth` 提供系统浏览器授权、PKCE S256 换码、刷新和限权资源访问。应用登记允许输入带端口的环回地址，保存时省略端口。发起授权时仍须提供本机端口，环回 IP 和固定路径须与登记一致。授权页复用密码和已绑定 GitHub 网页登录。浏览器凭据和授权码均短期有效，访问与刷新令牌通过 HTTPS 兑换。
 - 维护者在 `/account/maintenance/desktop-applications/` 登记和停用应用。个人中心可撤销当前账号的应用授权。第三方凭据使用独立授权记录，每次访问检查账号凭据状态、授权状态和应用状态。撤销后拒绝后续换码、续期和访问。相关日志和 Sentry 不得包含凭据及祈愿正文。
 - 回滚应用版本并保留第三方祈愿备份时，让能访问两处备份的实例处理 `GET /GachaLog/Delete` 和 `POST /GachaLog/Upload`，否则在入口对这两个接口返回 HTTP 503。若要回滚数据库迁移后再从快照恢复，在拍摄快照前停止相关写入并等待在途请求结束，恢复完成后才放开写入。细节见 [接入文档](docs/desktop-authorization.md#回滚)。
 - 授权范围为 `identity`、`gacha.read` 和 `gacha.upload`，继续校验归属和上传权益。第三方上传使用 `desktop_gacha_items`，按通行证、UID 与记录 ID 隔离。同一通行证的备份读取合并来源并优先选择旧客户端记录。共享统计和旧客户端上传游标独立于第三方备份。修改协议时同步 [接入文档](docs/desktop-authorization.md) 和 `samples/DesktopAuthorization`。设置隔离 MySQL 与 Redis 运行 `DesktopAuthorizationLimitsAccessAndRevokesCredentialsImmediately`，构建静态站点后可用 `node portal.cjs --desktop-auth` 验证浏览器交互。

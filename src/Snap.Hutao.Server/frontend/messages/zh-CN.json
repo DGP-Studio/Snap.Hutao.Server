@@ -137,7 +137,7 @@
     "name": "应用名称",
     "projectUrl": "项目主页",
     "redirectUri": "本机回调地址",
-    "redirectHelp": "使用 127.0.0.1 或 [::1] 和固定路径，应用发起登录时会指定端口。",
+    "redirectHelp": "使用 http://127.0.0.1 或 http://[::1] 加固定路径。登记时会自动省略端口。",
     "register": "登记应用",
     "registeredId": "客户端 ID",
     "registeredApps": "已登记的应用",
@@ -449,6 +449,7 @@
     "turnstileInvalid": "请核对 Site Key、Secret Key 与域名。启用时三项都必须设置。",
     "turnstileConflict": "其他维护者已更新配置。请核对已刷新内容后再保存。",
     "licenseDeclarationsRequired": "请确认全部三项项目声明。",
+    "desktopInvalidRedirect": "本机回调地址须使用 HTTP 和 127.0.0.1 或 [::1]，包含固定路径，且不带查询参数或片段。",
     "desktopPendingLimit": "你已有五份应用申请待审核。请等待其中一份审核完成后再提交。",
     "reviewConflict": "此申请的状态已改变。请查看更新后的列表。"
   },

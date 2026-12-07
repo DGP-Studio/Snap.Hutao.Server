@@ -37,24 +37,31 @@ public sealed class DesktopApplicationService
         return ReadRequestsAsync(query, includeAccount: true, page, cancellationToken);
     }
 
-    internal async Task<Guid?> RegisterAsync(RegisterDesktopApplication request, CancellationToken cancellationToken)
+    internal async Task<(Guid? ClientId, string? Error)> RegisterAsync(RegisterDesktopApplication request, CancellationToken cancellationToken)
     {
-        if (Normalize(request) is not { } details)
+        var (details, error) = Normalize(request);
+        if (details is null)
         {
-            return null;
+            return (null, error);
         }
 
         DesktopApplication application = CreateApplication(details);
         database.DesktopApplications.Add(application);
         await database.SaveChangesAsync(cancellationToken).ConfigureAwait(false);
-        return application.Id;
+        return (application.Id, null);
     }
 
     internal async Task<(int Status, Guid? Id, string? Error)> SubmitAsync(int userId, SubmitDesktopApplication request, CancellationToken cancellationToken)
     {
-        if (request.SubmissionId == Guid.Empty || Normalize(request.Application) is not { } details)
+        if (request.SubmissionId == Guid.Empty)
         {
-            return (StatusCodes.Status400BadRequest, null, null);
+            return (StatusCodes.Status400BadRequest, null, "invalidRequest");
+        }
+
+        var (details, error) = Normalize(request.Application);
+        if (details is null)
+        {
+            return (StatusCodes.Status400BadRequest, null, error);
         }
 
         using var transaction = await database.Database.BeginTransactionAsync(cancellationToken).ConfigureAwait(false);
@@ -194,25 +201,29 @@ public sealed class DesktopApplicationService
         return page is null ? items : new { items = items.Take(ReviewPageSize), hasNext = requests.Count > ReviewPageSize };
     }
 
-    private static DesktopApplicationRequest? Normalize(RegisterDesktopApplication request)
+    private static (DesktopApplicationRequest? Details, string? Error) Normalize(RegisterDesktopApplication request)
     {
         if (string.IsNullOrWhiteSpace(request.Name) || string.IsNullOrWhiteSpace(request.Publisher)
             || !Uri.TryCreate(request.ProjectUrl.Trim(), UriKind.Absolute, out Uri? project)
             || project.Scheme != Uri.UriSchemeHttps || project.UserInfo.Length != 0 || string.IsNullOrEmpty(project.Host)
-            || !DesktopProtocol.TryGetRegisteredRedirect(request.RedirectUri, portRequired: false, out string redirect)
             || !DesktopProtocol.TryParseScope(request.Scope, out DesktopScope scopes))
         {
-            return null;
+            return (null, "invalidRequest");
         }
 
-        return new()
+        if (!DesktopProtocol.TryGetRegisteredRedirect(request.RedirectUri, requirePort: false, out string redirect))
+        {
+            return (null, "desktopInvalidRedirect");
+        }
+
+        return (new()
         {
             Name = request.Name.Trim(),
             Publisher = request.Publisher.Trim(),
             ProjectUrl = request.ProjectUrl.Trim(),
             RedirectUri = redirect,
             Scopes = scopes,
-        };
+        }, null);
     }
 
     private static DesktopApplication CreateApplication(DesktopApplicationRequest request)

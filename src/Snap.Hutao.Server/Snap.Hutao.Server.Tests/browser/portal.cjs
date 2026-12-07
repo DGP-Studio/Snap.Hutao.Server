@@ -762,11 +762,23 @@ async function checkDeveloperPlatform(browser, local, errors) {
     await developer.getByRole('button', { name: 'Refresh status' }).click();
     await developer.getByLabel('Application name').fill('Developer Fixture');
     await developer.getByLabel('Publisher').fill('Fixture Studio');
-    await developer.getByLabel('Project website').fill('https://example.com/developer');
-    await developer.getByLabel('Loopback callback').fill('http://127.0.0.1/hutao/callback');
+    const project = developer.getByLabel('Project website');
+    const callback = developer.getByLabel('Loopback callback');
+    await project.fill('https://example.com/developer');
+    await callback.fill('http://localhost/callback');
+    assert.equal((await project.boundingBox()).y, (await callback.boundingBox()).y);
+    await developer.getByRole('button', { name: 'Submit for review' }).click();
+    const callbackError = developer.locator('#desktop-callback-error').getByRole('alert');
+    await callbackError.getByText(/Enter an HTTP callback on 127.0.0.1/).waitFor();
+    assert.equal(await callback.getAttribute('aria-invalid'), 'true');
+    assert.equal((await project.boundingBox()).y, (await callback.boundingBox()).y);
+
+    await callback.fill('http://127.0.0.1:4500/callback');
+    await callbackError.waitFor({ state: 'hidden' });
     await developer.getByRole('button', { name: 'Submit for review' }).click();
     const ownedApp = developer.getByRole('article').filter({ hasText: 'Developer Fixture' });
     await ownedApp.getByText('Under review', { exact: true }).waitFor();
+    await ownedApp.getByText('http://127.0.0.1/callback', { exact: true }).waitFor();
     assert.equal(await ownedApp.locator('code').getByText(developerClientId).count(), 0);
 
     await maintainer.getByRole('link', { name: 'Desktop applications' }).click();
@@ -1024,13 +1036,14 @@ async function main() {
         }
         const { SubmissionId, Application } = await readBody(request);
         assert.match(SubmissionId, /^[a-f0-9-]{36}$/);
+        if (Application.RedirectUri === 'http://localhost/callback') return json(response, 400, { error: 'desktopInvalidRedirect' });
         assert.deepEqual(Application, {
           Name: 'Developer Fixture', Publisher: 'Fixture Studio', ProjectUrl: 'https://example.com/developer',
-          RedirectUri: 'http://127.0.0.1/hutao/callback', Scope: 'identity',
+          RedirectUri: 'http://127.0.0.1:4500/callback', Scope: 'identity',
         });
         appRequests.push({
           id: SubmissionId, userId: actorId, account: 'fixture@example.com', name: Application.Name, publisher: Application.Publisher,
-          projectUrl: Application.ProjectUrl, redirectUri: Application.RedirectUri, scope: Application.Scope, status: 'pending',
+          projectUrl: Application.ProjectUrl, redirectUri: 'http://127.0.0.1/callback', scope: Application.Scope, status: 'pending',
         });
         return json(response, 201, { id: SubmissionId });
       }

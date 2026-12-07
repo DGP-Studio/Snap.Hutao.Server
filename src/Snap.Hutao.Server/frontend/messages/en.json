@@ -137,7 +137,7 @@
     "name": "Application name",
     "projectUrl": "Project website",
     "redirectUri": "Loopback callback",
-    "redirectHelp": "Use 127.0.0.1 or [::1] with a fixed path. The application selects the port when it starts.",
+    "redirectHelp": "Use http://127.0.0.1 or http://[::1] with a fixed path. The port is omitted from registration.",
     "register": "Register application",
     "registeredId": "Client ID",
     "registeredApps": "Registered applications",
@@ -449,6 +449,7 @@
     "turnstileInvalid": "Check the Site Key, Secret Key, and hostnames. All three are required when verification is enabled.",
     "turnstileConflict": "Another maintainer updated these settings. Review the refreshed values before saving.",
     "licenseDeclarationsRequired": "Confirm all three project declarations.",
+    "desktopInvalidRedirect": "Enter an HTTP callback on 127.0.0.1 or [::1] with a fixed path and without a query string or fragment.",
     "desktopPendingLimit": "You have five applications under review. Wait for one decision before submitting another.",
     "reviewConflict": "This application’s status has changed. Check the refreshed list."
   },

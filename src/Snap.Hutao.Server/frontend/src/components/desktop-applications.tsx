@@ -239,6 +239,7 @@ function ApplicationCard({ app, status, reason, children }: {
 function DesktopApplicationForm({ developer = false, onSaved }: { developer?: boolean; onSaved: () => void }) {
   const t = useTranslations('desktopApps');
   const [formError, setFormError] = useState<string>();
+  const callbackError = formError === 'desktopInvalidRedirect' ? formError : undefined;
   const [pending, setPending] = useState(false);
   const [created, setCreated] = useState<string>();
   const busy = useRef(false);
@@ -288,15 +289,18 @@ function DesktopApplicationForm({ developer = false, onSaved }: { developer?: bo
     <CardHeader><CardTitle><h2>{t(developer ? 'requestTitle' : 'registerTitle')}</h2></CardTitle></CardHeader>
     <CardContent>
       <form onSubmit={register} className="stack" aria-busy={pending}>
-        <div className="grid gap-4 sm:grid-cols-2">
+        <div className="grid items-start gap-4 sm:grid-cols-2">
           <div className="field"><Label htmlFor="desktop-name">{t('name')}</Label><Input id="desktop-name" name="name" required maxLength={100} disabled={pending} /></div>
           <div className="field"><Label htmlFor="desktop-publisher">{t('publisher')}</Label><Input id="desktop-publisher" name="publisher" required maxLength={100} disabled={pending} /></div>
           <div className="field"><Label htmlFor="desktop-project">{t('projectUrl')}</Label><Input id="desktop-project" name="projectUrl" type="url" required maxLength={512} disabled={pending} /></div>
           <div className="field">
             <Label htmlFor="desktop-callback">{t('redirectUri')}</Label>
-            <Input id="desktop-callback" name="redirectUri" type="url" required maxLength={200} placeholder="http://127.0.0.1/hutao/callback"
-              aria-describedby="desktop-callback-help" disabled={pending} />
+            <Input id="desktop-callback" name="redirectUri" type="url" required maxLength={206} placeholder="http://127.0.0.1/hutao/callback"
+              aria-describedby={callbackError ? 'desktop-callback-help desktop-callback-error' : 'desktop-callback-help'}
+              aria-invalid={callbackError ? true : undefined}
+              onChange={() => { if (callbackError) setFormError(undefined); }} disabled={pending} />
             <p id="desktop-callback-help" className="form-help">{t('redirectHelp')}</p>
+            {callbackError && <div id="desktop-callback-error"><PortalErrorNotice code={callbackError} persistent /></div>}
           </div>
         </div>
         <fieldset className="space-y-2" disabled={pending}>
@@ -306,7 +310,7 @@ function DesktopApplicationForm({ developer = false, onSaved }: { developer?: bo
             {t(label)}
           </label>)}
         </fieldset>
-        <PortalErrorNotice code={formError} persistent />
+        <PortalErrorNotice code={callbackError ? undefined : formError} persistent />
         <Button type="submit" className="self-start" disabled={pending}>
           {pending && <ActionProgress />}{t(developer ? 'request' : 'register')}
         </Button>

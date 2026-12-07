@@ -45,7 +45,7 @@ public sealed class DesktopAuthorizationController : ControllerBase
             || request.ResponseType != "code" || request.CodeChallengeMethod != "S256"
             || !DesktopProtocol.IsHandle(request.CodeChallenge) || !DesktopProtocol.IsState(request.State)
             || !DesktopProtocol.TryParseScope(request.Scope, out DesktopScope scopes)
-            || !DesktopProtocol.TryGetRegisteredRedirect(request.RedirectUri, portRequired: true, out string registered))
+            || !DesktopProtocol.TryGetRegisteredRedirect(request.RedirectUri, requirePort: true, out string registered))
         {
             return BadRequest(new { error = "invalid_request" });
         }

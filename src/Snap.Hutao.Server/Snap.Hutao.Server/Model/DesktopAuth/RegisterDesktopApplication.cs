@@ -18,7 +18,7 @@ public sealed class RegisterDesktopApplication
     public string ProjectUrl { get; set; } = default!;
 
     [Required]
-    [MaxLength(200)]
+    [MaxLength(206)]
     public string RedirectUri { get; set; } = default!;
 
     [Required]
