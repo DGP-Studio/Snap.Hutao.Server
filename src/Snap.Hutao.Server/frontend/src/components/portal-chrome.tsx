@@ -16,7 +16,7 @@ const resources = [
   ['support', 'https://afdian.com/a/DismissedLight'],
 ] as const;
 
-export function PortalHeader() {
+export function PortalHeader({ navigation }: { navigation?: React.ReactNode }) {
   const t = useTranslations('common');
   const locale = useLocale();
   const chooseLocale = useLocalePreference();
@@ -102,6 +102,7 @@ export function PortalHeader() {
           <span>{t('brand')}</span>
         </Link>
         <div className="header-tools">
+          {navigation}
           {/* Swagger is served by ASP.NET outside the Next.js router. */}
           {/* eslint-disable-next-line @next/next/no-html-link-for-pages */}
           <a href="/doc/index.html" className="desktop-docs">{t('docs')} <ArrowUpRight size={14} /></a>
@@ -151,11 +152,12 @@ export function PortalShell({ children }: { children: React.ReactNode }) {
     document.querySelector('meta[name="description"]')?.setAttribute('content', common('siteDescription'));
   }, [account, common, wish, license, locale, maintenance, pathname, redeem, turnstile]);
 
+  const isAccount = pathname === '/account' || pathname.startsWith('/account/');
   return <>
     <a className="skip-link" href="#main">{common('skip')}</a>
-    <PortalHeader />
+    {!isAccount && <PortalHeader />}
     {children}
-    <PortalFooter />
+    {!isAccount && <PortalFooter />}
   </>;
 }
 

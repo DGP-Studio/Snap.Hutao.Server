@@ -194,6 +194,51 @@ async function checkWishHistory(page, local, fixture) {
   await page.setViewportSize({ width: 1440, height: 930 });
 }
 
+async function checkAccountLayout(browser, local) {
+  const page = await browser.newPage({ locale: 'en-US', viewport: { width: 1280, height: 360 } });
+  try {
+    await page.context().addCookies([{ name: 'fixture', value: 'admin', url: local }]);
+    await page.goto(local + '/account/');
+    await page.getByRole('heading', { name: 'Overview', exact: true }).waitFor();
+
+    const logo = page.getByRole('link', { name: 'Hutao Cloud', exact: true });
+    const sidebar = page.locator('.account-sidebar');
+    const user = sidebar.locator('.account-nav-user');
+    const workspace = page.locator('.account-workspace');
+    const initial = await Promise.all([logo.boundingBox(), sidebar.boundingBox(), user.boundingBox()]);
+    assert.equal(initial[2].y + initial[2].height, 360);
+    const scrollToEnd = (element) => {
+      element.scrollTop = element.scrollHeight;
+      return element.scrollTop;
+    };
+    assert.ok(await workspace.evaluate(scrollToEnd) > 0);
+    assert.ok(await sidebar.locator('.account-nav-links').evaluate(scrollToEnd) > 0);
+    assert.deepEqual(await Promise.all([logo.boundingBox(), sidebar.boundingBox(), user.boundingBox()]), initial);
+    assert.equal(await page.evaluate(() => window.scrollY), 0);
+
+    await page.setViewportSize({ width: 390, height: 680 });
+    const menu = page.getByRole('button', { name: 'Account navigation', exact: true });
+    await menu.click();
+    const drawer = page.getByRole('dialog', { name: 'Your account' });
+    await drawer.waitFor();
+    const drawerUser = await drawer.locator('.account-nav-user').boundingBox();
+    assert.equal(drawerUser.y + drawerUser.height, 680);
+    await page.keyboard.press('Escape');
+    await drawer.waitFor({ state: 'hidden' });
+    await menu.and(page.locator(':focus')).waitFor();
+
+    await menu.click();
+    await drawer.getByRole('link', { name: 'Profile', exact: true }).click();
+    await page.waitForURL('**/account/profile/');
+    await drawer.waitFor({ state: 'hidden' });
+    assert.equal(await workspace.evaluate((element) => element.scrollTop), 0);
+    assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), 390);
+    console.log('Account layout passed on desktop and mobile.');
+  } finally {
+    await page.close();
+  }
+}
+
 async function main() {
   await fs.access(path.join(output, 'index.html'));
   await fs.mkdir(artifacts, { recursive: true });
@@ -454,6 +499,7 @@ async function main() {
   const errors = [];
   try {
     browser = await chromium.launch();
+    await checkAccountLayout(browser, local);
     const languagePage = await browser.newPage({ locale: 'zh-CN', viewport: { width: 1440, height: 930 } });
     languagePage.on('pageerror', (error) => errors.push(error.message));
     await languagePage.goto(local + '/');

@@ -4,13 +4,16 @@ import Link from 'next/link';
 import Image from 'next/image';
 import { usePathname } from 'next/navigation';
 import { useFormatter, useTranslations } from 'next-intl';
-import { Activity, ArrowUpRight, CloudDownload, FileCheck2, KeyRound, LayoutDashboard, LogOut, ShieldCheck, ShieldHalf, UserRound, UsersRound } from 'lucide-react';
+import { Activity, ArrowUpRight, CloudDownload, FileCheck2, KeyRound, LayoutDashboard, LogOut, Menu, ShieldCheck, ShieldHalf, UserRound, UsersRound, X } from 'lucide-react';
+import { Dialog } from 'radix-ui';
 import { createContext, useContext, useEffect, useState } from 'react';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
+import { DialogOverlay } from '@/components/ui/dialog';
 import { Skeleton } from '@/components/ui/skeleton';
 import { accountPaths, localPath, loginPath } from '@/i18n/routing';
 import { errorKey, PortalError, portalJson, web, type Session } from '@/lib/portal';
+import { PortalFooter, PortalHeader } from './portal-chrome';
 import { ActionProgress, PortalErrorNotice } from './portal-feedback';
 
 const SessionContext = createContext<Session | null>(null);
@@ -38,6 +41,7 @@ export function AccountFrame({ children }: { children: React.ReactNode }) {
   const [error, setError] = useState<string>();
   const [attempt, setAttempt] = useState(0);
   const [signingOut, setSigningOut] = useState(false);
+  const [navigationOpen, setNavigationOpen] = useState(false);
 
   useEffect(() => {
     let current = true;
@@ -54,6 +58,14 @@ export function AccountFrame({ children }: { children: React.ReactNode }) {
     return () => { current = false; window.removeEventListener('hutao-session-expired', redirect); };
   }, [attempt, pathname]);
 
+  useEffect(() => {
+    if (!navigationOpen) return;
+    const desktop = window.matchMedia('(width > 690px)');
+    const closeOnDesktop = () => { if (desktop.matches) setNavigationOpen(false); };
+    desktop.addEventListener('change', closeOnDesktop);
+    return () => desktop.removeEventListener('change', closeOnDesktop);
+  }, [navigationOpen]);
+
   async function signOut() {
     if (signingOut) return;
     setSigningOut(true);
@@ -67,52 +79,76 @@ export function AccountFrame({ children }: { children: React.ReactNode }) {
     }
   }
 
-  if (!session) {
-    return <main id="main" className="site-width account-loading">
-      {error ? <div className="stack"><PortalErrorNotice code={error} persistent /><Button variant="outline" onClick={() => { setError(undefined); setAttempt(attempt + 1); }}>{common('retry')}</Button></div>
-        : <div className="stack" role="status" aria-label={common('loading')}><Skeleton className="h-12 w-56" /><Skeleton className="h-52 w-full" /></div>}
-    </main>;
-  }
-
-  const restricted = !session.isMaintainer && maintainerLinks.some(([page]) => pathname === localPath(accountPaths[page]));
+  const restricted = !session?.isMaintainer && maintainerLinks.some(([page]) => pathname === localPath(accountPaths[page]));
   function navigationLinks(entries: typeof accountLinks | typeof maintainerLinks) {
     return entries.map(([key, Icon]) => {
       const href = localPath(accountPaths[key]);
-      return <Link key={key} href={href} aria-current={pathname === href ? 'page' : undefined}>
+      return <Link key={key} href={href} aria-current={pathname === href ? 'page' : undefined} onNavigate={() => setNavigationOpen(false)}>
         <Icon size={18} aria-hidden="true" />{t(key)}
       </Link>;
     });
   }
 
+  const navigation = session && <>
+    <div className="account-nav-links">
+      <nav aria-label={t('navigation')}>{navigationLinks(accountLinks)}</nav>
+      {session.isMaintainer && <div className="account-admin">
+        <h2>{t('adminTools')}</h2>
+        <nav aria-label={t('adminTools')}>{navigationLinks(maintainerLinks)}</nav>
+      </div>}
+    </div>
+    <div className="account-nav-user">
+      <AccountAvatar key={session.userName} email={session.userName} />
+      <div className="account-user-details">
+        <strong>{session.userName}</strong>
+        <span>{session.isMaintainer ? t('adminTools') : t('workspace')}</span>
+      </div>
+      <Button className="sign-out" type="button" variant="ghost" size="icon" onClick={() => void signOut()} disabled={signingOut} aria-label={t('signOut')} title={t('signOut')}>
+        {signingOut ? <ActionProgress /> : <LogOut />}
+      </Button>
+    </div>
+  </>;
+
   return (
-    <SessionContext.Provider value={session}>
-      <div className="site-width account-shell">
-        <aside className="account-nav" aria-label={t('navigation')}>
-          <div className="account-nav-links">
+    <SessionContext.Provider value={session ?? null}>
+      <div className="account-viewport">
+        <Dialog.Root open={navigationOpen} onOpenChange={setNavigationOpen}>
+          <PortalHeader navigation={session && (
+            <Dialog.Trigger asChild>
+              <Button className="account-menu-trigger" type="button" variant="ghost" size="icon" aria-label={t('navigation')}><Menu /></Button>
+            </Dialog.Trigger>
+          )} />
+          {session && <Dialog.Portal>
+            <DialogOverlay />
+            <Dialog.Content className="account-nav account-drawer" aria-describedby={undefined}>
+              <div className="account-drawer-heading">
+                <Dialog.Title>{t('workspace')}</Dialog.Title>
+                <Dialog.Close asChild>
+                  <Button type="button" variant="ghost" size="icon" aria-label={t('closeNavigation')}><X /></Button>
+                </Dialog.Close>
+              </div>
+              {navigation}
+            </Dialog.Content>
+          </Dialog.Portal>}
+        </Dialog.Root>
+        <div className="account-shell">
+          <aside className="account-nav account-sidebar" aria-label={t('navigation')}>
             <div className="account-nav-heading"><strong>{t('workspace')}</strong></div>
-            <nav aria-label={t('navigation')}>{navigationLinks(accountLinks)}</nav>
-            {session.isMaintainer && <div className="account-admin">
-              <h2 id="maintainer-tools">{t('adminTools')}</h2>
-              <nav aria-labelledby="maintainer-tools">{navigationLinks(maintainerLinks)}</nav>
-            </div>}
+            {navigation}
+          </aside>
+          <div className="account-workspace" key={pathname}>
+            <main id="main" tabIndex={-1} className="account-content">
+              {!session ? (
+                error ? <div className="stack"><PortalErrorNotice code={error} persistent /><Button variant="outline" onClick={() => { setError(undefined); setAttempt(attempt + 1); }}>{common('retry')}</Button></div>
+                  : <div className="stack" role="status" aria-label={common('loading')}><Skeleton className="h-12 w-56" /><Skeleton className="h-52 w-full" /></div>
+              ) : <>
+                <PortalErrorNotice code={error} persistent />
+                {restricted ? <div className="stack"><PortalErrorNotice code="forbidden" persistent /></div> : children}
+              </>}
+            </main>
+            <PortalFooter />
           </div>
-          <div className="account-nav-user">
-            <AccountAvatar key={session.userName} email={session.userName} />
-            <div className="account-user-details">
-              <strong>{session.userName}</strong>
-              <span>{session.isMaintainer ? t('adminTools') : t('workspace')}</span>
-            </div>
-            <Button className="sign-out" type="button" variant="ghost" size="icon" onClick={() => void signOut()} disabled={signingOut} aria-label={t('signOut')} title={t('signOut')}>
-              {signingOut ? <ActionProgress /> : <LogOut />}
-            </Button>
-          </div>
-        </aside>
-        <main id="main" className="account-content">
-          <PortalErrorNotice code={error} persistent />
-          {restricted ? (
-            <div className="stack"><PortalErrorNotice code="forbidden" persistent /></div>
-          ) : children}
-        </main>
+        </div>
       </div>
     </SessionContext.Provider>
   );
