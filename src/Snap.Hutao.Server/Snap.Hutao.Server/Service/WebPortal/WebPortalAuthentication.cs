@@ -11,6 +11,7 @@ using Snap.Hutao.Server.Option;
 using Snap.Hutao.Server.Service.ClientUserAgent;
 using System.Net;
 using System.Security.Claims;
+using System.Security.Cryptography;
 
 namespace Snap.Hutao.Server.Service.WebPortal;
 
@@ -167,6 +168,13 @@ public static class WebPortalAuthentication
     public static HutaoUser CurrentUser(HttpContext context)
     {
         return (HutaoUser)context.Items[typeof(WebPortalAuthentication)]!;
+    }
+
+    internal static string? GetSessionBinding(ClaimsPrincipal? principal)
+    {
+        return principal?.FindFirstValue(TicketClaim) is { } key
+            ? Convert.ToHexString(SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(key)))
+            : null;
     }
 
     private static ClaimsPrincipal CreatePrincipal(HutaoUser user, string? key = null)

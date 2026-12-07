@@ -22,11 +22,12 @@
 
 - 在 `src/Snap.Hutao.Server/frontend` 执行 `npm ci`、`npm run translations`、`npm run lint`、`npm run typecheck` 和 `npm run build`。中英文文案保存在 `messages`，仓库根目录提供 `crowdin.yml`。
 - 前端构建后，在测试项目的 `browser` 目录执行 `npm ci`、`npx playwright install chromium` 和 `npm test`。测试在 Chromium 中运行并模拟网站 API 与 Turnstile，截图保存到 `output/playwright`。
-- 发布前在隔离 HTTPS 站点，用测试 GitHub App、Turnstile 和邮件配置完成登录、个人中心、找回密码、许可申请、兑换、导出以及胡桃客户端重新导入。注册和 GitHub 绑定管理使用胡桃客户端。
+- 发布前在隔离 HTTPS 站点，用测试 GitHub App、Turnstile 和邮件配置完成登录、个人中心、找回密码、许可申请、兑换、导出以及胡桃客户端重新导入。注册和解除 GitHub 绑定使用胡桃客户端。
 
 ## 个人中心与找回密码
 
 - 登录后在「个人中心」查看当前登录邮箱、验证状态、密码和 GitHub 绑定。历史账号缺少当前邮箱的验证记录时可继续登录和使用服务。可通过验证码验证当前邮箱。已设置密码的用户通过原密码更新密码，仅使用 GitHub 登录的用户可通过邮箱验证码首次设置密码。
+- 未绑定 GitHub 的用户可在「个人中心」发起绑定。授权过程沿用现有 `/OAuth/Callback/GitHub` 地址，须在发起绑定的浏览器会话完成。
 - 自助换绑须验证当前邮箱和新邮箱。无法访问当前邮箱的普通账号可联系维护者协助恢复。换绑保留原通行证 ID、数据、权益和 GitHub 绑定。
 - 首页「忘记密码」通过当前登录邮箱收取验证码。网页和新服务端的旧版桌面接口均保留 GitHub 绑定。更换邮箱或密码后，原网页会话失效，原桌面刷新令牌撤销，已发出的访问令牌按原有效期失效。
 - 网页验证码复用 SMTP 和 Redis DB 15，有效期 10 分钟，重发间隔 60 秒。匿名找回密码发码使用 Turnstile 的 `web_password_reset` action。注册和未注册地址的发码结果一致。此功能无需新增数据库迁移。升级全部实例后，旧版桌面接口的找回行为才会统一保留 GitHub 绑定。

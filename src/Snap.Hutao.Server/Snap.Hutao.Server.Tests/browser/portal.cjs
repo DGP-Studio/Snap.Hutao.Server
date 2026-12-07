@@ -232,13 +232,39 @@ async function checkAccountLayout(browser, local) {
     await drawer.waitFor({ state: 'hidden' });
     await menu.and(page.locator(':focus')).waitFor();
 
+    let githubLinked = false;
+    const authorization = 'https://github.com/login/oauth/authorize?fixture=profile';
+    await page.route(local + account + '/profile', (route) => route.fulfill({
+      json: { email: 'fixture@example.com', emailVerified: true, hasPassword: true, githubLinked },
+    }));
+    await page.route(local + auth + '/github/bind', (route) => {
+      assert.equal(route.request().method(), 'POST');
+      assert.equal(route.request().headers()['x-hutao-csrf'], 'fixture-csrf');
+      return route.fulfill({ json: { url: authorization } });
+    });
+    await page.route(authorization, (route) => {
+      githubLinked = true;
+      return route.fulfill({ status: 302, headers: { Location: local + '/account/profile/?github=linked' } });
+    });
+
     await menu.click();
     await drawer.getByRole('link', { name: 'Profile', exact: true }).click();
     await page.waitForURL('**/account/profile/');
     await drawer.waitFor({ state: 'hidden' });
     assert.equal(await workspace.evaluate((element) => element.scrollTop), 0);
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), 390);
+    const linkGithub = page.getByRole('button', { name: 'Link GitHub', exact: true });
+    await linkGithub.waitFor();
+    const columns = page.locator('.profile-forms');
+    const columnCount = (element) => getComputedStyle(element).gridTemplateColumns.split(' ').length;
+    assert.equal(await columns.evaluate(columnCount), 1);
+    await page.setViewportSize({ width: 1440, height: 930 });
+    assert.equal(await columns.evaluate(columnCount), 2);
+    await linkGithub.click();
+    await page.getByText('GitHub account linked.', { exact: true }).waitFor();
+    assert.equal(await linkGithub.count(), 0);
     console.log('Account layout passed on desktop and mobile.');
+    console.log('Profile layout and GitHub binding passed with simulated authorization.');
   } finally {
     await page.close();
   }

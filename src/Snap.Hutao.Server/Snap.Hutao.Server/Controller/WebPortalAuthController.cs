@@ -56,13 +56,15 @@ public sealed class WebPortalAuthController : ControllerBase
     [SwaggerOperation(Summary = "开始网页 GitHub 登录", Description = "可提交站内 ReturnTo；无需人机验证。Locale 字段仅为旧版兼容保留，不控制页面语言。验证成功后让浏览器访问响应的 url。")]
     public async Task<IActionResult> StartGithubAsync([FromBody] WebGithubLogin request)
     {
-        (int status, string? url) = await signIn.StartGithubAsync(HttpContext, request.ReturnTo).ConfigureAwait(false);
-        return status switch
-        {
-            StatusCodes.Status200OK => Ok(new { url }),
-            StatusCodes.Status429TooManyRequests => StatusCode(status, new { error = "rateLimited" }),
-            _ => StatusCode(status, new { error = "unavailable" }),
-        };
+        return GithubAuthorizationReply(await signIn.StartGithubAsync(HttpContext, request.ReturnTo).ConfigureAwait(false));
+    }
+
+    [HttpPost("github/bind")]
+    [RequestSizeLimit(8192)]
+    [SwaggerOperation(Summary = "开始绑定当前通行证的 GitHub 账号", Description = "使用当前网页会话和 X-Hutao-CSRF，随后让浏览器访问响应中的 url。授权完成后使用同一会话返回个人中心。")]
+    public async Task<IActionResult> StartGithubBindingAsync()
+    {
+        return GithubAuthorizationReply(await signIn.StartGithubBindingAsync(HttpContext).ConfigureAwait(false));
     }
 
     [HttpGet("session")]
@@ -87,5 +89,16 @@ public sealed class WebPortalAuthController : ControllerBase
     {
         await WebPortalAuthentication.SignOutAsync(HttpContext).ConfigureAwait(false);
         return NoContent();
+    }
+
+    private IActionResult GithubAuthorizationReply((int Status, string? Url) result)
+    {
+        return result.Status switch
+        {
+            StatusCodes.Status200OK => Ok(new { url = result.Url }),
+            StatusCodes.Status401Unauthorized => Unauthorized(),
+            StatusCodes.Status429TooManyRequests => StatusCode(result.Status, new { error = "rateLimited" }),
+            _ => StatusCode(result.Status, new { error = "unavailable" }),
+        };
     }
 }

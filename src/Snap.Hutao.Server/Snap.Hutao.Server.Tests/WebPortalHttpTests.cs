@@ -406,6 +406,62 @@ public sealed class WebPortalHttpTests
     }
 
     [Fact]
+    public async Task GithubBindingRequiresSameSessionAndPreservesExistingOwner()
+    {
+        const string bind = Auth + "/github/bind";
+        using ExportTestEnvironment environment = new();
+        environment.Handler.Payload = LoginCaptcha;
+        environment.Context.OAuthBindIdentities.Add(new()
+        {
+            UserId = 2, ProviderKind = OAuthProviderKind.Github, ProviderId = "owned-node", DisplayName = "other", RefreshToken = string.Empty,
+        });
+        await environment.Context.SaveChangesAsync();
+        using GithubHandler github = new();
+        await using WebApplication app = await CreateServerAsync(environment, github);
+        using Browser browser = new(app.GetTestServer());
+        var credentials = new { UserName = Owner, Password, TurnstileToken };
+
+        using HttpResponseMessage anonymous = await browser.WriteAsync(HttpMethod.Post, bind);
+        Assert.Equal(HttpStatusCode.Unauthorized, anonymous.StatusCode);
+        using HttpResponseMessage login = await browser.WriteAsync(HttpMethod.Post, Auth + "/login", credentials);
+        login.EnsureSuccessStatusCode();
+        using HttpResponseMessage noCsrf = await browser.SendAsync(HttpMethod.Post, bind);
+        Assert.Equal(HttpStatusCode.BadRequest, noCsrf.StatusCode);
+
+        using HttpResponseMessage oldStart = await browser.WriteAsync(HttpMethod.Post, bind);
+        var oldQuery = await GetGithubQueryAsync(oldStart);
+        using HttpResponseMessage newLogin = await browser.WriteAsync(HttpMethod.Post, Auth + "/login", credentials);
+        newLogin.EnsureSuccessStatusCode();
+        using HttpResponseMessage expired = await browser.SendAsync(HttpMethod.Get, Callback + "?code=test&state=" + oldQuery["state"]);
+        Assert.Equal("/account/profile/?github=expired", expired.Headers.Location?.OriginalString);
+        Assert.Equal(0, github.ExchangeCount);
+
+        github.NodeId = "owned-node";
+        using HttpResponseMessage conflictStart = await browser.WriteAsync(HttpMethod.Post, bind);
+        var conflictQuery = await GetGithubQueryAsync(conflictStart);
+        using HttpResponseMessage conflict = await browser.SendAsync(HttpMethod.Get, Callback + "?code=test&state=" + conflictQuery["state"]);
+        Assert.Equal("/account/profile/?github=failed", conflict.Headers.Location?.OriginalString);
+        Assert.Equal(2, (await environment.Context.OAuthBindIdentities.AsNoTracking().SingleAsync()).UserId);
+
+        github.NodeId = "new-node";
+        using HttpResponseMessage start = await browser.WriteAsync(HttpMethod.Post, bind);
+        var query = await GetGithubQueryAsync(start);
+        string callback = Callback + "?code=test&state=" + query["state"];
+        string cookie = browser.CookieHeader;
+        using HttpResponseMessage linked = await browser.SendAsync(HttpMethod.Get, callback);
+        Assert.Equal("/account/profile/?github=linked", linked.Headers.Location?.OriginalString);
+        Assert.Equal(query["code_challenge"].ToString(), github.Challenge);
+        Assert.Equal(1, (await environment.Context.OAuthBindIdentities.AsNoTracking().SingleAsync(binding => binding.ProviderId == "new-node")).UserId);
+
+        using HttpResponseMessage replay = await browser.SendAsync(HttpMethod.Get, callback, cookieOverride: cookie);
+        Assert.Equal("/account/profile/?github=expired", replay.Headers.Location?.OriginalString);
+        Assert.Equal(2, github.ExchangeCount);
+        using HttpResponseMessage session = await browser.SendAsync(HttpMethod.Get, Auth + "/session");
+        Assert.Equal(Owner, (await session.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("userName").GetString());
+        Assert.Empty(environment.Context.RefreshTokens);
+    }
+
+    [Fact]
     public async Task AccountManagementFiltersMaintainersAndOnlyChangesDeveloperIdentity()
     {
         using ExportTestEnvironment environment = new();

@@ -1,6 +1,7 @@
 'use client';
 
 import { BadgeCheck, KeyRound, Mail, ShieldCheck } from 'lucide-react';
+import Image from 'next/image';
 import { useLocale, useTranslations } from 'next-intl';
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { Badge } from '@/components/ui/badge';
@@ -26,15 +27,45 @@ export function AccountProfilePanel() {
   const [error, setError] = useState<string>();
   const [attempt, setAttempt] = useState(0);
   const [verified, setVerified] = useState(false);
+  const [githubResult, setGithubResult] = useState<string>();
+  const [githubError, setGithubError] = useState<string>();
+  const [githubPending, setGithubPending] = useState(false);
+  const githubStarting = useRef(false);
 
   useEffect(() => {
     let current = true;
     void portalJson<Profile>(endpoint).then(
-      (data) => { if (current) setProfile(data); },
+      (data) => {
+        if (!current) return;
+        setProfile(data);
+        const url = new URL(window.location.href);
+        const result = url.searchParams.get('github');
+        if (result) {
+          setGithubResult(result);
+          url.searchParams.delete('github');
+          window.history.replaceState(window.history.state, '', url);
+        }
+      },
       (failure) => { if (current) setError(errorKey(failure)); },
     );
     return () => { current = false; };
   }, [attempt]);
+
+  async function linkGithub() {
+    if (githubStarting.current) return;
+    githubStarting.current = true;
+    setGithubPending(true);
+    setGithubError(undefined);
+    setGithubResult(undefined);
+    try {
+      const { url } = await portalJson<{ url: string }>(web + '/auth/github/bind', 'POST');
+      window.location.assign(url);
+    } catch (failure) {
+      setGithubError(errorKey(failure));
+      setGithubPending(false);
+      githubStarting.current = false;
+    }
+  }
 
   return <>
     <PageHeading title={t('profile')} />
@@ -54,13 +85,27 @@ export function AccountProfilePanel() {
               </Badge>
             </dd></div>
             <div><dt>{t('password')}</dt><dd>{t(profile.hasPassword ? 'passwordSet' : 'passwordUnset')}</dd></div>
-            <div><dt>GitHub</dt><dd>{t(profile.githubLinked ? 'githubLinked' : 'githubUnlinked')}</dd></div>
+            <div><dt>GitHub</dt><dd className="flex min-w-0 flex-wrap items-center justify-end gap-2">
+              <span>{t(profile.githubLinked ? 'githubLinked' : 'githubUnlinked')}</span>
+              {!profile.githubLinked && <Button type="button" variant="outline" size="sm" disabled={githubPending} onClick={() => void linkGithub()}>
+                {githubPending ? <ActionProgress /> : <Image className="github-mark" src="/github-mark.svg" alt="" width={16} height={16} />}
+                {t('linkGithub')}
+              </Button>}
+            </dd></div>
           </dl>
+          {githubResult === 'linked' && profile.githubLinked && <SuccessNotice>{t('githubLinkSuccess')}</SuccessNotice>}
+          {githubResult === 'cancelled' && <p role="status" className="form-help">{t('githubLinkCancelled')}</p>}
+          {(githubResult === 'failed' || githubResult === 'expired') && <p role="alert" className="persistent-error">
+            {t(githubResult === 'expired' ? 'githubLinkExpired' : 'githubLinkFailed')}
+          </p>}
+          <PortalErrorNotice code={githubError} persistent />
           {!profile.emailVerified && <VerifyEmailForm onVerified={() => { setProfile({ ...profile, emailVerified: true }); setVerified(true); }} />}
         </CardContent>
       </Card>
-      <EmailChangeForm />
-      <PasswordChangeForm hasPassword={profile.hasPassword} />
+      <div className="profile-forms">
+        <EmailChangeForm />
+        <PasswordChangeForm hasPassword={profile.hasPassword} />
+      </div>
     </>}
   </>;
 }
@@ -109,7 +154,7 @@ function EmailChangeForm() {
     if (CurrentEmail && NewEmail) void action.submit({ Email: email.trim(), CurrentEmail, NewEmail });
   }
 
-  return <Card className="form-card">
+  return <Card className="min-w-0">
     <CardHeader><CardTitle><h2 className="flex items-center gap-2"><Mail size={19} />{t('changeEmail')}</h2></CardTitle></CardHeader>
     <CardContent>
       <form method="post" className="stack" onSubmit={submit} aria-busy={action.busy}>
@@ -158,7 +203,7 @@ function PasswordChangeForm({ hasPassword }: { hasPassword: boolean }) {
     });
   }
 
-  return <Card className="form-card">
+  return <Card className="min-w-0">
     <CardHeader><CardTitle><h2 className="flex items-center gap-2"><KeyRound size={19} />{title}</h2></CardTitle></CardHeader>
     <CardContent>
       <form method="post" className="stack" onSubmit={submit} aria-busy={action.busy}>

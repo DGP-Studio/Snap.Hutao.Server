@@ -110,13 +110,7 @@ public class GithubService : IOAuthProvider
             return OAuthResult.Fail("当前 GitHub 账号未绑定胡桃通行证 | The current GitHub account is not bound to Snap Hutao Passport");
         }
 
-        using var transaction = appDbContext.Database.IsMySql()
-            ? await appDbContext.Database.BeginTransactionAsync(IsolationLevel.ReadCommitted).ConfigureAwait(false)
-            : await appDbContext.Database.BeginTransactionAsync().ConfigureAwait(false);
-        await appDbContext.LockAccountAsync(state.UserId).ConfigureAwait(false);
-        OAuthResult result = await BindAsync(state, userResponse, accessTokenResponse, identities).ConfigureAwait(false);
-        await transaction.CommitAsync().ConfigureAwait(false);
-        return result;
+        return await BindAsync(state.UserId, state.CredentialVersion, userResponse, accessTokenResponse, identities).ConfigureAwait(false);
     }
 
     public async Task<HutaoUser?> AuthenticateWebAsync(string code, string verifier)
@@ -146,6 +140,26 @@ public class GithubService : IOAuthProvider
             .Select(binding => binding.User).SingleOrDefaultAsync().ConfigureAwait(false);
         await transaction.CommitAsync().ConfigureAwait(false);
         return user;
+    }
+
+    public async Task<bool> BindWebAsync(string code, string verifier, HutaoUser user)
+    {
+        GithubAccessTokenResponse? token = await githubApiService.GetAccessTokenByCodeAsync(code, verifier).ConfigureAwait(false);
+        if (string.IsNullOrEmpty(token?.AccessToken))
+        {
+            return false;
+        }
+
+        GithubUserResponse? githubUser = await githubApiService.GetUserInfoByAccessTokenAsync(token.AccessToken).ConfigureAwait(false);
+        if (githubUser is null || string.IsNullOrWhiteSpace(githubUser.Login)
+            || string.IsNullOrWhiteSpace(githubUser.NodeId) || githubUser.NodeId.Length > 255)
+        {
+            return false;
+        }
+
+        string credentialVersion = PassportService.HashCredentialStamp(user.SecurityStamp ?? string.Empty);
+        OAuthResult result = await BindAsync(user.Id, credentialVersion, githubUser, token, GetGithubBindings(githubUser.NodeId)).ConfigureAwait(false);
+        return result.IsSuccess;
     }
 
     public async ValueTask ProcessWorkflowRunEventAsync(WorkflowRun workflowRun)
@@ -236,13 +250,30 @@ public class GithubService : IOAuthProvider
     }
 
     private async Task<OAuthResult> BindAsync(
-        OAuthBindState state,
+        int userId,
+        string? credentialVersion,
         GithubUserResponse userResponse,
         GithubAccessTokenResponse accessTokenResponse,
         IQueryable<OAuthBindIdentity> identities)
     {
-        if (state.CredentialVersion is null ||
-            !string.Equals(state.CredentialVersion, await passportService.GetCredentialVersionAsync(state.UserId).ConfigureAwait(false), StringComparison.Ordinal))
+        using var transaction = appDbContext.Database.IsMySql()
+            ? await appDbContext.Database.BeginTransactionAsync(IsolationLevel.ReadCommitted).ConfigureAwait(false)
+            : await appDbContext.Database.BeginTransactionAsync().ConfigureAwait(false);
+        await appDbContext.LockAccountAsync(userId).ConfigureAwait(false);
+        OAuthResult result = await ApplyBindingAsync(userId, credentialVersion, userResponse, accessTokenResponse, identities).ConfigureAwait(false);
+        await transaction.CommitAsync().ConfigureAwait(false);
+        return result;
+    }
+
+    private async Task<OAuthResult> ApplyBindingAsync(
+        int userId,
+        string? credentialVersion,
+        GithubUserResponse userResponse,
+        GithubAccessTokenResponse accessTokenResponse,
+        IQueryable<OAuthBindIdentity> identities)
+    {
+        if (credentialVersion is null ||
+            !string.Equals(credentialVersion, await passportService.GetCredentialVersionAsync(userId).ConfigureAwait(false), StringComparison.Ordinal))
         {
             return OAuthResult.Fail("通行证凭证已变更，请重新登录再绑定 GitHub | Passport credentials changed. Sign in again before linking GitHub");
         }
@@ -250,7 +281,7 @@ public class GithubService : IOAuthProvider
         OAuthBindIdentity? identity = await identities.SingleOrDefaultAsync().ConfigureAwait(false);
         if (identity is not null)
         {
-            if (state.UserId != identity.UserId)
+            if (userId != identity.UserId)
             {
                 return OAuthResult.Fail(BindingOwnedByAnotherPassport);
             }
@@ -263,14 +294,14 @@ public class GithubService : IOAuthProvider
         }
 
         IQueryable<OAuthBindIdentity> passportBindings = appDbContext.OAuthBindIdentities
-            .Where(existing => existing.ProviderKind == OAuthProviderKind.Github && existing.UserId == state.UserId);
+            .Where(existing => existing.ProviderKind == OAuthProviderKind.Github && existing.UserId == userId);
         if (await passportBindings.AnyAsync().ConfigureAwait(false))
         {
             return OAuthResult.Fail(PassportAlreadyLinked);
         }
 
         OAuthBindIdentity binding = CreateBinding(userResponse, accessTokenResponse);
-        binding.UserId = state.UserId;
+        binding.UserId = userId;
         try
         {
             await appDbContext.OAuthBindIdentities.AddAndSaveAsync(binding).ConfigureAwait(false);
@@ -278,7 +309,7 @@ public class GithubService : IOAuthProvider
         catch (DbUpdateException)
         {
             int? ownerId = await identities.Select(existing => (int?)existing.UserId).SingleOrDefaultAsync().ConfigureAwait(false);
-            if (ownerId == state.UserId)
+            if (ownerId == userId)
             {
                 return OAuthResult.BindSuccess();
             }

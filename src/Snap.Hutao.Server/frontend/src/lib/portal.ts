@@ -40,7 +40,7 @@ export async function portalResponse(path: string, method = 'GET', body?: object
   if (!response.ok) {
     const payload = await response.json().catch(() => null);
     if (!signal?.aborted && response.status === 401 && (path.startsWith(web + '/account/') || path.startsWith(web + '/maintenance/')
-      || path.startsWith(ua) || path === web + '/auth/logout')) {
+      || path.startsWith(ua) || path === web + '/auth/logout' || path === web + '/auth/github/bind')) {
       window.dispatchEvent(new Event('hutao-session-expired'));
     }
     const retryAfter = Number(response.headers.get('Retry-After'));

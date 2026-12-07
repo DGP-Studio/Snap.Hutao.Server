@@ -8,4 +8,6 @@ public sealed class WebGithubChallenge
     public required string Verifier { get; init; }
 
     public required string Destination { get; init; }
+
+    public string? BindingSession { get; init; }
 }

@@ -265,6 +265,11 @@ public sealed class PassportService
         return await CreateTokenResponseAsync(userId, deviceInfo, credentialVersion).ConfigureAwait(false);
     }
 
+    internal static string HashCredentialStamp(string stamp)
+    {
+        return Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(stamp)));
+    }
+
     internal async Task<string?> GetCredentialVersionAsync(int userId)
     {
         string? stamp = await appDbContext.Users.Where(user => user.Id == userId)
@@ -366,11 +371,6 @@ public sealed class PassportService
         await appDbContext.OAuthBindIdentities.AddAndSaveAsync(binding).ConfigureAwait(false);
         await transaction.CommitAsync().ConfigureAwait(false);
         return true;
-    }
-
-    private static string HashCredentialStamp(string stamp)
-    {
-        return Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(stamp)));
     }
 
     private static void MarkEmailVerified(HutaoUser user, string email)
