@@ -1,19 +1,54 @@
 'use client';
 
-import { ChevronLeft, ChevronRight, Sparkles } from 'lucide-react';
+import { ChevronDown, ChevronLeft, ChevronRight, Grid2X2, List, Sparkles } from 'lucide-react';
 import Image from 'next/image';
 import { useFormatter, useTranslations } from 'next-intl';
 import { Tabs } from 'radix-ui';
-import { useMemo, useState } from 'react';
+import type { CSSProperties } from 'react';
+import { useMemo, useState, useSyncExternalStore } from 'react';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent } from '@/components/ui/card';
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
+import { WishMeasureTabs } from '@/components/wish-measure-tabs';
 import { wishBannerUrl, wishItemImage } from '@/lib/wish-metadata';
-import { sortedCounts, summarizeWishes, type WishEvent, type WishItem, type WishMetadata, type WishRecord } from '@/lib/wish-statistics';
+import { sortedCounts, summarizeWishes, wishItemColor, type WishEvent, type WishItem, type WishMetadata, type WishRecord } from '@/lib/wish-statistics';
 
 type Summary = ReturnType<typeof summarizeWishes>;
 const poolLabels = { 100: 'beginner', 200: 'standard', 301: 'character', 302: 'weapon', 400: 'characterSecond', 500: 'chronicled' } as const;
 const detailPageSize = 25;
 const dateFormat = { dateStyle: 'medium', timeStyle: 'short', timeZone: 'UTC' } as const;
+const poolLayoutChangeEvent = 'hutao-pool-layout-change';
+const poolLayoutFallback = new Map<string, 'grid' | 'list'>();
+
+function subscribePoolLayout(key: string, onChange: () => void) {
+  const onStorage = (event: StorageEvent) => {
+    if (event.key === key || event.key === null) onChange();
+  };
+  window.addEventListener('storage', onStorage);
+  window.addEventListener(poolLayoutChangeEvent, onChange);
+  return () => {
+    window.removeEventListener('storage', onStorage);
+    window.removeEventListener(poolLayoutChangeEvent, onChange);
+  };
+}
+
+function readPoolLayout(key: string): 'grid' | 'list' {
+  try {
+    return window.localStorage.getItem(key) === 'List' ? 'list' : 'grid';
+  } catch {
+    return poolLayoutFallback.get(key) ?? 'grid';
+  }
+}
+
+function writePoolLayout(key: string, view: 'grid' | 'list') {
+  poolLayoutFallback.set(key, view);
+  try {
+    window.localStorage.setItem(key, view === 'grid' ? 'Grid' : 'List');
+  } catch {
+    // Keep the current view even when browser storage is unavailable.
+  }
+  window.dispatchEvent(new Event(poolLayoutChangeEvent));
+}
 
 export function WishViews({ records, metadata, metadataLoading }: {
   records: WishRecord[]; metadata: WishMetadata; metadataLoading: boolean;
@@ -52,45 +87,104 @@ export function WishViews({ records, metadata, metadataLoading }: {
 function PoolCard({ pool, metadata }: { pool: Summary['pools'][number]; metadata: WishMetadata }) {
   const t = useTranslations('wish');
   const format = useFormatter();
-  function pity(value: typeof pool.fivePity, limit: number) {
+  const layoutKey = `Control.PanelSelector.StatisticsCard.OrangeList${({ 301: 0, 302: 1, 500: 2, 200: 3 } as const)[pool.type]}`;
+  const view = useSyncExternalStore(
+    (onChange) => subscribePoolLayout(layoutKey, onChange),
+    () => readPoolLayout(layoutKey),
+    (): 'grid' => 'grid',
+  );
+  const [measure, setMeasure] = useState<'statistics' | 'proportion'>('statistics');
+  const [expanded, setExpanded] = useState(true);
+  const pulls = pool.five.map(({ pulls }) => pulls).filter((count): count is number => count !== null);
+  const best = pulls.length ? Math.min(...pulls) : null;
+  const worst = pulls.length ? Math.max(...pulls) : null;
+  const hasFeaturedAverage = pool.type === 301 || pool.type === 302;
+  const dateRange = pool.startTime && pool.endTime
+    ? `${new Date(pool.startTime).toISOString().slice(0, 10).replaceAll('-', '.')} - ${new Date(pool.endTime).toISOString().slice(0, 10).replaceAll('-', '.')}`
+    : undefined;
+  function changeView(next: 'grid' | 'list') {
+    writePoolLayout(layoutKey, next);
+  }
+  function pity(value: typeof pool.fivePity) {
     if (!value) return '—';
-    const label = t('pityProgress', { count: format.number(value.count), limit });
-    return value.known ? label : t('atLeast', { value: label });
+    return format.number(value.count);
   }
 
   return <Card className="wish-pool">
-    <CardContent className="stack">
-      <div className="wish-pool-heading"><h2>{t(pool.name)}</h2><span>{t('pulls', { count: pool.total })}</span></div>
-      <dl className="wish-metrics">
-        <div><dt>{t('pityFive')}</dt><dd>{pity(pool.fivePity, pool.limit)}
-          {pool.fivePity && <progress aria-label={t('pityFive')} value={Math.min(pool.fivePity.count, pool.limit)} max={pool.limit} />}
-        </dd></div>
-        <div><dt>{t('pityFour')}</dt><dd>{pity(pool.fourPity, 10)}
-          {pool.fourPity && <progress aria-label={t('pityFour')} value={Math.min(pool.fourPity.count, 10)} max={10} />}
-        </dd></div>
-        <div><dt>{t('average')}</dt><dd>{pool.average === null ? '—' : format.number(pool.average, { maximumFractionDigits: 1 })}</dd></div>
-        {(pool.type === 301 || pool.type === 302) && <div><dt>{t('featuredAverage')}</dt>
-          <dd>{pool.featuredAverage === null ? '—' : format.number(pool.featuredAverage, { maximumFractionDigits: 1 })}</dd>
-        </div>}
-      </dl>
-      <div className="wish-rarities" aria-label={t('rarities')}>
-        {[[5, pool.five.length], [4, pool.four], [3, pool.three]].map(([rarity, count]) =>
-          <span key={rarity} data-rarity={rarity} title={t('stars', { count: rarity })}>{t('starCount', { rarity, count })}</span>)}
+    <CardContent className="wish-pool-content">
+      <header className="wish-pool-topbar">
+        <h2>{t(pool.name)}</h2>
+        <div className="wish-pool-layout" aria-label={t('itemLayout')}>
+          <button type="button" aria-label={t('listLayout')} aria-pressed={view === 'list'} onClick={() => changeView('list')}><List /></button>
+          <button type="button" aria-label={t('gridLayout')} aria-pressed={view === 'grid'} onClick={() => changeView('grid')}><Grid2X2 /></button>
+          <button type="button" aria-label={expanded ? t('collapsePool') : t('expandPool')} aria-expanded={expanded} onClick={() => setExpanded(!expanded)}>
+            <ChevronDown className={expanded ? 'wish-chevron-expanded' : ''} />
+          </button>
+        </div>
+      </header>
+      <div className="wish-pool-summary">
+        <div className="wish-pool-total"><strong>{pool.total}</strong><span>{t('pullUnit')}</span></div>
+        <div className="wish-pity-bars">
+          <div className="wish-pity-bar" data-rarity="5">
+            <span>{t('pityFive')}</span><strong>{pity(pool.fivePity)}</strong>
+            {pool.fivePity && <i style={{ width: `${Math.min(pool.fivePity.count / pool.limit, 1) * 100}%` }} />}
+          </div>
+          <div className="wish-pity-bar" data-rarity="4">
+            <span>{t('pityFour')}</span><strong>{pity(pool.fourPity)}</strong>
+            {pool.fourPity && <i style={{ width: `${Math.min(pool.fourPity.count / 10, 1) * 100}%` }} />}
+          </div>
+        </div>
       </div>
-      {pool.five.length > 0 && <details className="wish-five">
-        <summary>{t('fiveHistory')}</summary>
-        <ul className="wish-list">
-          {pool.five.map(({ record, pulls, featured, guaranteed }) => <li key={record.Id}>
-            <WishItemLabel item={metadata.items.get(record.ItemId)} id={record.ItemId} />
-            <span>{pulls === null ? '—' : t('pulls', { count: pulls })}</span>
-            {guaranteed ? <span className="wish-tag">{t('guaranteed')}</span>
-              : featured && <span className="wish-tag">{t('featured')}</span>}
-            <time dateTime={record.Time}>{format.dateTime(new Date(record.Time), dateFormat)}</time>
-          </li>)}
-        </ul>
-      </details>}
+      {dateRange && <p className="wish-pool-dates">{dateRange}</p>}
+      {expanded && <>
+        <WishMeasureTabs value={measure} onChange={setMeasure} labels={{ statistics: t('statistics'), proportion: t('proportion'), ariaLabel: t('statisticsViews') }} />
+        {measure === 'statistics' ? <div className={`wish-pool-stats ${hasFeaturedAverage ? 'has-featured' : ''}`}>
+          <div><span>{t('average')}</span><strong>{pool.average === null ? '—' : t('averageCount', { count: format.number(pool.average, { minimumFractionDigits: 2, maximumFractionDigits: 2 }) })}</strong></div>
+          {hasFeaturedAverage && <div><span>{t('featuredAverage')}</span><strong>{pool.featuredAverage === null ? '—' : t('averageCount', { count: format.number(pool.featuredAverage, { minimumFractionDigits: 2, maximumFractionDigits: 2 }) })}</strong></div>}
+          <div className="wish-pool-extremes">
+            <div><strong>{worst === null ? '—' : t('unluckiest', { count: worst })}</strong></div>
+            <div><strong>{best === null ? '—' : t('luckiest', { count: best })}</strong></div>
+          </div>
+        </div> : <div className="wish-pool-ratios" aria-label={t('rarities')}>
+          {[[5, pool.five.length], [4, pool.four], [3, pool.three]].map(([rarity, count]) => {
+            const percentage = pool.total ? count / pool.total * 100 : 0;
+            return <div key={rarity} data-rarity={rarity}>
+              <span>{t('stars', { count: rarity })}</span>
+              <strong>{format.number(count)} <small>[{format.number(percentage, { maximumFractionDigits: 2 })}%]</small></strong>
+            </div>;
+          })}
+        </div>}
+        <WishPoolItems items={pool.five} metadata={metadata} limit={pool.limit} view={view} />
+      </>}
     </CardContent>
   </Card>;
+}
+
+function WishPoolItems({ items, metadata, limit, view }: {
+  items: Summary['pools'][number]['five']; metadata: WishMetadata; limit: number; view: 'grid' | 'list';
+}) {
+  const t = useTranslations('wish');
+  const format = useFormatter();
+  if (!items.length) return <p className="wish-empty">{t('emptyItems')}</p>;
+  return <ul className={`wish-pool-items ${view === 'list' ? 'is-list' : ''}`}>
+    {items.map(({ record, pulls, featured, guaranteed }) => {
+      const item = metadata.items.get(record.ItemId);
+      const src = item && wishItemImage(item);
+      const name = item?.name ?? t('unknownItem', { id: String(record.ItemId) });
+      const color = item ? wishItemColor(item.name) : undefined;
+      const time = format.dateTime(new Date(record.Time), dateFormat);
+      const style: CSSProperties = {
+        ...(color ? { '--wish-item-color': color } : {}),
+        '--wish-pull-progress': `${pulls === null ? 0 : Math.min(pulls / limit, 1) * 100}%`,
+      } as CSSProperties;
+      return <li key={record.Id} data-rarity={item?.rarity} data-up={featured === true} data-guaranteed={guaranteed} title={`${name} · ${time}`} style={style}>
+        <span className="wish-pool-item-icon">{src && <WishImage src={src} />}</span>
+        <span className="wish-pool-item-count">{pulls === null ? '—' : pulls}</span>
+        <span className="wish-pool-item-name">{name}</span>
+        {view === 'list' && <span className="wish-pool-item-flags">{guaranteed ? t('guaranteed') : featured ? t('featured') : ''}</span>}
+      </li>;
+    })}
+  </ul>;
 }
 
 function bannerKey(event: WishEvent) {
@@ -109,13 +203,16 @@ function WishHistory({ events, metadata }: { events: Summary['history']; metadat
 
   return <div className="stack">
     <div className="wish-field">
-      <label htmlFor="wish-event">{t('event')}</label>
-      <select id="wish-event" className="wish-select" value={bannerKey(event)} onChange={(change) => setSelectedKey(change.target.value)}>
-        {events.map(({ event }) => {
-          const key = bannerKey(event);
-          return <option value={key} key={key}>{event.version} · {event.name}</option>;
-        })}
-      </select>
+      <label id="wish-event-label" htmlFor="wish-event">{t('event')}</label>
+      <Select value={bannerKey(event)} onValueChange={setSelectedKey}>
+        <SelectTrigger id="wish-event" aria-labelledby="wish-event-label" className="wish-select"><SelectValue /></SelectTrigger>
+        <SelectContent position="popper" align="start" className="min-w-(--radix-select-trigger-width)">
+          {events.map(({ event }) => {
+            const key = bannerKey(event);
+            return <SelectItem value={key} key={key}>{event.version} · {event.name}</SelectItem>;
+          })}
+        </SelectContent>
+      </Select>
     </div>
     <Card><CardContent className="stack">
       {banner && <WishImage key={banner} src={banner} banner />}
@@ -154,18 +251,24 @@ function WishDetails({ records, metadata }: { records: WishRecord[]; metadata: W
 
   return <div className="stack">
     <div className="wish-filters">
-      <div className="wish-field"><label htmlFor="wish-pool-filter">{t('poolFilter')}</label>
-        <select id="wish-pool-filter" className="wish-select" value={type} onChange={(event) => { setType(event.target.value); setPage(0); }}>
-          <option value="">{t('allPools')}</option>
-          {Object.entries(poolLabels).map(([id, label]) => <option key={id} value={id}>{t(label)}</option>)}
-        </select>
+      <div className="wish-field"><label id="wish-pool-filter-label" htmlFor="wish-pool-filter">{t('poolFilter')}</label>
+        <Select value={type || 'all'} onValueChange={(value) => { setType(value === 'all' ? '' : value); setPage(0); }}>
+          <SelectTrigger id="wish-pool-filter" aria-labelledby="wish-pool-filter-label" className="wish-select"><SelectValue /></SelectTrigger>
+          <SelectContent position="popper" align="start" className="min-w-(--radix-select-trigger-width)">
+            <SelectItem value="all">{t('allPools')}</SelectItem>
+            {Object.entries(poolLabels).map(([id, label]) => <SelectItem key={id} value={id}>{t(label)}</SelectItem>)}
+          </SelectContent>
+        </Select>
       </div>
-      <div className="wish-field"><label htmlFor="wish-rarity-filter">{t('rarityFilter')}</label>
-        <select id="wish-rarity-filter" className="wish-select" value={rarity} onChange={(event) => { setRarity(event.target.value); setPage(0); }}>
-          <option value="">{t('allRarities')}</option>
-          {[5, 4, 3].map((count) => <option key={count} value={count}>{t('stars', { count })}</option>)}
-          <option value="0">{t('unknownRarity')}</option>
-        </select>
+      <div className="wish-field"><label id="wish-rarity-filter-label" htmlFor="wish-rarity-filter">{t('rarityFilter')}</label>
+        <Select value={rarity || 'all'} onValueChange={(value) => { setRarity(value === 'all' ? '' : value); setPage(0); }}>
+          <SelectTrigger id="wish-rarity-filter" aria-labelledby="wish-rarity-filter-label" className="wish-select"><SelectValue /></SelectTrigger>
+          <SelectContent position="popper" align="start" className="min-w-(--radix-select-trigger-width)">
+            <SelectItem value="all">{t('allRarities')}</SelectItem>
+            {[5, 4, 3].map((count) => <SelectItem key={count} value={String(count)}>{t('stars', { count })}</SelectItem>)}
+            <SelectItem value="0">{t('unknownRarity')}</SelectItem>
+          </SelectContent>
+        </Select>
       </div>
     </div>
     {matches.length ? <ul className="wish-list wish-records">

@@ -22,8 +22,8 @@ export type WishMetadata = { items: ReadonlyMap<number, WishItem>; events: reado
 export const pools = [
   { type: 301, name: 'character', limit: 90 },
   { type: 302, name: 'weapon', limit: 80 },
-  { type: 500, name: 'chronicled', limit: 90 },
   { type: 200, name: 'standard', limit: 90 },
+  { type: 500, name: 'chronicled', limit: 90 },
 ] as const;
 
 type FiveStar = {
@@ -34,6 +34,57 @@ type FiveStar = {
 };
 type ItemCount = { item: WishItem; count: number };
 type EventCount = { event: WishEvent; total: number; items: Map<number, ItemCount> };
+const itemColors = new Map<string, string>();
+const md5Shifts = [7, 12, 17, 22, 5, 9, 14, 20, 4, 11, 16, 23, 6, 10, 15, 21];
+const md5Constants = Array.from({ length: 64 }, (_, index) => Math.floor(Math.abs(Math.sin(index + 1)) * 0x100000000));
+
+export function wishItemColor(name: string) {
+  const cached = itemColors.get(name);
+  if (cached) return cached;
+  const input = new TextEncoder().encode(name);
+  const paddedLength = Math.ceil((input.length + 9) / 64) * 64;
+  const padded = new Uint8Array(paddedLength);
+  padded.set(input);
+  padded[input.length] = 0x80;
+  const view = new DataView(padded.buffer);
+  view.setUint32(paddedLength - 8, input.length * 8, true);
+  view.setUint32(paddedLength - 4, Math.floor(input.length / 0x20000000), true);
+
+  let a0 = 0x67452301;
+  let b0 = 0xefcdab89;
+  let c0 = 0x98badcfe;
+  let d0 = 0x10325476;
+  for (let offset = 0; offset < paddedLength; offset += 64) {
+    const words = Array.from({ length: 16 }, (_, index) => view.getUint32(offset + index * 4, true));
+    let a = a0;
+    let b = b0;
+    let c = c0;
+    let d = d0;
+    for (let index = 0; index < 64; index += 1) {
+      let f: number;
+      let word: number;
+      if (index < 16) { f = (b & c) | (~b & d); word = index; }
+      else if (index < 32) { f = (d & b) | (~d & c); word = (5 * index + 1) % 16; }
+      else if (index < 48) { f = b ^ c ^ d; word = (3 * index + 5) % 16; }
+      else { f = c ^ (b | ~d); word = (7 * index) % 16; }
+      const round = (a + f + md5Constants[index] + words[word]) >>> 0;
+      const shift = md5Shifts[Math.floor(index / 16) * 4 + (index % 4)];
+      const rotated = (round << shift) | (round >>> (32 - shift));
+      [a, d, c, b] = [d, c, b, (b + rotated) >>> 0];
+    }
+    a0 = (a0 + a) >>> 0;
+    b0 = (b0 + b) >>> 0;
+    c0 = (c0 + c) >>> 0;
+    d0 = (d0 + d) >>> 0;
+  }
+  const digest = new Uint8Array(16);
+  const digestView = new DataView(digest.buffer);
+  [a0, b0, c0, d0].forEach((word, index) => digestView.setUint32(index * 4, word, true));
+  const average = (start: number) => Math.floor((digest[start] + digest[start + 1] + digest[start + 2] + digest[start + 3] + digest[start + 4]) / 5);
+  const color = `rgb(${average(0)} ${average(5)} ${average(10)})`;
+  itemColors.set(name, color);
+  return color;
+}
 
 function createPool(pool: (typeof pools)[number]) {
   return {
@@ -50,6 +101,8 @@ function createPool(pool: (typeof pools)[number]) {
     lastFeatured: 0,
     featuredPulls: [] as number[],
     missingFeatured: false,
+    startTime: undefined as string | undefined,
+    endTime: undefined as string | undefined,
   };
 }
 
@@ -108,6 +161,9 @@ export function summarizeWishes(records: readonly WishRecord[], metadata: WishMe
     if (!pool) continue;
 
     pool.total += 1;
+    const recordTime = Date.parse(record.Time);
+    if (!pool.startTime || recordTime < Date.parse(pool.startTime)) pool.startTime = record.Time;
+    if (!pool.endTime || recordTime > Date.parse(pool.endTime)) pool.endTime = record.Time;
     if (!item) {
       pool.unknown += 1;
       pool.lastUnknown = pool.total;

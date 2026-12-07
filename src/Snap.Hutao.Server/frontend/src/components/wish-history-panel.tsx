@@ -6,6 +6,7 @@ import { useEffect, useState } from 'react';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent } from '@/components/ui/card';
 import { Skeleton } from '@/components/ui/skeleton';
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { errorKey, portalJson, web } from '@/lib/portal';
 import { loadWishMetadata, metadataRefreshInterval } from '@/lib/wish-metadata';
 import type { WishMetadata, WishRecord } from '@/lib/wish-statistics';
@@ -49,12 +50,15 @@ export function WishHistoryPanel() {
         : <>
           <div className="wish-toolbar">
             <div className="wish-field">
-              <label htmlFor="wish-uid">{t('archive')}</label>
-              <select id="wish-uid" className="wish-select" value={uid} onChange={(event) => setSelection(event.target.value)}>
-                {rows.map((row) => <option key={row.Uid} value={row.Uid}>
-                  {t('archiveOption', { uid: row.Uid, count: format.number(row.ItemCount) })}
-                </option>)}
-              </select>
+              <label id="wish-uid-label" htmlFor="wish-uid">{t('archive')}</label>
+              <Select value={uid} onValueChange={setSelection}>
+                <SelectTrigger id="wish-uid" aria-labelledby="wish-uid-label" className="wish-select"><SelectValue /></SelectTrigger>
+                <SelectContent position="popper" align="start" className="min-w-(--radix-select-trigger-width)">
+                  {rows.map((row) => <SelectItem key={row.Uid} value={row.Uid}>
+                    {t('archiveOption', { uid: row.Uid, count: format.number(row.ItemCount) })}
+                  </SelectItem>)}
+                </SelectContent>
+              </Select>
             </div>
             <div className="wish-toolbar-actions">
               <ExportPanel rows={rows} activeUid={uid} />
