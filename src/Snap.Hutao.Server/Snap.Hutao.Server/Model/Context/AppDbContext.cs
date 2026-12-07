@@ -12,6 +12,7 @@ using Snap.Hutao.Server.Model.Entity.Redeem;
 using Snap.Hutao.Server.Model.Entity.RoleCombat;
 using Snap.Hutao.Server.Model.Entity.SpiralAbyss;
 using Snap.Hutao.Server.Model.Entity.Telemetry;
+using Snap.Hutao.Server.Service.OAuth;
 
 namespace Snap.Hutao.Server.Model.Context;
 
@@ -115,6 +116,18 @@ public sealed class AppDbContext : IdentityDbContext<HutaoUser, IdentityRole<int
         var entry = Entry(user);
         await entry.ReloadAsync().ConfigureAwait(false);
         return entry.State is not EntityState.Detached;
+    }
+
+    internal async Task<bool> TryRemoveOAuthBindingAsync(int userId, OAuthProviderKind kind, long? bindingId = null, CancellationToken cancellationToken = default)
+    {
+        IQueryable<OAuthBindIdentity> bindings = OAuthBindIdentities.Where(binding => binding.UserId == userId && binding.ProviderKind == kind);
+        if (bindingId is long id)
+        {
+            bindings = bindings.Where(binding => binding.Id == id);
+        }
+
+        int removed = await bindings.Where(binding => binding.User.PasswordHash != null).ExecuteDeleteAsync(cancellationToken).ConfigureAwait(false);
+        return removed > 0 || !await bindings.AnyAsync(cancellationToken).ConfigureAwait(false);
     }
 
     /// <inheritdoc/>

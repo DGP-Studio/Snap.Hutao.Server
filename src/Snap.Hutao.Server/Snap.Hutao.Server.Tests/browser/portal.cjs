@@ -233,10 +233,21 @@ async function checkAccountLayout(browser, local) {
     await menu.and(page.locator(':focus')).waitFor();
 
     let githubLinked = false;
+    let hasPassword = true;
+    let unlinks = 0;
+    const bindingId = '9007199254740993';
     const authorization = 'https://github.com/login/oauth/authorize?fixture=profile';
     await page.route(local + account + '/profile', (route) => route.fulfill({
-      json: { email: 'fixture@example.com', emailVerified: true, hasPassword: true, githubLinked },
+      json: { email: 'fixture@example.com', emailVerified: true, hasPassword, githubLinked,
+        githubAccount: githubLinked ? { bindingId, username: 'fixture-user' } : undefined },
     }));
+    await page.route(local + account + '/profile/github/' + bindingId, (route) => {
+      assert.equal(route.request().method(), 'DELETE');
+      assert.equal(route.request().headers()['x-hutao-csrf'], 'fixture-csrf');
+      unlinks++;
+      githubLinked = false;
+      return route.fulfill({ json: { email: 'fixture@example.com', emailVerified: true, hasPassword, githubLinked } });
+    });
     await page.route(local + auth + '/github/bind', (route) => {
       assert.equal(route.request().method(), 'POST');
       assert.equal(route.request().headers()['x-hutao-csrf'], 'fixture-csrf');
@@ -260,11 +271,38 @@ async function checkAccountLayout(browser, local) {
     assert.equal(await columns.evaluate(columnCount), 1);
     await page.setViewportSize({ width: 1440, height: 930 });
     assert.equal(await columns.evaluate(columnCount), 2);
+    const [emailCard, passwordCard] = await columns.locator(':scope > [data-slot="card"]').evaluateAll(
+      (cards) => cards.map((card) => ({ y: card.getBoundingClientRect().y, height: card.getBoundingClientRect().height })),
+    );
+    assert.deepEqual(emailCard, passwordCard);
     await linkGithub.click();
     await page.getByText('GitHub account linked.', { exact: true }).waitFor();
     assert.equal(await linkGithub.count(), 0);
+    const githubProfile = page.getByRole('link', { name: 'GitHub profile for fixture-user (opens in a new tab)' });
+    assert.equal(await githubProfile.getAttribute('href'), 'https://github.com/fixture-user');
+    assert.equal(await githubProfile.getAttribute('target'), '_blank');
+    assert.equal(await githubProfile.locator('img').getAttribute('src'), '/github-mark.svg');
+
+    const unlink = page.getByRole('button', { name: 'Unlink GitHub', exact: true });
+    const confirmation = page.getByRole('alertdialog', { name: 'Unlink GitHub' });
+    await unlink.click();
+    await confirmation.getByRole('button', { name: 'Cancel' }).click();
+    await confirmation.waitFor({ state: 'hidden' });
+    assert.equal(unlinks, 0);
+    await unlink.click();
+    await confirmation.getByRole('button', { name: 'Unlink GitHub' }).click();
+    await page.getByText('GitHub account unlinked.', { exact: true }).waitFor();
+    await linkGithub.waitFor();
+    assert.equal(unlinks, 1);
+
+    githubLinked = true;
+    hasPassword = false;
+    await page.reload();
+    await githubProfile.waitFor();
+    assert.equal(await unlink.isDisabled(), true);
+    await page.getByText('Set a Passport password before unlinking GitHub.', { exact: true }).waitFor();
     console.log('Account layout passed on desktop and mobile.');
-    console.log('Profile layout and GitHub binding passed with simulated authorization.');
+    console.log('Profile card heights, GitHub profile links, binding and protected unlink passed.');
   } finally {
     await page.close();
   }
@@ -650,26 +688,27 @@ async function main() {
     await page.waitForFunction(() => document.documentElement.lang === 'en');
     assert.equal(new URL(page.url()).pathname, '/');
     assert.equal(await page.locator('html').getAttribute('lang'), 'en');
-    await page.getByText('Waiting for human verification…').waitFor();
+    const waitForLoginVerification = () => page.waitForFunction(() => window.hutaoFixtureTurnstileCallbacks?.length > 0);
+    await waitForLoginVerification();
     const githubButton = page.getByRole('button', { name: 'Continue with GitHub' });
     assert.equal(await githubButton.isEnabled(), true);
     assert.equal(await page.locator('.github-mark').evaluate((image) => image.naturalWidth > 0), true);
     await page.goto(local + '/gacha-export.html');
     await page.waitForURL((url) => url.pathname === '/' && url.searchParams.has('returnTo'));
     await page.goto(local + '/?returnTo=%2Fen%2Faccount%2Fgacha-export%2F');
-    await page.getByText('Waiting for human verification…').waitFor();
+    await waitForLoginVerification();
     await githubButton.waitFor({ state: 'visible' });
     assert.equal(await githubButton.isEnabled(), true);
     await githubButton.click();
     await page.getByRole('region', { name: 'Notifications' }).getByRole('status').getByText(/GitHub authorization was cancelled/).waitFor();
-    await page.getByText('Waiting for human verification…').waitFor();
+    await waitForLoginVerification();
     await page.evaluate(() => window.hutaoCompleteTurnstile());
     await page.getByRole('button', { name: 'Sign in', exact: true }).waitFor({ state: 'visible' });
     await page.getByLabel('Email', { exact: true }).fill('fixture@example.com');
     await page.getByLabel('Password', { exact: true }).fill('wrong-password');
     await page.getByRole('button', { name: 'Sign in', exact: true }).click();
     await page.getByRole('alert').getByText('The email or password is incorrect.').waitFor();
-    await page.getByText('Waiting for human verification…').waitFor();
+    await waitForLoginVerification();
     await page.evaluate(() => window.hutaoCompleteTurnstile());
     await page.getByLabel('Password', { exact: true }).fill('fixture-password');
     await page.getByRole('button', { name: 'Sign in', exact: true }).click();
@@ -730,7 +769,7 @@ async function main() {
     await page.waitForURL((url) => url.pathname === '/' && url.searchParams.has('returnTo'));
     await page.getByLabel('Email', { exact: true }).fill('admin@example.com');
     await page.getByLabel('Password', { exact: true }).fill('fixture-password');
-    await page.getByText('Waiting for human verification…').waitFor();
+    await waitForLoginVerification();
     await page.evaluate(() => window.hutaoCompleteTurnstile());
     await page.getByRole('button', { name: 'Sign in', exact: true }).click();
     await page.waitForURL('**/account/maintenance/user-agent/');

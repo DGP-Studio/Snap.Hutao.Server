@@ -112,9 +112,7 @@ public class OAuthController : ControllerBase
     public async Task<IActionResult> UnbindAsync([FromQuery(Name = "provider")] OAuthProviderKind kind)
     {
         int userId = this.GetUserId();
-        IQueryable<OAuthBindIdentity> bindings = appDbContext.OAuthBindIdentities.Where(b => b.UserId == userId && b.ProviderKind == kind);
-        int removed = await bindings.Where(binding => binding.User.PasswordHash != null).ExecuteDeleteAsync().ConfigureAwait(false);
-        if (removed == 0 && await bindings.AnyAsync().ConfigureAwait(false))
+        if (!await appDbContext.TryRemoveOAuthBindingAsync(userId, kind).ConfigureAwait(false))
         {
             return Conflict("请先通过邮箱验证设置胡桃通行证密码 | Set a Snap Hutao Passport password by email before unlinking GitHub");
         }

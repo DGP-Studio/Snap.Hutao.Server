@@ -4,6 +4,7 @@ import { BadgeCheck, KeyRound, Mail, ShieldCheck } from 'lucide-react';
 import Image from 'next/image';
 import { useLocale, useTranslations } from 'next-intl';
 import { useEffect, useRef, useState, type FormEvent } from 'react';
+import { AlertDialog, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle, AlertDialogTrigger } from '@/components/ui/alert-dialog';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
@@ -18,7 +19,13 @@ import { ActionProgress, PortalErrorNotice, SuccessNotice } from './portal-feedb
 
 const endpoint = web + '/account/profile';
 
-type Profile = { email: string; emailVerified: boolean; hasPassword: boolean; githubLinked: boolean };
+type Profile = {
+  email: string;
+  emailVerified: boolean;
+  hasPassword: boolean;
+  githubLinked: boolean;
+  githubAccount?: { bindingId: string; username: string };
+};
 
 export function AccountProfilePanel() {
   const t = useTranslations('credentials');
@@ -30,7 +37,12 @@ export function AccountProfilePanel() {
   const [githubResult, setGithubResult] = useState<string>();
   const [githubError, setGithubError] = useState<string>();
   const [githubPending, setGithubPending] = useState(false);
-  const githubStarting = useRef(false);
+  const [unlinkOpen, setUnlinkOpen] = useState(false);
+  const githubBusy = useRef(false);
+  const linkButton = useRef<HTMLButtonElement>(null);
+  const githubAccount = profile?.githubAccount;
+  const githubProfileUrl = githubAccount && /^[A-Za-z0-9_-]{1,39}$/.test(githubAccount.username)
+    ? `https://github.com/${encodeURIComponent(githubAccount.username)}` : undefined;
 
   useEffect(() => {
     let current = true;
@@ -52,8 +64,8 @@ export function AccountProfilePanel() {
   }, [attempt]);
 
   async function linkGithub() {
-    if (githubStarting.current) return;
-    githubStarting.current = true;
+    if (githubBusy.current) return;
+    githubBusy.current = true;
     setGithubPending(true);
     setGithubError(undefined);
     setGithubResult(undefined);
@@ -63,7 +75,27 @@ export function AccountProfilePanel() {
     } catch (failure) {
       setGithubError(errorKey(failure));
       setGithubPending(false);
-      githubStarting.current = false;
+      githubBusy.current = false;
+    }
+  }
+
+  async function unlinkGithub() {
+    if (!githubAccount || githubBusy.current) return;
+    githubBusy.current = true;
+    setGithubPending(true);
+    setGithubError(undefined);
+    setGithubResult(undefined);
+    try {
+      const data = await portalJson<Profile>(`${endpoint}/github/${encodeURIComponent(githubAccount.bindingId)}`, 'DELETE');
+      setProfile(data);
+      setUnlinkOpen(false);
+      if (data.githubLinked) setGithubError('conflict');
+      else setGithubResult('unlinked');
+    } catch (failure) {
+      setGithubError(errorKey(failure));
+    } finally {
+      setGithubPending(false);
+      githubBusy.current = false;
     }
   }
 
@@ -86,20 +118,59 @@ export function AccountProfilePanel() {
             </dd></div>
             <div><dt>{t('password')}</dt><dd>{t(profile.hasPassword ? 'passwordSet' : 'passwordUnset')}</dd></div>
             <div><dt>GitHub</dt><dd className="flex min-w-0 flex-wrap items-center justify-end gap-2">
-              <span>{t(profile.githubLinked ? 'githubLinked' : 'githubUnlinked')}</span>
-              {!profile.githubLinked && <Button type="button" variant="outline" size="sm" disabled={githubPending} onClick={() => void linkGithub()}>
+              {githubProfileUrl && githubAccount ? (
+                <a className="inline-flex items-center gap-2 hover:underline" href={githubProfileUrl} target="_blank" rel="noopener noreferrer"
+                  aria-label={t('githubProfile', { username: githubAccount.username })}>
+                  <Image className="github-mark" src="/github-mark.svg" alt="" width={16} height={16} />
+                  @{githubAccount.username}
+                </a>
+              ) : <span>{t(profile.githubLinked ? 'githubLinked' : 'githubUnlinked')}</span>}
+              {profile.githubLinked && githubAccount && <>
+                <AlertDialog open={unlinkOpen} onOpenChange={(open) => {
+                  if (githubPending) return;
+                  setGithubError(undefined);
+                  setUnlinkOpen(open);
+                }}>
+                  <AlertDialogTrigger asChild>
+                    <Button type="button" variant="outline" size="sm" disabled={!profile.hasPassword || githubPending}>{t('unlinkGithub')}</Button>
+                  </AlertDialogTrigger>
+                  <AlertDialogContent onCloseAutoFocus={(event) => {
+                    if (!linkButton.current) return;
+                    event.preventDefault();
+                    linkButton.current.focus();
+                  }}>
+                    <AlertDialogHeader>
+                      <AlertDialogTitle>{t('unlinkGithub')}</AlertDialogTitle>
+                      <AlertDialogDescription>{t('githubUnlinkConfirm')}</AlertDialogDescription>
+                    </AlertDialogHeader>
+                    <PortalErrorNotice code={githubError} persistent toast={false} />
+                    <AlertDialogFooter>
+                      <AlertDialogCancel disabled={githubPending}>{common('cancel')}</AlertDialogCancel>
+                      <Button type="button" variant="destructive" disabled={githubPending} onClick={() => void unlinkGithub()}>
+                        {githubPending && <ActionProgress />}{t('unlinkGithub')}
+                      </Button>
+                    </AlertDialogFooter>
+                  </AlertDialogContent>
+                </AlertDialog>
+                {!profile.hasPassword && <span className="form-help basis-full">{t('githubUnlinkPasswordHelp')}</span>}
+              </>}
+              {!profile.githubLinked && <Button ref={linkButton} type="button" variant="outline" size="sm" disabled={githubPending} onClick={() => void linkGithub()}>
                 {githubPending ? <ActionProgress /> : <Image className="github-mark" src="/github-mark.svg" alt="" width={16} height={16} />}
                 {t('linkGithub')}
               </Button>}
             </dd></div>
           </dl>
           {githubResult === 'linked' && profile.githubLinked && <SuccessNotice>{t('githubLinkSuccess')}</SuccessNotice>}
+          {githubResult === 'unlinked' && !profile.githubLinked && <SuccessNotice>{t('githubUnlinkSuccess')}</SuccessNotice>}
           {githubResult === 'cancelled' && <p role="status" className="form-help">{t('githubLinkCancelled')}</p>}
           {(githubResult === 'failed' || githubResult === 'expired') && <p role="alert" className="persistent-error">
             {t(githubResult === 'expired' ? 'githubLinkExpired' : 'githubLinkFailed')}
           </p>}
-          <PortalErrorNotice code={githubError} persistent />
-          {!profile.emailVerified && <VerifyEmailForm onVerified={() => { setProfile({ ...profile, emailVerified: true }); setVerified(true); }} />}
+          {!unlinkOpen && <PortalErrorNotice code={githubError} persistent />}
+          {!profile.emailVerified && <VerifyEmailForm onVerified={() => {
+            setProfile((current) => current && { ...current, emailVerified: true });
+            setVerified(true);
+          }} />}
         </CardContent>
       </Card>
       <div className="profile-forms">
@@ -156,8 +227,8 @@ function EmailChangeForm() {
 
   return <Card className="min-w-0">
     <CardHeader><CardTitle><h2 className="flex items-center gap-2"><Mail size={19} />{t('changeEmail')}</h2></CardTitle></CardHeader>
-    <CardContent>
-      <form method="post" className="stack" onSubmit={submit} aria-busy={action.busy}>
+    <CardContent className="flex flex-1 flex-col">
+      <form method="post" className="stack flex-1" onSubmit={submit} aria-busy={action.busy}>
         <div className="stack rounded-lg border border-border bg-muted/30 p-4">
           <h3 className="text-sm font-semibold">{t('verifyCurrentAddress')}</h3>
           {current.requestId && <CodeInput key={current.requestId} id="current-email-code" label={t('currentEmailCode')} />}
@@ -174,7 +245,7 @@ function EmailChangeForm() {
         </div>
         <p className="form-help">{t('oldEmailHelp')}</p>
         <PortalErrorNotice code={action.error} persistent />
-        <Button className="self-start" disabled={action.busy || current.sending || next.sending || !current.requestId || !next.requestId}>
+        <Button className="mt-auto self-start" disabled={action.busy || current.sending || next.sending || !current.requestId || !next.requestId}>
           {action.busy && <ActionProgress />}{t('changeEmail')}
         </Button>
       </form>
@@ -205,8 +276,8 @@ function PasswordChangeForm({ hasPassword }: { hasPassword: boolean }) {
 
   return <Card className="min-w-0">
     <CardHeader><CardTitle><h2 className="flex items-center gap-2"><KeyRound size={19} />{title}</h2></CardTitle></CardHeader>
-    <CardContent>
-      <form method="post" className="stack" onSubmit={submit} aria-busy={action.busy}>
+    <CardContent className="flex flex-1 flex-col">
+      <form method="post" className="stack flex-1" onSubmit={submit} aria-busy={action.busy}>
         {hasPassword ? <div className="field">
           <Label htmlFor="current-password">{t('currentPassword')}</Label>
           <Input id="current-password" name="current-password" type="password" autoComplete="current-password" maxLength={1024} required />
@@ -218,7 +289,7 @@ function PasswordChangeForm({ hasPassword }: { hasPassword: boolean }) {
         <PasswordInputs />
         <p className="form-help">{t('signInAgain')}</p>
         <PortalErrorNotice code={action.error} persistent />
-        <Button className="self-start" disabled={action.busy || code.sending || (!hasPassword && !code.requestId)}>
+        <Button className="mt-auto self-start" disabled={action.busy || code.sending || (!hasPassword && !code.requestId)}>
           {action.busy && <ActionProgress />}{title}
         </Button>
       </form>

@@ -190,7 +190,7 @@ body:has(> .account-viewport) { min-height: 0; overflow: hidden; }
 .page-heading p { max-width: 72ch; margin-top: 11px; color: var(--muted-foreground); line-height: 1.6; overflow-wrap: anywhere; }
 .form-card { width: min(100%, 720px); }
 .form-card:not(.export-card) { width: min(100%, 586px); }
-.profile-forms { display: grid; grid-template-columns: minmax(0, 1fr); align-items: start; gap: 20px; }
+.profile-forms { display: grid; grid-template-columns: minmax(0, 1fr); gap: 20px; }
 @container account-content (width >= 680px) {
   .profile-forms { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }

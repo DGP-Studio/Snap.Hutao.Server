@@ -74,13 +74,13 @@ export function usePortalTurnstile(action: TurnstileAction, active: boolean) {
     token: verification.status === 'verified' ? verification.token : undefined };
 }
 
-export function PortalTurnstile({ captcha }: { captcha: ReturnType<typeof usePortalTurnstile> }) {
+export function PortalTurnstile({ captcha, hideStatus = false }: { captcha: ReturnType<typeof usePortalTurnstile>; hideStatus?: boolean }) {
   const t = useTranslations('login');
   const common = useTranslations('common');
   const { verification, target, refresh } = captcha;
   return <div className="verification" hidden={verification.status === 'disabled'}>
     <div ref={target} aria-label={t('captcha')} />
-    {(verification.status === 'loading' || verification.status === 'pending') && (
+    {!hideStatus && (verification.status === 'loading' || verification.status === 'pending') && (
       <p className="form-help" role="status">{t(verification.status === 'loading' ? 'captchaLoading' : 'captchaPending')}</p>
     )}
     {verification.status === 'failed' && <div className="stack">

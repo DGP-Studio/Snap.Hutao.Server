@@ -31,10 +31,23 @@ public sealed class WebAccountProfileController : ControllerBase
     }
 
     [HttpGet(Profile)]
-    [SwaggerOperation(Summary = "查看当前通行证的安全设置", Description = "使用网页会话 Cookie，返回邮箱和验证、密码及 GitHub 绑定状态。")]
+    [SwaggerOperation(Summary = "查看当前通行证的安全设置", Description = "使用网页会话 Cookie，返回邮箱和验证、密码及 GitHub 绑定状态。已绑定时返回 GitHub 登录名和绑定标识。")]
     public async Task<IActionResult> GetAsync(CancellationToken cancellationToken)
     {
         return Ok(await profiles.ReadAsync(CurrentUser(), cancellationToken).ConfigureAwait(false));
+    }
+
+    [HttpDelete(Profile + "/github/{bindingId:long}")]
+    [SwaggerOperation(Summary = "解除当前通行证的 GitHub 绑定", Description = "提供个人中心返回的绑定标识和网页表单令牌。须已设置通行证密码。返回当前安全设置。")]
+    public async Task<IActionResult> UnlinkGithubAsync(long bindingId, CancellationToken cancellationToken)
+    {
+        HutaoUser user = CurrentUser();
+        if (!await profiles.TryUnlinkGithubAsync(user, bindingId, cancellationToken).ConfigureAwait(false))
+        {
+            return Conflict(new { error = "githubUnlinkPasswordRequired" });
+        }
+
+        return Ok(await profiles.ReadAsync(user, cancellationToken).ConfigureAwait(false));
     }
 
     [HttpPost(Profile + "/code")]

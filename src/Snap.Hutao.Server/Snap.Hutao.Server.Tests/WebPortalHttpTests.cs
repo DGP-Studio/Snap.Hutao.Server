@@ -462,6 +462,56 @@ public sealed class WebPortalHttpTests
     }
 
     [Fact]
+    public async Task ProfileUnlinksOnlyTheSelectedBindingAndRequiresAPassword()
+    {
+        const string profile = "/api/web/account/profile";
+        using ExportTestEnvironment environment = new();
+        environment.Handler.Payload = LoginCaptcha;
+        OAuthBindIdentity ownerBinding = new()
+        {
+            UserId = 1, ProviderKind = OAuthProviderKind.Github, ProviderId = "owner-node", DisplayName = "owner-github", RefreshToken = "fixture-refresh",
+        };
+        OAuthBindIdentity otherBinding = new()
+        {
+            UserId = 2, ProviderKind = OAuthProviderKind.Github, ProviderId = "node-fixture", DisplayName = "other-github", RefreshToken = string.Empty,
+        };
+        environment.Context.OAuthBindIdentities.AddRange(ownerBinding, otherBinding);
+        await environment.Context.SaveChangesAsync();
+        using GithubHandler github = new();
+        await using WebApplication app = await CreateServerAsync(environment, github);
+        using Browser owner = new(app.GetTestServer());
+        using Browser passwordless = new(app.GetTestServer());
+        string ownerUnlink = $"{profile}/github/{ownerBinding.Id}";
+        string otherUnlink = $"{profile}/github/{otherBinding.Id}";
+
+        using HttpResponseMessage anonymous = await owner.WriteAsync(HttpMethod.Delete, ownerUnlink);
+        Assert.Equal(HttpStatusCode.Unauthorized, anonymous.StatusCode);
+        using HttpResponseMessage login = await owner.WriteAsync(HttpMethod.Post, Auth + "/login", new { UserName = Owner, Password, TurnstileToken });
+        login.EnsureSuccessStatusCode();
+        using HttpResponseMessage loaded = await owner.SendAsync(HttpMethod.Get, profile);
+        JsonElement account = (await loaded.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("githubAccount");
+        Assert.Equal("owner-github", account.GetProperty("username").GetString());
+        Assert.Equal(ownerBinding.Id.ToString(), account.GetProperty("bindingId").GetString());
+        Assert.Equal(2, account.EnumerateObject().Count());
+
+        using HttpResponseMessage noCsrf = await owner.SendAsync(HttpMethod.Delete, ownerUnlink);
+        Assert.Equal(HttpStatusCode.BadRequest, noCsrf.StatusCode);
+        using HttpResponseMessage wrongBinding = await owner.WriteAsync(HttpMethod.Delete, otherUnlink);
+        Assert.True((await wrongBinding.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("githubLinked").GetBoolean());
+        using HttpResponseMessage removed = await owner.WriteAsync(HttpMethod.Delete, ownerUnlink);
+        Assert.False((await removed.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("githubLinked").GetBoolean());
+
+        using HttpResponseMessage start = await passwordless.WriteAsync(HttpMethod.Post, Auth + "/github", new { ReturnTo = "/account/profile/" });
+        var query = await GetGithubQueryAsync(start);
+        using HttpResponseMessage callback = await passwordless.SendAsync(HttpMethod.Get, Callback + "?code=test&state=" + query["state"]);
+        Assert.Equal("/account/profile/", callback.Headers.Location?.OriginalString);
+        using HttpResponseMessage rejected = await passwordless.WriteAsync(HttpMethod.Delete, otherUnlink);
+        Assert.Equal(HttpStatusCode.Conflict, rejected.StatusCode);
+        Assert.Equal("githubUnlinkPasswordRequired", (await rejected.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("error").GetString());
+        Assert.Equal(otherBinding.Id, (await environment.Context.OAuthBindIdentities.AsNoTracking().SingleAsync()).Id);
+    }
+
+    [Fact]
     public async Task AccountManagementFiltersMaintainersAndOnlyChangesDeveloperIdentity()
     {
         using ExportTestEnvironment environment = new();
@@ -1019,14 +1069,18 @@ public sealed class WebPortalHttpTests
         services.AddScoped<AccountManagementService>();
         services.AddScoped<BenefitGrantService>();
         services.AddScoped<AccountEmailRecoveryService>();
+        services.AddScoped<WebAccountProfileService>();
+        services.AddSingleton<IWebAccountCodeMailer>(profile?.Mailer ?? new ProfileMailer());
+        services.AddSingleton<WebAccountCodeDelivery>();
         if (profile is { } fixture)
         {
-            services.AddScoped<WebAccountProfileService>();
             services.AddSingleton(provider => new WebAccountCodeStore(provider.GetRequiredService<RedisWebPortalStore>(),
                 environment.Options, fixture.Redis.Prefix));
-            services.AddSingleton<IWebAccountCodeMailer>(fixture.Mailer);
-            services.AddSingleton<WebAccountCodeDelivery>();
             services.AddHostedService(provider => provider.GetRequiredService<WebAccountCodeDelivery>());
+        }
+        else
+        {
+            services.AddSingleton<WebAccountCodeStore>();
         }
 
         services.AddScoped<PassportVerificationService>();

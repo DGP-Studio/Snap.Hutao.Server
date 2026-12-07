@@ -39,14 +39,22 @@ public sealed class WebAccountProfileService
 
     internal async Task<object> ReadAsync(HutaoUser user, CancellationToken cancellationToken)
     {
+        var github = await db.OAuthBindIdentities.Where(binding => binding.UserId == user.Id && binding.ProviderKind == OAuthProviderKind.Github)
+            .Select(binding => new { binding.Id, binding.DisplayName }).SingleOrDefaultAsync(cancellationToken).ConfigureAwait(false);
         return new
         {
             email = user.UserName,
             emailVerified = user.EmailConfirmed && !string.IsNullOrEmpty(user.Email)
                 && string.Equals(users.NormalizeName(user.Email), user.NormalizedUserName, StringComparison.Ordinal),
             hasPassword = user.PasswordHash is not null,
-            githubLinked = await db.OAuthBindIdentities.AnyAsync(binding => binding.UserId == user.Id && binding.ProviderKind == OAuthProviderKind.Github, cancellationToken).ConfigureAwait(false),
+            githubLinked = github is not null,
+            githubAccount = github is null ? null : new { bindingId = github.Id.ToString(CultureInfo.InvariantCulture), username = github.DisplayName },
         };
+    }
+
+    internal Task<bool> TryUnlinkGithubAsync(HutaoUser user, long bindingId, CancellationToken cancellationToken)
+    {
+        return db.TryRemoveOAuthBindingAsync(user.Id, OAuthProviderKind.Github, bindingId, cancellationToken);
     }
 
     internal async Task<WebAccountResult> SendResetCodeAsync(HttpContext context, WebAccountCodeRequest request)

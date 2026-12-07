@@ -130,7 +130,7 @@ export function LoginPanel() {
                     </div>
                     <Input ref={password} id="password" name="password" type="password" required maxLength={1024} autoComplete="current-password" disabled={!!pending} />
                   </div>
-                  <PortalTurnstile captcha={captcha} />
+                  <PortalTurnstile captcha={captcha} hideStatus />
                   <Button type="submit" className="w-full" disabled={!!pending || !captcha.ready}>
                     {pending === 'password' ? <ActionProgress /> : <ArrowRight />} {t('submit')}
                   </Button>
@@ -139,7 +139,6 @@ export function LoginPanel() {
                 <Button type="button" variant="outline" className="w-full" disabled={!!pending} onClick={() => void signIn('github')}>
                   {pending === 'github' ? <ActionProgress /> : <Image className="github-mark" src="/github-mark.svg" alt="" width={18} height={18} />} {t('github')}
                 </Button>
-                <p className="form-help">{t('help')}</p>
               </>
             )}
           </CardContent>
