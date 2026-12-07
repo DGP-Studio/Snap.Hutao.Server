@@ -46,8 +46,6 @@ try
         return 0;
     }
 
-    StoredSession session = await GetSessionAsync();
-    http.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", session.AccessToken);
     switch (args[2])
     {
         case "me":
@@ -64,7 +62,7 @@ try
             using (StreamContent body = new(input))
             {
                 body.Headers.ContentType = new MediaTypeHeaderValue("application/json");
-                using HttpResponseMessage response = await http.PostAsync(Api + "gacha/records", body);
+                using HttpResponseMessage response = await SendAuthorizedAsync(HttpMethod.Post, "gacha/records", body);
                 response.EnsureSuccessStatusCode();
                 Console.WriteLine(await response.Content.ReadAsStringAsync());
             }
@@ -165,6 +163,8 @@ async Task<StoredSession> GetSessionAsync()
         return session;
     }
 
+    // A one-use refresh token must not survive a crash or a lost refresh response.
+    File.Delete(sessionPath);
     TokenReply reply = await PostTokenAsync(new()
     {
         ["grant_type"] = "refresh_token",
@@ -203,18 +203,18 @@ StoredSession StoreSession(TokenReply reply)
 
 async Task PrintAsync(string path)
 {
-    using HttpResponseMessage response = await http.GetAsync(Api + path);
+    using HttpResponseMessage response = await SendAuthorizedAsync(HttpMethod.Get, path);
     response.EnsureSuccessStatusCode();
     Console.WriteLine(await response.Content.ReadAsStringAsync());
 }
 
 async Task ReadArchiveAsync(string uid)
 {
-    string path = Api + "gacha/records/" + Uri.EscapeDataString(uid);
+    string path = "gacha/records/" + Uri.EscapeDataString(uid);
     string? cursor = null;
     do
     {
-        using HttpResponseMessage response = await http.GetAsync(cursor is null ? path : QueryHelpers.AddQueryString(path, "beforeId", cursor));
+        using HttpResponseMessage response = await SendAuthorizedAsync(HttpMethod.Get, cursor is null ? path : QueryHelpers.AddQueryString(path, "beforeId", cursor));
         response.EnsureSuccessStatusCode();
         using JsonDocument page = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
         foreach (JsonElement item in page.RootElement.GetProperty("Items").EnumerateArray())
@@ -225,4 +225,12 @@ async Task ReadArchiveAsync(string uid)
         cursor = page.RootElement.TryGetProperty("NextBeforeId", out JsonElement next) ? next.GetString() : null;
     }
     while (cursor is not null);
+}
+
+async Task<HttpResponseMessage> SendAuthorizedAsync(HttpMethod method, string path, HttpContent? content = null)
+{
+    StoredSession session = await GetSessionAsync();
+    using HttpRequestMessage request = new(method, Api + path) { Content = content };
+    request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", session.AccessToken);
+    return await http.SendAsync(request);
 }

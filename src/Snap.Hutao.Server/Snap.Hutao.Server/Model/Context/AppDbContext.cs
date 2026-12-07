@@ -75,6 +75,8 @@ public sealed class AppDbContext : IdentityDbContext<HutaoUser, IdentityRole<int
     public DbSet<InvalidGachaUid> InvalidGachaUids { get; set; } = default!;
 
     public DbSet<EntityGachaItem> GachaItems { get; set; } = default!;
+
+    public DbSet<DesktopGachaItem> DesktopGachaItems { get; set; } = default!;
     #endregion
 
     #region Achievement WIP

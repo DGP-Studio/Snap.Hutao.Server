@@ -1032,14 +1032,15 @@ public sealed class WebPortalHttpTests
     [ExportIntegrationFact("HUTAO_EXPORT_TEST_MYSQL", "HUTAO_EXPORT_TEST_REDIS")]
     public async Task DesktopAuthorizationLimitsAccessAndRevokesCredentialsImmediately()
     {
+        await using WebAccountRedisNamespace redis = new();
         using ExportTestEnvironment environment = new(mysql: true);
-        environment.Options.RedisAddress = Environment.GetEnvironmentVariable("HUTAO_EXPORT_TEST_REDIS")!;
+        environment.Options.RedisAddress = redis.ConnectionString;
         environment.Handler.Payload = LoginCaptcha;
         await environment.Context.Users.Where(user => user.Id == 1)
             .ExecuteUpdateAsync(setters => setters.SetProperty(user => user.IsMaintainer, true));
         await environment.Context.Users.Where(user => user.Id == 2)
             .ExecuteUpdateAsync(setters => setters.SetProperty(user => user.GachaLogExpireAt, DateTimeOffset.UtcNow.AddDays(1).ToUnixTimeSeconds()));
-        await using WebApplication app = await CreateServerAsync(environment);
+        await using WebApplication app = await CreateServerAsync(environment, desktopRedisPrefix: redis.Prefix);
         using (IServiceScope scope = app.Services.CreateScope())
         {
             UserManager<HutaoUser> manager = scope.ServiceProvider.GetRequiredService<UserManager<HutaoUser>>();
@@ -1174,18 +1175,22 @@ public sealed class WebPortalHttpTests
         using HttpResponseMessage crossAccount = await ResourceAsync(first.AccessToken, api + "gacha/records/100000001");
         Assert.Equal(HttpStatusCode.NotFound, crossAccount.StatusCode);
 
+        DateTimeOffset storedAt = new(2026, 12, 7, 12, 0, 0, TimeSpan.Zero);
         var upload = new
         {
             Uid = "100000003",
-            Items = new[] { new { Id = "9007199254740997", ItemId = 10000002, GachaType = 301, QueryType = 301, Time = DateTimeOffset.UtcNow } },
+            Items = new[] { new { Id = "9007199254740997", ItemId = 10000002, GachaType = 301, QueryType = 301, Time = storedAt } },
         };
         using HttpResponseMessage saved = await ResourceAsync(first.AccessToken, api + "gacha/records", upload);
         saved.EnsureSuccessStatusCode();
         Assert.Equal(1, (await saved.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("saveCount").GetInt32());
-        using HttpResponseMessage retry = await ResourceAsync(first.AccessToken, api + "gacha/records", upload);
+        var differentTime = upload with { Items = [upload.Items[0] with { Time = storedAt.AddHours(1) }] };
+        using HttpResponseMessage retry = await ResourceAsync(first.AccessToken, api + "gacha/records", differentTime);
         Assert.Equal(0, (await retry.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("saveCount").GetInt32());
         using HttpResponseMessage archive = await ResourceAsync(first.AccessToken, api + "gacha/records/100000003");
-        Assert.Equal("9007199254740997", (await archive.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("Items")[0].GetProperty("Id").GetString());
+        JsonElement record = (await archive.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("Items")[0];
+        Assert.Equal("9007199254740997", record.GetProperty("Id").GetString());
+        Assert.Equal(storedAt, record.GetProperty("Time").GetDateTimeOffset());
 
         using HttpResponseMessage rotated = await RefreshAsync(first.RefreshToken);
         rotated.EnsureSuccessStatusCode();
@@ -1236,7 +1241,8 @@ public sealed class WebPortalHttpTests
     }
 
     private static async Task<WebApplication> CreateServerAsync(ExportTestEnvironment environment, GithubHandler? github = null,
-        IAccountRecoveryMailer? recoveryMailer = null, (ProfileMailer Mailer, WebAccountRedisNamespace Redis)? profile = null)
+        IAccountRecoveryMailer? recoveryMailer = null, (ProfileMailer Mailer, WebAccountRedisNamespace Redis)? profile = null,
+        string? desktopRedisPrefix = null)
     {
         WebApplicationBuilder builder = WebApplication.CreateBuilder();
         builder.WebHost.UseTestServer();
@@ -1258,7 +1264,9 @@ public sealed class WebPortalHttpTests
         services.AddAuthentication("Bearer").AddJwtBearer();
         services.AddWebPortal();
         services.AddScoped<DesktopTokenService>();
-        services.AddSingleton<DesktopFlowStore>();
+        services.AddSingleton(provider => desktopRedisPrefix is null
+            ? new DesktopFlowStore(provider.GetRequiredService<RedisWebPortalStore>())
+            : new DesktopFlowStore(provider.GetRequiredService<RedisWebPortalStore>(), desktopRedisPrefix));
         services.AddScoped<GachaLogService>();
         services.AddMemoryCache();
         services.AddSingleton<IWebPortalStore, MemoryWebPortalStore>();

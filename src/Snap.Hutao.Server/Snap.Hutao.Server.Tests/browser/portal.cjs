@@ -17,8 +17,10 @@ const bulkGrant = '/api/web/maintenance/user-activity/benefit-grants';
 const desktopManagement = '/api/web/maintenance/desktop-applications';
 const desktopGrants = account + '/desktop-applications';
 const desktopRequest = 'p'.repeat(43);
+const desktopApprovalRequest = 'q'.repeat(43);
 const desktopPage = '/desktop-authorize/?request=' + desktopRequest;
-const desktopConsent = '/api/web/desktop-authorization/' + desktopRequest;
+const desktopApprovalPage = '/desktop-authorize/?request=' + desktopApprovalRequest;
+const desktopConsent = '/api/web/desktop-authorization/';
 const desktopClientId = '716acc5a-b183-4dcb-a48e-105322193ce7';
 const metadataHost = 'https://hutao-metadata-pages.snapgenshin.cn';
 const untrustedBanner = 'https://untrusted-wish-assets.example/banner.png';
@@ -645,6 +647,9 @@ async function checkDesktopAuthorization(browser, local, localCallback, callback
     await user.getByRole('heading', { name: 'Authorize Wish Fixture' }).waitFor();
     await user.getByText('Test Publisher', { exact: true }).waitFor();
     await user.getByText('Upload wish records', { exact: true }).waitFor();
+    await user.getByRole('button', { name: 'Switch language to 简体中文' }).click();
+    await user.getByText('当前登录账号', { exact: true }).waitFor();
+    await user.getByRole('button', { name: '切换到英语' }).click();
     await user.getByRole('button', { name: 'Switch account' }).click();
     await user.waitForURL((url) => url.searchParams.get('returnTo') === desktopPage);
     await user.getByRole('button', { name: 'Continue with GitHub' }).click();
@@ -653,6 +658,9 @@ async function checkDesktopAuthorization(browser, local, localCallback, callback
     await user.getByRole('button', { name: 'Cancel', exact: true }).click();
     await user.waitForURL(localCallback + '?error=access_denied&state=fixture-state');
     await user.goto(local + desktopPage);
+    await user.getByRole('alert').getByText(/This authorization request has expired/).waitFor();
+    assert.equal(await user.getByRole('button', { name: 'Authorize', exact: true }).count(), 0);
+    await user.goto(local + desktopApprovalPage);
     await user.getByRole('button', { name: 'Authorize', exact: true }).click();
     await user.waitForURL(localCallback + '?code=fixture-code&state=fixture-state');
     assert.deepEqual(callbacks, [
@@ -663,13 +671,23 @@ async function checkDesktopAuthorization(browser, local, localCallback, callback
     await user.goto(local + '/account/profile/');
     const authorization = user.getByRole('heading', { name: 'Authorized desktop applications' });
     await authorization.waitFor();
-    await user.getByRole('button', { name: 'Revoke access', exact: true }).click();
+    const revoke = user.getByRole('button', { name: 'Revoke access', exact: true });
+    await revoke.press('Enter');
+    await user.getByRole('alertdialog').getByRole('button', { name: 'Cancel' }).click();
+    await user.waitForFunction(() => document.activeElement?.textContent === 'Revoke access');
+    await revoke.press('Enter');
     await user.getByRole('alertdialog').getByRole('button', { name: 'Revoke access' }).click();
     await user.getByText('You have no active desktop application authorizations.').waitFor();
+    await user.waitForFunction(() => document.activeElement?.textContent === 'Authorized desktop applications');
 
-    await administrator.getByRole('button', { name: 'Disable', exact: true }).click();
+    const disable = administrator.getByRole('button', { name: 'Disable', exact: true });
+    await disable.press('Enter');
+    await administrator.getByRole('alertdialog').getByRole('button', { name: 'Cancel' }).click();
+    await administrator.waitForFunction(() => document.activeElement?.textContent === 'Disable');
+    await disable.press('Enter');
     await administrator.getByRole('alertdialog').getByRole('button', { name: 'Disable', exact: true }).click();
     await administrator.getByText('Disabled', { exact: true }).waitFor();
+    await administrator.waitForFunction(() => document.activeElement?.textContent === 'Registered applications');
     console.log('Desktop application registration, browser sign-in, loopback, revocation and disable passed.');
   } finally {
     await administrator.close();
@@ -706,6 +724,7 @@ async function main() {
   const bulkRequests = [];
   let desktopApp;
   let desktopGrant = false;
+  const desktopRequests = new Set([desktopRequest, desktopApprovalRequest]);
   const desktopCallbacks = [];
   const callback = http.createServer((request, response) => {
     if (request.url.startsWith('/hutao/callback?')) desktopCallbacks.push(request.url);
@@ -804,12 +823,15 @@ async function main() {
         desktopGrant = false;
         return json(response, 204);
       }
-      if (route === desktopConsent) {
+      if (route.startsWith(desktopConsent)) {
         if (!signedIn) return json(response, 401);
+        const authorizationId = route.slice(desktopConsent.length);
+        if (!desktopRequests.has(authorizationId)) return json(response, 404, { error: 'desktopRequestExpired' });
         if (request.method === 'GET') return json(response, 200, { ...desktopApp, userId: actorId, userName: 'fixture@example.com' });
         assert.equal(request.headers['x-hutao-csrf'], 'fixture-csrf');
         const body = await readBody(request);
         assert.equal(body.UserId, actorId);
+        desktopRequests.delete(authorizationId);
         desktopGrant = body.Approve;
         return json(response, 200, { callback: localCallback + (body.Approve ? '?code=fixture-code' : '?error=access_denied') + '&state=fixture-state' });
       }

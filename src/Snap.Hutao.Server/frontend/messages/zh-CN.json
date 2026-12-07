@@ -144,7 +144,7 @@
     "disableTitle": "停用「{name}」？",
     "disableDetail": "此应用将立即失去对所有用户账号的访问权限。",
     "disabled": "已停用",
-    "account": "Signed in as"
+    "account": "当前登录账号"
   },
   "benefitGrants": {
     "title": "发放服务时长",

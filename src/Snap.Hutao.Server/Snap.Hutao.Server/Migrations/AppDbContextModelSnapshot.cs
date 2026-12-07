@@ -13,7 +13,7 @@ namespace Snap.Hutao.Server.Migrations
     [DbContext(typeof(AppDbContext))]
     partial class AppDbContextModelSnapshot : ModelSnapshot
     {
-        public override string LastMigrationId => "20261207163608_AddDesktopApplicationAuthorization";
+        public override string LastMigrationId => "20261207172740_AddDesktopGachaBackups";
 
         protected override void BuildModel(ModelBuilder modelBuilder)
         {
@@ -287,6 +287,35 @@ namespace Snap.Hutao.Server.Migrations
                             Revision = new Guid("a5c6929a-2115-4649-86d4-c2007ac03f2e"),
                             RulesJson = "[{\"Id\":\"298a7384-79dc-40ab-a707-90b825101df8\",\"ClientName\":\"Snap Hutao\",\"Mode\":\"Any\"}]"
                         });
+                });
+
+            modelBuilder.Entity("Snap.Hutao.Server.Model.Entity.GachaLog.DesktopGachaItem", b =>
+                {
+                    b.Property<int>("UserId")
+                        .HasColumnType("int");
+
+                    b.Property<string>("Uid")
+                        .HasMaxLength(10)
+                        .HasColumnType("varchar(10)");
+
+                    b.Property<long>("Id")
+                        .HasColumnType("bigint");
+
+                    b.Property<int>("GachaType")
+                        .HasColumnType("int");
+
+                    b.Property<int>("ItemId")
+                        .HasColumnType("int");
+
+                    b.Property<int>("QueryType")
+                        .HasColumnType("int");
+
+                    b.Property<DateTimeOffset>("Time")
+                        .HasColumnType("datetime(6)");
+
+                    b.HasKey("UserId", "Uid", "Id");
+
+                    b.ToTable("desktop_gacha_items");
                 });
 
             modelBuilder.Entity("Snap.Hutao.Server.Model.Entity.GachaLog.EntityGachaItem", b =>
@@ -1346,6 +1375,17 @@ namespace Snap.Hutao.Server.Migrations
                 });
 
             modelBuilder.Entity("Snap.Hutao.Server.Model.Entity.Achievement.EntityAchievementArchive", b =>
+                {
+                    b.HasOne("Snap.Hutao.Server.Model.Entity.Passport.HutaoUser", "User")
+                        .WithMany()
+                        .HasForeignKey("UserId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("User");
+                });
+
+            modelBuilder.Entity("Snap.Hutao.Server.Model.Entity.GachaLog.DesktopGachaItem", b =>
                 {
                     b.HasOne("Snap.Hutao.Server.Model.Entity.Passport.HutaoUser", "User")
                         .WithMany()

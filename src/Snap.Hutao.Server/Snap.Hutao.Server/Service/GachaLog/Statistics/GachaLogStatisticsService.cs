@@ -17,18 +17,12 @@ public sealed class GachaLogStatisticsService
     public const string Working = "GachaLogStatisticsService.Working";
 
     // Compile queries that used multiple times to increase performance
-    // SELECT DISTINCT "g"."Uid"
-    // FROM "GachaItems" AS "g"
     private static readonly Func<AppDbContext, IEnumerable<string>> UidsQuery = EF.CompileQuery((AppDbContext context) =>
-        context.GachaItems.AsNoTracking().Select(g => g.Uid).Distinct());
+        context.GachaItems.AsNoTracking().Where(g => g.IsTrusted).Select(g => g.Uid).Distinct());
 
     // .AsQueryable() make sure the compiler use the correct overload.
-    // SELECT "g"."UserId", "g"."Uid", "g"."Id", "g"."IsTrusted", "g"."GachaType", "g"."QueryType", "g"."ItemId", "g"."Time"
-    // FROM "GachaItems" AS "g"
-    // WHERE "g"."Uid" = @__uid_1
-    // ORDER BY "g"."Id"
     private static readonly Func<AppDbContext, string, IEnumerable<EntityGachaItem>> GachaItemsQuery = EF.CompileQuery((AppDbContext context, string uid) =>
-        context.GachaItems.AsNoTracking().Where(g => g.Uid == uid).OrderBy(g => g.Id).AsQueryable());
+        context.GachaItems.AsNoTracking().Where(g => g.IsTrusted && g.Uid == uid).OrderBy(g => g.Id).AsQueryable());
 
     private readonly AppDbContext appDbContext;
     private readonly MetadataDbContext metadataDbContext;

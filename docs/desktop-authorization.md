@@ -46,7 +46,7 @@
 | `GET /gacha/records/{uid}` | `gacha.read` | 最多 1,000 条，按记录 ID 降序。若返回 `NextBeforeId`，作为下一次查询的 `beforeId` |
 | `POST /gacha/records` | `gacha.upload` | 提交一个 UID 和 1 至 5,000 条记录，返回本次新增的 `saveCount` |
 
-云服务到期后，应用仍可读取用户保留的备份。上传沿用祈愿云权益、UID 数量及数据校验。同一账号对已保存记录 ID 的重试保留已存记录。分页、比较或保存 ID 时使用十进制字符串或 64 位整数，避免 JavaScript `number` 精度丢失。
+云服务到期后，应用仍可读取用户保留的备份。上传沿用祈愿云权益、UID 数量及数据校验。同一账号对已保存记录 ID 的重试保留已存记录。第三方上传仅进入当前通行证的备份，独立于旧客户端写入和共享祈愿统计。同一账号、UID 和 ID 有两种来源时，读取优先采用旧客户端记录。分页、比较或保存 ID 时使用十进制字符串或 64 位整数，避免 JavaScript `number` 精度丢失。
 
 上传请求示例中的记录仅演示字段格式。
 
@@ -90,4 +90,4 @@ dotnet run --project samples/DesktopAuthorization -- https://hutao.example $huta
 
 ## 部署
 
-在各服务实例应用 `AddDesktopApplicationAuthorization` 迁移后开放接入。沿用胡桃云的 HTTPS、可信代理、Data Protection 和 Redis 配置。入口与应用日志应避开桌面授权请求查询、凭据和祈愿请求正文。回滚该迁移会删除桌面应用登记、授权及令牌。
+在各服务实例应用 `AddDesktopApplicationAuthorization` 和 `AddDesktopGachaBackups` 迁移后开放接入。沿用胡桃云的 HTTPS、可信代理、Data Protection 和 Redis 配置。入口与应用日志应避开桌面授权请求查询、凭据和祈愿请求正文。回滚前应备份应用登记、授权和第三方祈愿备份表，回滚对应迁移会删除这些数据。

@@ -39,9 +39,11 @@ export function DesktopGrantPanel() {
   const { items, error, reload } = useApplications<Grant>(accountPath);
   const [selected, setSelected] = useState<Grant>();
   const [revoked, setRevoked] = useState(false);
+  const heading = useRef<HTMLHeadingElement>(null);
+  const focusTarget = useRef<HTMLElement>(null);
 
   return <Card>
-    <CardHeader><CardTitle><h2 className="flex items-center gap-2"><Monitor size={19} />{t('authorizedApps')}</h2></CardTitle></CardHeader>
+    <CardHeader><CardTitle><h2 ref={heading} tabIndex={-1} className="flex items-center gap-2"><Monitor size={19} />{t('authorizedApps')}</h2></CardTitle></CardHeader>
     <CardContent className="stack">
       <PortalErrorNotice code={error} persistent />
       {error && <Button variant="outline" onClick={reload}>{common('retry')}</Button>}
@@ -54,10 +56,15 @@ export function DesktopGrantPanel() {
           <p className="break-words text-sm text-muted-foreground">{app.publisher}</p>
           <DesktopPermissions scope={app.scope} />
         </div>
-        <Button type="button" variant="outline" size="sm" onClick={() => { setRevoked(false); setSelected(app); }}>{t('revoke')}</Button>
+        <Button type="button" variant="outline" size="sm" onClick={(event) => {
+          focusTarget.current = event.currentTarget;
+          setRevoked(false);
+          setSelected(app);
+        }}>{t('revoke')}</Button>
       </div>)}
       {selected && <ApplicationConfirmation app={selected} kind="revoke" close={() => setSelected(undefined)}
-        onSuccess={() => { setSelected(undefined); setRevoked(true); reload(); }} />}
+        restoreFocus={() => (focusTarget.current?.isConnected ? focusTarget.current : heading.current)?.focus()}
+        onSuccess={() => { focusTarget.current = heading.current; setSelected(undefined); setRevoked(true); reload(); }} />}
     </CardContent>
   </Card>;
 }
@@ -71,6 +78,8 @@ export function DesktopApplicationAdminPanel() {
   const [created, setCreated] = useState<string>();
   const [selected, setSelected] = useState<App>();
   const busy = useRef(false);
+  const heading = useRef<HTMLHeadingElement>(null);
+  const focusTarget = useRef<HTMLElement>(null);
 
   async function register(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -136,7 +145,7 @@ export function DesktopApplicationAdminPanel() {
       </CardContent>
     </Card>
     <Card>
-      <CardHeader><CardTitle><h2>{t('registeredApps')}</h2></CardTitle></CardHeader>
+      <CardHeader><CardTitle><h2 ref={heading} tabIndex={-1}>{t('registeredApps')}</h2></CardTitle></CardHeader>
       <CardContent className="stack">
         <PortalErrorNotice code={error} persistent />
         {error && <Button variant="outline" onClick={reload}>{common('retry')}</Button>}
@@ -155,12 +164,16 @@ export function DesktopApplicationAdminPanel() {
             </dl>
             <DesktopPermissions scope={app.scope} />
           </div>
-          {!app.disabledAt && <Button variant="outline" size="sm" onClick={() => setSelected(app)}>{t('disable')}</Button>}
+          {!app.disabledAt && <Button variant="outline" size="sm" onClick={(event) => {
+            focusTarget.current = event.currentTarget;
+            setSelected(app);
+          }}>{t('disable')}</Button>}
         </div>)}
       </CardContent>
     </Card>
     {selected && <ApplicationConfirmation app={selected} kind="disable" close={() => setSelected(undefined)}
-      onSuccess={() => { setSelected(undefined); reload(); }} />}
+      restoreFocus={() => (focusTarget.current?.isConnected ? focusTarget.current : heading.current)?.focus()}
+      onSuccess={() => { focusTarget.current = heading.current; setSelected(undefined); reload(); }} />}
   </>;
 }
 
@@ -168,8 +181,10 @@ function useApplications<T>(endpoint: string) {
   const [items, setItems] = useState<T[]>();
   const [error, setError] = useState<string>();
   const [attempt, setAttempt] = useState(0);
+  const active = useRef<AbortController>(null);
   useEffect(() => {
     const controller = new AbortController();
+    active.current = controller;
     void portalJson<T[]>(endpoint, 'GET', undefined, controller.signal).then(
       (data) => { if (!controller.signal.aborted) setItems(data); },
       (failure: unknown) => { if (!controller.signal.aborted) setError(errorKey(failure)); },
@@ -177,11 +192,18 @@ function useApplications<T>(endpoint: string) {
     return () => controller.abort();
   }, [attempt, endpoint]);
 
-  return { items, error, reload: () => { setItems(undefined); setError(undefined); setAttempt((value) => value + 1); } };
+  function reload() {
+    active.current?.abort();
+    setItems(undefined);
+    setError(undefined);
+    setAttempt((value) => value + 1);
+  }
+
+  return { items, error, reload };
 }
 
-function ApplicationConfirmation({ app, kind, close, onSuccess }: {
-  app: Grant; kind: 'disable' | 'revoke'; close: () => void; onSuccess: () => void;
+function ApplicationConfirmation({ app, kind, close, onSuccess, restoreFocus }: {
+  app: Grant; kind: 'disable' | 'revoke'; close: () => void; onSuccess: () => void; restoreFocus: () => void;
 }) {
   const common = useTranslations('common');
   const t = useTranslations('desktopApps');
@@ -206,7 +228,7 @@ function ApplicationConfirmation({ app, kind, close, onSuccess }: {
   }
 
   return <AlertDialog open onOpenChange={(open) => { if (!open && !pending) close(); }}>
-    <AlertDialogContent>
+    <AlertDialogContent onCloseAutoFocus={(event) => { event.preventDefault(); restoreFocus(); }}>
       <AlertDialogHeader>
         <AlertDialogTitle>{t(kind === 'disable' ? 'disableTitle' : 'revokeTitle', { name: app.name })}</AlertDialogTitle>
         <AlertDialogDescription>{t(kind === 'disable' ? 'disableDetail' : 'revokeDetail')}</AlertDialogDescription>

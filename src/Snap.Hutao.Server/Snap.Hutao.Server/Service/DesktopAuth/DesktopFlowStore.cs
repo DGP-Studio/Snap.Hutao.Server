@@ -16,10 +16,17 @@ public sealed class DesktopFlowStore
         """;
 
     private readonly RedisWebPortalStore portalStore;
+    private readonly string prefix;
 
     public DesktopFlowStore(RedisWebPortalStore portalStore)
+        : this(portalStore, Prefix)
+    {
+    }
+
+    internal DesktopFlowStore(RedisWebPortalStore portalStore, string prefix)
     {
         this.portalStore = portalStore;
+        this.prefix = prefix;
     }
 
     internal static TimeSpan Lifetime { get; } = TimeSpan.FromMinutes(10);
@@ -41,7 +48,7 @@ public sealed class DesktopFlowStore
     {
         IDatabase database = await portalStore.GetDatabaseAsync().ConfigureAwait(false);
         long count = (long)await database.ScriptEvaluateAsync(
-            RateLimitScript, [Prefix + operation + ":" + DesktopProtocol.Hash(ip)], []).ConfigureAwait(false);
+            RateLimitScript, [prefix + operation + ":" + DesktopProtocol.Hash(ip)], []).ConfigureAwait(false);
 
         return count > 60;
     }
@@ -63,8 +70,8 @@ public sealed class DesktopFlowStore
         return value is null ? null : JsonSerializer.Deserialize<DesktopChallenge>(value);
     }
 
-    private static string Key(string requestId, string browserSecret)
+    private string Key(string requestId, string browserSecret)
     {
-        return Prefix + "request:" + DesktopProtocol.Hash(requestId + "/" + browserSecret);
+        return prefix + "request:" + DesktopProtocol.Hash(requestId + "/" + browserSecret);
     }
 }

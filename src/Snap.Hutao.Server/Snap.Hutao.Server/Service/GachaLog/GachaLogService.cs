@@ -27,9 +27,7 @@ public sealed class GachaLogService
 
     public async ValueTask<List<GachaEntry>> GetGachaEntriesForUserAsync(int userId)
     {
-        List<GachaEntry> entries = await appDbContext.GachaItems
-            .AsNoTracking()
-            .Where(item => item.UserId == userId)
+        List<GachaEntry> entries = await QueryBackups(appDbContext, userId)
             .GroupBy(item => item.Uid)
             .Select(grouping => new GachaEntry()
             {
@@ -58,6 +56,7 @@ public sealed class GachaLogService
 
     public async ValueTask<EndIds> GetNewestEndIdsAsync(int userId, string uid)
     {
+        // This upload cursor tracks records already written by the legacy client.
         EndIds endIds = [];
         foreach (GachaConfigType type in EndIds.QueryTypes)
         {
@@ -86,9 +85,7 @@ public sealed class GachaLogService
 
         foreach ((GachaConfigType configType, long exactEndId) in endIds.EnumerateAsNewest())
         {
-            List<EntityGachaItem> items = await appDbContext.GachaItems
-                .AsNoTracking()
-                .Where(i => i.UserId == userId)
+            List<GachaBackupItem> items = await QueryBackups(appDbContext, userId)
                 .Where(i => i.Uid == uid)
                 .Where(i => i.QueryType == configType)
                 .Where(i => i.Id < exactEndId)
@@ -105,10 +102,8 @@ public sealed class GachaLogService
     {
         List<SimpleGachaItem> gachaItems = [];
 
-        List<EntityGachaItem> items = await appDbContext.GachaItems
-            .AsNoTracking()
+        List<GachaBackupItem> items = await QueryBackups(appDbContext, userId)
             .OrderByDescending(i => i.Id)
-            .Where(i => i.UserId == userId)
             .Where(i => i.Uid == uid)
             .Where(i => i.QueryType == configType)
             .Where(i => i.Id < exactEndId)
@@ -128,18 +123,50 @@ public sealed class GachaLogService
 
     public async ValueTask<GachaLogSaveResult> SaveGachaItemsAsync(int userId, string uid, List<SimpleGachaItem> gachaItems)
     {
-        return await SaveGachaItemsCoreAsync(userId, uid, gachaItems, isTrusted: true).ConfigureAwait(false);
+        using IDbContextTransaction transaction = await appDbContext.Database.BeginTransactionAsync().ConfigureAwait(false);
+        await appDbContext.LockAccountAsync(userId).ConfigureAwait(false);
+
+        if (!await HasBackupSlotAsync(userId, uid).ConfigureAwait(false))
+        {
+            return new(GachaLogSaveResultKind.UidPerUserLimitExceeded);
+        }
+
+        if (!ValidateGachaItems(gachaItems))
+        {
+            return new(GachaLogSaveResultKind.InvalidGachaItemDetected);
+        }
+
+        try
+        {
+            List<EntityGachaItem> entities = [];
+            AppendModelsToEntities(gachaItems, entities, userId, uid);
+            int count = await appDbContext.GachaItems.AddRangeAndSaveAsync(entities).ConfigureAwait(false);
+            await transaction.CommitAsync().ConfigureAwait(false);
+            return new(GachaLogSaveResultKind.Ok, count);
+        }
+        catch
+        {
+            return new(GachaLogSaveResultKind.DatebaseOperationFailed);
+        }
     }
 
     public async ValueTask<int> DeleteGachaItemsAsync(int userId, string uid)
     {
-        int count = await appDbContext.GachaItems
-            .Where(i => i.UserId == userId)
-            .Where(i => i.Uid == uid)
-            .ExecuteDeleteAsync()
-            .ConfigureAwait(false);
+        using IDbContextTransaction transaction = await appDbContext.Database.BeginTransactionAsync().ConfigureAwait(false);
+        await appDbContext.LockAccountAsync(userId).ConfigureAwait(false);
 
-        await appDbContext.InvalidGachaUids.Where(u => u.Uid == uid).ExecuteDeleteAsync().ConfigureAwait(false);
+        IQueryable<EntityGachaItem> legacy = appDbContext.GachaItems.Where(item => item.UserId == userId && item.Uid == uid);
+        bool hadTrustedRecords = await legacy.AnyAsync(item => item.IsTrusted).ConfigureAwait(false);
+        int count = await QueryBackups(appDbContext, userId).CountAsync(item => item.Uid == uid).ConfigureAwait(false);
+        await legacy.ExecuteDeleteAsync().ConfigureAwait(false);
+        await appDbContext.DesktopGachaItems.Where(item => item.UserId == userId && item.Uid == uid)
+            .ExecuteDeleteAsync().ConfigureAwait(false);
+        if (hadTrustedRecords)
+        {
+            await appDbContext.InvalidGachaUids.Where(u => u.Uid == uid).ExecuteDeleteAsync().ConfigureAwait(false);
+        }
+
+        await transaction.CommitAsync().ConfigureAwait(false);
         return count;
     }
 
@@ -162,31 +189,58 @@ public sealed class GachaLogService
         return memoryCache.Set(name, tdata);
     }
 
+    internal static IQueryable<GachaBackupItem> QueryBackups(AppDbContext database, int userId)
+    {
+        IQueryable<EntityGachaItem> legacy = database.GachaItems.AsNoTracking().Where(item => item.UserId == userId);
+        IQueryable<DesktopGachaItem> desktop = database.DesktopGachaItems.AsNoTracking()
+            .Where(item => item.UserId == userId && !legacy.Any(saved => saved.Uid == item.Uid && saved.Id == item.Id));
+
+        return legacy.Select(item => new GachaBackupItem
+        {
+            Uid = item.Uid, Id = item.Id, GachaType = item.GachaType, QueryType = item.QueryType, ItemId = item.ItemId, Time = item.Time,
+        }).Concat(desktop.Select(item => new GachaBackupItem
+        {
+            Uid = item.Uid, Id = item.Id, GachaType = item.GachaType, QueryType = item.QueryType, ItemId = item.ItemId, Time = item.Time,
+        }));
+    }
+
     internal async Task<GachaLogSaveResult> SaveDesktopGachaItemsAsync(int userId, UidAndItems request, CancellationToken cancellationToken)
     {
         using IDbContextTransaction transaction = await appDbContext.Database.BeginTransactionAsync(cancellationToken).ConfigureAwait(false);
         await appDbContext.LockAccountAsync(userId).ConfigureAwait(false);
 
+        if (!await HasBackupSlotAsync(userId, request.Uid, cancellationToken).ConfigureAwait(false))
+        {
+            return new(GachaLogSaveResultKind.UidPerUserLimitExceeded);
+        }
+
         // A retry may include records already committed by this account. Preserve the stored records.
         List<long> ids = request.Items.Select(item => item.Id).Distinct().ToList();
-        List<long> existing = await appDbContext.GachaItems.AsNoTracking()
-            .Where(item => item.UserId == userId && item.Uid == request.Uid && ids.Contains(item.Id))
+        List<long> existing = await QueryBackups(appDbContext, userId)
+            .Where(item => item.Uid == request.Uid && ids.Contains(item.Id))
             .Select(item => item.Id)
             .ToListAsync(cancellationToken).ConfigureAwait(false);
         HashSet<long> seen = existing.ToHashSet();
-        List<SimpleGachaItem> pending = request.Items.Where(item => seen.Add(item.Id)).ToList();
-        GachaLogSaveResult result = await SaveGachaItemsCoreAsync(userId, request.Uid, pending, isTrusted: false).ConfigureAwait(false);
-        if (result.Kind == GachaLogSaveResultKind.Ok)
+        appDbContext.DesktopGachaItems.AddRange(request.Items.Where(item => seen.Add(item.Id)).Select(item => new DesktopGachaItem
         {
-            await transaction.CommitAsync(cancellationToken).ConfigureAwait(false);
-        }
+            UserId = userId, Uid = request.Uid, Id = item.Id, GachaType = item.GachaType, QueryType = item.QueryType, ItemId = item.ItemId, Time = item.Time,
+        }));
 
-        return result;
+        try
+        {
+            int count = await appDbContext.SaveChangesAsync(cancellationToken).ConfigureAwait(false);
+            await transaction.CommitAsync(cancellationToken).ConfigureAwait(false);
+            return new(GachaLogSaveResultKind.Ok, count);
+        }
+        catch (DbUpdateException)
+        {
+            return new(GachaLogSaveResultKind.DatebaseOperationFailed);
+        }
     }
 
-    private static void AppendEntitiesToModels(List<EntityGachaItem> entities, List<SimpleGachaItem> models)
+    private static void AppendEntitiesToModels(List<GachaBackupItem> entities, List<SimpleGachaItem> models)
     {
-        foreach (ref readonly EntityGachaItem item in CollectionsMarshal.AsSpan(entities))
+        foreach (ref readonly GachaBackupItem item in CollectionsMarshal.AsSpan(entities))
         {
             SimpleGachaItem simple = new()
             {
@@ -201,7 +255,7 @@ public sealed class GachaLogService
         }
     }
 
-    private static void AppendModelsToEntities(List<SimpleGachaItem> models, List<EntityGachaItem> entites, int userId, string uid, bool isTrusted)
+    private static void AppendModelsToEntities(List<SimpleGachaItem> models, List<EntityGachaItem> entites, int userId, string uid)
     {
         foreach (ref SimpleGachaItem item in CollectionsMarshal.AsSpan(models))
         {
@@ -210,7 +264,7 @@ public sealed class GachaLogService
                 UserId = userId,
                 Uid = uid,
                 Id = item.Id,
-                IsTrusted = isTrusted,
+                IsTrusted = true,
                 GachaType = item.GachaType,
                 QueryType = item.QueryType,
                 ItemId = item.ItemId,
@@ -234,29 +288,11 @@ public sealed class GachaLogService
         return true;
     }
 
-    private async ValueTask<GachaLogSaveResult> SaveGachaItemsCoreAsync(int userId, string uid, List<SimpleGachaItem> gachaItems, bool isTrusted)
+    private async Task<bool> HasBackupSlotAsync(int userId, string uid, CancellationToken cancellationToken = default)
     {
-        if (await appDbContext.GachaItems.Where(i => i.UserId == userId && i.Uid != uid).Select(i => i.Uid).Distinct().CountAsync().ConfigureAwait(false) >= UidPerUserLimit)
-        {
-            return new(GachaLogSaveResultKind.UidPerUserLimitExceeded);
-        }
-
-        if (!ValidateGachaItems(gachaItems))
-        {
-            return new(GachaLogSaveResultKind.InvalidGachaItemDetected);
-        }
-
-        try
-        {
-            List<EntityGachaItem> entities = [];
-            AppendModelsToEntities(gachaItems, entities, userId, uid, isTrusted);
-            int count = await appDbContext.GachaItems.AddRangeAndSaveAsync(entities).ConfigureAwait(false);
-
-            return new(GachaLogSaveResultKind.Ok, count);
-        }
-        catch
-        {
-            return new(GachaLogSaveResultKind.DatebaseOperationFailed);
-        }
+        int otherUids = await appDbContext.GachaItems.Where(item => item.UserId == userId && item.Uid != uid).Select(item => item.Uid)
+            .Union(appDbContext.DesktopGachaItems.Where(item => item.UserId == userId && item.Uid != uid).Select(item => item.Uid))
+            .CountAsync(cancellationToken).ConfigureAwait(false);
+        return otherUids < UidPerUserLimit;
     }
 }
