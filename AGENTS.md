@@ -78,6 +78,9 @@
 - 账号区「祈愿记录」沿用 `/account/gacha-export/` 和现有网页导出开关。前端按 UID 读取同源 `GET /api/web/account/gacha-records/{uid}`。接口使用会话账号校验归属，按记录 ID 降序每页最多 1,000 条，ID 和 `NextBeforeId` 使用十进制字符串。网页完成整份档案读取后再计算统计，切换档案时取消在途读取。到期账号可查看仍存档案。
 - 浏览器从 Snap.Metadata Pages 的 `CHS` 或 `EN` 目录读取卡池、武器和用到的角色条目。IndexedDB 仅缓存公开展示字段，按 `Meta.json` 的文件版本更新，清单检查间隔为 6 小时。账号祈愿 API 响应使用 `no-store`。使用 Snap.Static.Tiny 提供角色和武器图标。历史卡池横幅只接受当前元数据使用的四个米哈游及 HoYoverse HTTPS 来源，读取旧缓存时也执行同一检查。资产提供方可看到浏览器请求的具体资源。
 - 按客户端口径比较带时区偏移的记录和档期，角色池 `301`、`400` 共享保底计数，历史归档保留实际池型。元数据有缺项时保留抽数及明细，并在页面标明统计可能不完整。
+- 卡池默认展示祈愿星谱，可切换为五星列表或网格，每个卡池单独保存布局偏好。`frontend/src/lib/wish-sequence.ts` 在加载当前 UID 全部 API 页后按原始十进制 ID 正序切分已存片段，`wish-sequence-view.tsx` 再按最新片段优先分页。横轴由该卡池最长已存片段统一确定，连续背景线只表示范围，三星为圆点、四星为短柱、五星为四芒星、未知星级为空心圆。鼠标只在四星位置显示悬浮窗，键盘可浏览每条记录。仅根据已知五星切分，遇到冲突 ID 时提示查看逐抽明细。云端上传与档案 API 没有保底起点或覆盖证明，两次已存五星和 ID 差值都不能证明期间没有漏抽。
+- 星谱只在记录来源能够确认角色活动池完整五星区间的抽数时为数字和光晕着色。76 抽是内部色彩参考，超过 90 抽沿用末端颜色。其他卡池、未完成区间及无法验证的档案使用中性色。模拟档案由生成器单独提供已知抽数，便于预览色阶。
+- 在 `frontend` 运行 `node --test scripts/wish-sequence.test.mjs` 验证切分、长 ID 和轨道坐标。在浏览器测试目录运行 `node portal.cjs --wish-sequence` 可单独验证序列交互和截图。
 
 - 新页面位于各语言的 `/account/gacha-export/`，通过 `/api/web/account/gacha-export` 使用登录会话列出和下载当前账号的已上传原神数据。旧 HTML 地址跳转到新页面。旧 `/GachaLog/WebExport` 邮箱验证 API 继续兼容。
 - Turnstile 容器不得使用 `id="turnstile"`，避免具名 DOM 属性与 SDK 冲突。登录页等待 SDK 的 onload 回调并确认 API 方法存在后渲染。

@@ -26,6 +26,23 @@ const archive = [
   ...Array.from({ length: 26 }, (_, i) => wishRecord(i + 3, 11301, 301, '2025-01-01T01:00:00Z')),
   wishRecord(29, 11301, 500, '2025-01-01T02:00:00Z'),
 ].reverse();
+const sequenceOnly = process.argv.includes('--wish-sequence');
+
+function sequenceArchive() {
+  let id = 0;
+  return [
+    [301, [16, 44, 28, 76, 42, 33, 84, 53, 56, 1, 65, 72, 95, 62]],
+    [302, [27, 35, 54, 68, 45]],
+    [200, [54, 83, 47, 68, 77]],
+  ].flatMap(([type, lengths]) => lengths.flatMap((length, fragmentIndex) =>
+    Array.from({ length }, (_, index) => {
+      const terminal = index === length - 1;
+      const item = terminal ? (fragmentIndex % 2 === 0 ? 10000003 : 10000002)
+        : length === 95 && index === 17 ? 99999999
+          : index % 20 === 4 ? 11401 : index % 20 === 14 ? 11403 : 11301;
+      return wishRecord(id++, item, terminal && type === 301 && fragmentIndex % 2 ? 400 : type, '2025-01-01T01:00:00Z');
+    }))).reverse();
+}
 const paths = {
   '/index.html': 'account/developer-license/', '/redeem.html': 'account/redeem/',
   '/gacha-export.html': 'account/gacha-export/', '/admin/user-agent.html': 'account/maintenance/user-agent/',
@@ -63,7 +80,11 @@ async function mockWishMetadata(page) {
     const value = {
       'Meta.json': { GachaEvent: fixture.eventVersion, Weapon: 'initial', 'Avatar/10000002': fixture.version, 'Avatar/10000003': 'initial' },
       'GachaEvent.json': events.map((event) => ({ Version: '5.3', Banner: 'https://sdk.hoyoverse.com/banner.png', UpPurpleList: [], ...event })),
-      'Weapon.json': [{ Id: 11301, Name: chinese ? '测试武器' : 'Bronze Sword', Icon: 'UI_EquipIcon_Test', RankLevel: 3 }],
+      'Weapon.json': [
+        { Id: 11301, Name: chinese ? '测试武器' : 'Bronze Sword', Icon: 'UI_EquipIcon_Test', RankLevel: 3 },
+        { Id: 11401, Name: chinese ? '西风剑' : 'Favonius Sword', Icon: 'UI_EquipIcon_Sword_Zephyrus', RankLevel: 4 },
+        { Id: 11403, Name: chinese ? '祭礼剑' : 'Sacrificial Sword', Icon: 'UI_EquipIcon_Sword_Fossil', RankLevel: 4 },
+      ],
       'Avatar/10000002.json': { Id: 10000002, Name: chinese ? '测试角色' : fixture.version === 'alpha' ? 'Featured Avatar' : 'Updated Avatar', Icon: 'UI_AvatarIcon_Test', Quality: 5 },
       'Avatar/10000003.json': { Id: 10000003, Name: 'Off-banner Avatar', Icon: 'UI_AvatarIcon_TestOther', Quality: 5 },
     }[file];
@@ -75,13 +96,295 @@ async function mockWishMetadata(page) {
   return fixture;
 }
 
+async function checkWishSequence(browser, local, errors) {
+  const fixture = sequenceArchive();
+  async function openArchive(options) {
+    const context = await browser.newContext(options);
+    await context.addCookies([{ name: 'fixture', value: 'user', url: local }]);
+    const page = await context.newPage();
+    page.on('pageerror', (error) => errors.push(error.message));
+    await mockWishMetadata(page);
+    await page.route('**/api/web/account/gacha-export', (route) => route.fulfill({ json: [{ Uid: '100000002', ItemCount: fixture.length }] }));
+    await page.route('**/api/web/account/gacha-records/100000002**', async (route) => {
+      const cursor = new URL(route.request().url()).searchParams.get('beforeId');
+      const offset = cursor ? fixture.findIndex(({ Id }) => Id === cursor) + 1 : 0;
+      const items = fixture.slice(offset, offset + 250);
+      await route.fulfill({ json: { Items: items, NextBeforeId: offset + items.length < fixture.length ? items.at(-1).Id : null } });
+    });
+    await page.goto(local + '/account/gacha-export/');
+    return page;
+  }
+
+  const page = await openArchive({ locale: 'en-US', viewport: { width: 1440, height: 930 }, reducedMotion: 'reduce' });
+  const weaponIcon = /^https:\/\/static-tiny\.snapgenshin\.cn\/EquipIcon\/UI_EquipIcon_Sword_(Zephyrus|Fossil)\.png$/;
+  await page.route(weaponIcon, (route) => route.fulfill({
+    contentType: 'image/png',
+    body: Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aE1sAAAAASUVORK5CYII=', 'base64'),
+  }));
+  const pool = page.locator('.wish-pool').filter({ has: page.getByRole('heading', { name: 'Character Event Wish', exact: true }) });
+  const list = pool.getByRole('button', { name: 'List view', exact: true });
+  const sequence = pool.getByRole('button', { name: 'Wish spectrum', exact: true });
+  const view = pool.getByRole('region', { name: 'Wish spectrum' });
+  const first = view.locator('.wish-sequence-row:not([data-empty])').first();
+  const track = first.getByRole('group', { name: /Browse sequence/ });
+  const plot = track.locator('svg');
+  const point = (box, index, scale = 95) => ({ x: 9 + (box.width - 18) * index / (scale - 1), y: 10 });
+  const ratio = pool.getByRole('button', { name: 'Rarity ratio' });
+  const grid = pool.getByRole('button', { name: 'Grid view' });
+  assert.equal(await sequence.getAttribute('aria-pressed'), 'true');
+  await ratio.click();
+  await plot.waitFor();
+  assert.equal(await view.getByText(/The archive may have gaps/).count(), 0);
+  assert.equal(await view.getByRole('list', { name: 'Wishes by rarity' }).count(), 0);
+  assert.equal(await ratio.getAttribute('aria-pressed'), 'true');
+  assert.equal(await view.locator('.wish-sequence-row:not([data-empty])').count(), 12);
+  assert.equal(await view.locator('[data-luck]').count(), 0);
+  const emptyTrack = view.locator('.wish-sequence-row[data-empty] svg');
+  assert.equal(await emptyTrack.locator('line').count(), 1);
+  assert.equal(await emptyTrack.locator('[data-rarity]').count(), 0);
+  assert.equal(await emptyTrack.locator('.wish-spectrum-halo').count(), 0);
+  assert.equal(await page.getByRole('region', { name: 'Wish spectrum' }).count(), 3);
+  assert.equal(await pool.locator('.wish-pool-layout button[aria-pressed]').count(), 3);
+  assert.equal(await list.getAttribute('aria-pressed'), 'false');
+  const viewBox = await plot.getAttribute('viewBox');
+  assert.match(viewBox, /^0 0 [\d.]+ 20$/);
+  await first.locator('.wish-sequence-flag').getByText('Featured', { exact: true }).waitFor();
+  const readTrackColors = () => track.locator('svg [data-rarity]').evaluateAll((marks) =>
+    Object.fromEntries(marks.map((mark) => [mark.dataset.rarity, getComputedStyle(mark).fill])));
+  const trackColors = { 3: 'rgb(214, 217, 224)', 4: 'rgb(154, 123, 198)', 5: 'rgb(212, 163, 72)' };
+  assert.deepEqual(await readTrackColors(), trackColors);
+  assert.equal(await plot.locator('[data-rarity]').count(), 62);
+  const backgroundTrack = plot.locator('.wish-spectrum-baseline');
+  const recordedTrack = plot.locator('.wish-spectrum-recorded');
+  assert.ok(Number(await recordedTrack.getAttribute('x2')) < Number(await backgroundTrack.getAttribute('x2')));
+  assert.ok(await plot.locator('circle[data-rarity="3"]').count() > 0);
+  assert.ok(await plot.locator('rect[data-rarity="4"]').count() > 0);
+  assert.equal(await plot.locator('rect[data-rarity="4"]').first().getAttribute('height'), '9');
+  assert.deepEqual(await first.locator('.wish-sequence-identity strong, .wish-sequence-flag, .wish-sequence-count-number, .wish-sequence-count-unit')
+    .evaluateAll((elements) => elements.map((element) => getComputedStyle(element).fontWeight)), ['500', '400', '600', '400']);
+  const countTypography = await first.locator('.wish-sequence-count').evaluate((element) => {
+    const [number, unit] = Array.from(element.children, (child) => getComputedStyle(child));
+    const muted = getComputedStyle(element.closest('.wish-sequence').querySelector('.wish-sequence-axis')).color;
+    return {
+      gap: getComputedStyle(element).columnGap,
+      ratio: Number.parseFloat(unit.fontSize) / Number.parseFloat(number.fontSize),
+      usesMutedColor: unit.color === muted && unit.color !== number.color,
+    };
+  });
+  assert.equal(countTypography.gap, '4px');
+  assert.ok(Math.abs(countTypography.ratio - .72) < .005 && countTypography.usesMutedColor);
+  assert.equal(await plot.locator('path[data-rarity="5"]').count(), 1);
+  assert.equal(await plot.locator('pattern').count(), 0);
+  const box = await plot.boundingBox();
+  await track.click({ position: point(box, 70) });
+  assert.equal(await page.getByRole('dialog').count(), 0);
+  await track.hover({ position: point(box, 4) });
+  const tooltip = page.locator('.wish-sequence-tooltip');
+  await tooltip.getByText('Favonius Sword', { exact: true }).waitFor();
+  await tooltip.getByText('Saved wish 5 · 4-star', { exact: true }).waitFor();
+  assert.equal(await tooltip.locator('time').getAttribute('datetime'), '2025-01-01T01:00:00Z');
+  assert.match(await tooltip.locator('time').textContent(), /UTC$/);
+  assert.match(await tooltip.locator('img').getAttribute('src'), /Sword_Zephyrus\.png$/);
+  assert.ok(await tooltip.locator('img').evaluate(async (image) => { await image.decode(); return image.naturalWidth; }));
+  await track.hover({ position: point(box, 14) });
+  await tooltip.getByText('Sacrificial Sword', { exact: true }).waitFor();
+  assert.match(await tooltip.locator('img').getAttribute('src'), /Sword_Fossil\.png$/);
+  assert.ok(await tooltip.locator('img').evaluate(async (image) => { await image.decode(); return image.naturalWidth; }));
+  for (const index of [15, 61, 70]) {
+    await track.hover({ position: point(box, index) });
+    await tooltip.waitFor({ state: 'hidden' });
+  }
+  const longRow = view.locator('.wish-sequence-row').filter({ hasText: '95 pulls' });
+  const unknown = longRow.locator('circle[data-rarity="0"]');
+  assert.ok(await unknown.isVisible());
+  await unknown.hover();
+  await tooltip.waitFor({ state: 'hidden' });
+  const shortStar = view.locator('.wish-sequence-row').filter({ has: page.getByText('1 pull', { exact: true }) }).locator('path[data-rarity="5"]');
+  const adjacentStar = view.locator('.wish-sequence-row').filter({ has: page.getByText('56 pulls', { exact: true }) }).locator('path[data-rarity="5"]');
+  for (const star of [shortStar, adjacentStar, longRow.locator('path[data-rarity="5"]')]) {
+    const geometry = await star.evaluate((element) => {
+      const mark = element.getBoundingClientRect();
+      const bounds = element.ownerSVGElement.getBoundingClientRect();
+      return { fullSize: Math.abs(mark.width - 12) < .2 && Math.abs(mark.height - 12) < .2, inside: mark.left >= bounds.left && mark.right <= bounds.right };
+    });
+    assert.deepEqual(geometry, { fullSize: true, inside: true });
+  }
+  await track.click({ position: point(box, 14) });
+  await first.locator('.wish-sequence-item').click();
+  assert.equal(await page.getByRole('dialog').count(), 0);
+  await track.focus();
+  await track.press('End');
+  await tooltip.getByText('Saved wish 62 · 5-star').waitFor();
+  await track.press('Enter');
+  assert.equal(await page.getByRole('dialog').count(), 0);
+  await page.keyboard.press('Escape');
+  await tooltip.waitFor({ state: 'hidden' });
+  assert.equal(await track.evaluate((element) => element === document.activeElement), true);
+
+  const axis = view.locator('.wish-sequence-axis');
+  const boxAxis = await axis.boundingBox();
+  assert.ok(Math.abs(boxAxis.width - box.width) < 1);
+  await view.getByRole('button', { name: 'Next page', exact: true }).click();
+  await view.getByText('Unknown starting point').waitFor();
+  assert.equal(await view.locator('.wish-sequence-row').count(), 2);
+  assert.equal(await view.locator('.wish-sequence-track svg').first().getAttribute('viewBox'), viewBox);
+  await pool.getByRole('button', { name: 'Collapse banner' }).click();
+  assert.equal(await view.count(), 0);
+  await pool.getByRole('button', { name: 'Expand banner' }).click();
+  await view.waitFor();
+  assert.equal(await ratio.getAttribute('aria-pressed'), 'true');
+  await list.click();
+  const classic = pool.locator('.wish-pool-items.is-list li').first();
+  await classic.getByText('Featured Avatar', { exact: true }).waitFor();
+  assert.match(await classic.evaluate((row) => getComputedStyle(row, '::before').backgroundImage), /linear-gradient/);
+  assert.ok(await classic.evaluate((row) => Number.parseFloat(getComputedStyle(row, '::before').width) > 0));
+  assert.equal(await view.count(), 0);
+  assert.equal(await page.getByRole('region', { name: 'Wish spectrum' }).count(), 2);
+  await page.reload();
+  assert.equal(await list.getAttribute('aria-pressed'), 'true');
+  await classic.waitFor();
+  await grid.click();
+  await pool.locator('.wish-pool-items:not(.is-list) li').first().waitFor();
+  assert.equal(await view.count(), 0);
+  const switchTimes = await pool.evaluate(async (element) => {
+    const [, grid, sequence] = element.querySelectorAll('.wish-pool-layout button[aria-pressed]');
+    const waitFrame = () => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+    const samples = [];
+    for (let i = 0; i < 16; i += 1) {
+      grid.click();
+      await waitFrame();
+      const start = performance.now();
+      sequence.click();
+      await waitFrame();
+      if (i > 0) samples.push(performance.now() - start);
+    }
+    return samples.sort((a, b) => a - b);
+  });
+  console.log(`${fixture.length} records, cached Chromium switch p95 ${switchTimes[Math.ceil(switchTimes.length * .95) - 1].toFixed(2)} ms (15 runs, including two frames)`);
+  await page.reload();
+  await view.getByText('95 pulls', { exact: true }).waitFor();
+  assert.equal(await sequence.getAttribute('aria-pressed'), 'true');
+  const frameDesktop = () => view.evaluate((element) => { element.scrollIntoView(); window.scrollBy(0, -365); });
+  await frameDesktop();
+  await page.screenshot({ path: path.join(artifacts, 'portal-wish-sequence-desktop.png'), animations: 'disabled' });
+  await page.getByRole('button', { name: 'Toggle color theme', exact: true }).click();
+  assert.deepEqual(await readTrackColors(), trackColors);
+  await frameDesktop();
+  await page.screenshot({ path: path.join(artifacts, 'portal-wish-sequence-desktop-dark.png'), animations: 'disabled' });
+  await page.emulateMedia({ forcedColors: 'active' });
+  await page.evaluate(() => { document.documentElement.style.zoom = '2'; });
+  assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), true);
+  await page.context().close();
+
+  const mobile = await openArchive({ locale: 'zh-TW', viewport: { width: 320, height: 820 }, isMobile: true, hasTouch: true, deviceScaleFactor: 1, colorScheme: 'dark', reducedMotion: 'reduce' });
+  const mobilePool = mobile.locator('.wish-pool').first();
+  assert.equal(await mobilePool.getByRole('button', { name: '祈愿星谱', exact: true }).getAttribute('aria-pressed'), 'true');
+  await mobilePool.getByText('1 条星级未知').waitFor();
+  const viewport = mobilePool.locator('.wish-sequence-scroll');
+  assert.equal(await mobile.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), true);
+  assert.equal(await viewport.evaluate((element) => element.scrollWidth > element.clientWidth), true);
+  const mobileRow = mobilePool.locator('.wish-sequence-row').filter({ hasText: '95 抽' });
+  const rowLabel = mobileRow.locator('.wish-sequence-item');
+  const before = await rowLabel.boundingBox();
+  await viewport.evaluate((element) => { element.scrollLeft = element.scrollWidth; });
+  const after = await rowLabel.boundingBox();
+  assert.ok(Math.abs(before.x - after.x) < 1);
+  await viewport.evaluate((element) => { element.scrollLeft = 0; });
+  await mobilePool.locator('.wish-sequence').evaluate((element) => { element.scrollIntoView(); window.scrollBy(0, -70); });
+  await mobile.screenshot({ path: path.join(artifacts, 'portal-wish-sequence-mobile-dark.png'), animations: 'disabled' });
+  await rowLabel.tap();
+  const mobileTrack = mobileRow.locator('.wish-sequence-track');
+  await mobileTrack.tap({ position: point(await mobileTrack.boundingBox(), 4) });
+  assert.equal(await mobile.getByRole('dialog').count(), 0);
+  await mobile.locator('.wish-sequence-tooltip').getByText('西风剑', { exact: true }).waitFor();
+  await rowLabel.tap();
+  await mobile.locator('.wish-sequence-tooltip').waitFor({ state: 'hidden' });
+  await mobile.setViewportSize({ width: 375, height: 820 });
+  await mobile.getByRole('button', { name: '切换明暗主题', exact: true }).tap();
+  await mobilePool.locator('.wish-sequence').evaluate((element) => { element.scrollIntoView(); window.scrollBy(0, -145); });
+  await mobile.screenshot({ path: path.join(artifacts, 'portal-wish-sequence-mobile.png'), animations: 'disabled' });
+  assert.equal(await mobile.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), true);
+  await mobile.context().close();
+  console.log('Wish sequence Playwright checks passed.');
+}
+
+async function checkWishLuckPreview(browser, local, errors) {
+  const page = await browser.newPage({ locale: 'zh-CN', viewport: { width: 1440, height: 1024 }, colorScheme: 'light', reducedMotion: 'reduce' });
+  page.on('pageerror', (error) => errors.push(error.message));
+  await page.goto(local + '/wish-preview/');
+  const spectrum = page.getByRole('region', { name: '祈愿星谱', exact: true }).first();
+  await spectrum.locator('.wish-spectrum-halo').first().waitFor();
+  const row = (count) => spectrum.locator('.wish-sequence-row').filter({ has: page.getByText(`${count} 抽`, { exact: true }) }).first();
+  assert.equal(await row(40).getAttribute('data-luck'), null);
+  assert.equal(await row(40).locator('.wish-spectrum-halo').count(), 0);
+  await row(95).getByText('1 条星级未知', { exact: true }).waitFor();
+  assert.equal(await page.getByRole('region', { name: '祈愿星谱', exact: true }).nth(1).locator('[data-luck]').count(), 0);
+
+  const readColors = (target) => target.evaluate((element) => {
+    const context = document.createElement('canvas').getContext('2d', { willReadFrequently: true });
+    const rgb = (color) => {
+      context.fillStyle = color;
+      context.fillRect(0, 0, 1, 1);
+      return Array.from(context.getImageData(0, 0, 1, 1).data).slice(0, 3);
+    };
+    const color = (selector, property) => rgb(getComputedStyle(element.querySelector(selector))[property]);
+    const brightness = (rgb) => rgb.reduce((total, value, index) => {
+      const channel = value / 255;
+      const linear = channel <= .04045 ? channel / 12.92 : ((channel + .055) / 1.055) ** 2.4;
+      return total + linear * [.2126, .7152, .0722][index];
+    }, 0);
+    const ink = color('.wish-sequence-count-number', 'color');
+    const background = rgb(getComputedStyle(element.closest('.wish-pool')).backgroundColor);
+    const luminances = [brightness(ink), brightness(background)];
+    return {
+      ink,
+      unit: color('.wish-sequence-count-unit', 'color'),
+      star: color('path[data-rarity="5"]', 'fill'),
+      halo: color('.wish-spectrum-halo circle', 'fill'),
+      contrast: (Math.max(...luminances) + .05) / (Math.min(...luminances) + .05),
+    };
+  });
+  async function checkTheme() {
+    const colors = await Promise.all([1, 29, 58, 74, 95].map((count) => readColors(row(count))));
+    assert.deepEqual(colors[0].halo, [56, 154, 121]);
+    assert.deepEqual(colors.at(-1).halo, [189, 101, 100]);
+    assert.equal(new Set(colors.map(({ halo }) => halo.join())).size, 5);
+    for (const { star, unit, contrast } of colors) {
+      assert.deepEqual(star, [212, 163, 72]);
+      assert.deepEqual(unit, colors[0].unit);
+      assert.ok(contrast >= 4.5, `Lucky count contrast ${contrast.toFixed(2)}:1`);
+    }
+    return colors[0].ink;
+  }
+  const lightInk = await checkTheme();
+  const frame = () => spectrum.evaluate((element) => { element.scrollIntoView(); window.scrollBy(0, -130); });
+  await frame();
+  await page.screenshot({ path: path.join(artifacts, 'wish-spectrum-luck-light.png'), animations: 'disabled' });
+  await page.emulateMedia({ colorScheme: 'dark' });
+  await page.reload();
+  await spectrum.locator('.wish-spectrum-halo').first().waitFor();
+  assert.notDeepEqual(await checkTheme(), lightInk);
+  await frame();
+  await page.screenshot({ path: path.join(artifacts, 'wish-spectrum-luck-dark.png'), animations: 'disabled' });
+  await page.setViewportSize({ width: 375, height: 820 });
+  await frame();
+  await page.screenshot({ path: path.join(artifacts, 'wish-spectrum-luck-mobile.png'), animations: 'disabled' });
+  assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
+  await page.context().close();
+  console.log('Wish luck preview checks passed.');
+}
+
 async function checkWishHistory(page, local, fixture) {
   const { reads } = fixture;
   const wishUrl = local + '/account/gacha-export/';
-  const pool = page.locator('.wish-pool').filter({ has: page.getByRole('heading', { name: 'Character event', exact: true }) });
+  const pool = page.locator('.wish-pool').filter({ has: page.getByRole('heading', { name: 'Character Event Wish', exact: true }) });
   const avatar = (name) => page.getByRole('tabpanel').getByText(name, { exact: true });
-  const openFive = () => pool.getByText('5-star history', { exact: true }).click();
+  const openFive = () => pool.getByRole('button', { name: 'List view', exact: true }).click();
   const selectTab = (name) => page.getByRole('tab', { name, exact: true }).click();
+  const selectOption = async (name, option) => {
+    await page.getByRole('combobox', { name, exact: true }).click();
+    await page.getByRole('option', { name: option, exact: typeof option === 'string' }).click();
+  };
   const changeCachedMetadata = (key, banner) => page.evaluate(async ({ key, banner }) => {
     const database = await new Promise((resolve, reject) => {
       const request = indexedDB.open('hutao-wish-metadata', 1);
@@ -111,14 +414,14 @@ async function checkWishHistory(page, local, fixture) {
   await page.waitForURL('**/account/');
   await page.getByRole('navigation', { name: 'Account navigation' }).getByRole('link', { name: 'Wish history', exact: true }).click();
   await page.waitForURL(wishUrl);
-  await pool.getByText('26 / 90', { exact: true }).waitFor();
+  await pool.locator('.wish-pity-bar[data-rarity="5"]').getByText('26', { exact: true }).waitFor();
   assert.match(await pool.innerText(), /Average wishes per 5-star\s+1\.5/);
   await openFive();
   await avatar('Featured Avatar').waitFor();
   await pool.getByText('Guaranteed', { exact: true }).waitFor();
-  assert.deepEqual(await pool.locator('.wish-five strong').allTextContents(), ['Featured Avatar', 'Off-banner Avatar']);
+  assert.deepEqual(await pool.locator('.wish-pool-item-name').allTextContents(), ['Featured Avatar', 'Off-banner Avatar']);
   await selectTab('Past banners');
-  await page.getByLabel('Past banner', { exact: true }).selectOption({ label: '5.3 · Parallel banner' });
+  await selectOption('Past banner', '5.3 · Parallel banner');
   await page.getByRole('heading', { name: 'Parallel banner' }).waitFor();
   await selectTab('Characters');
   await avatar('Featured Avatar').waitFor();
@@ -127,15 +430,15 @@ async function checkWishHistory(page, local, fixture) {
   await selectTab('Wish details');
   await page.getByRole('button', { name: 'Next page' }).click();
   await page.getByText('Page 2 of 2').waitFor();
-  await page.getByLabel('Banner type').selectOption('400');
-  await page.getByLabel('Rarity', { exact: true }).selectOption('5');
+  await selectOption('Banner type', 'Character event 2');
+  await selectOption('Rarity', '5-star');
   assert.deepEqual(await page.locator('.wish-records strong').allTextContents(), ['Featured Avatar']);
-  await page.getByLabel('Genshin UID').selectOption('100000003');
+  await selectOption('Genshin UID', /100000003/);
   await page.getByText(/Some item or banner data is missing/).waitFor();
   await selectTab('Wish details');
   await avatar('Item #99999999').waitFor();
-  await page.getByLabel('Genshin UID').selectOption('100000002');
-  await pool.getByText('26 / 90', { exact: true }).waitFor();
+  await selectOption('Genshin UID', /100000002/);
+  await pool.locator('.wish-pity-bar[data-rarity="5"]').getByText('26', { exact: true }).waitFor();
   await page.screenshot({ path: path.join(artifacts, 'portal-wish-history-en-desktop.png'), fullPage: true });
 
   assert.deepEqual(reads.slice().sort(), ['EN/Avatar/10000002.json', 'EN/Avatar/10000003.json', 'EN/GachaEvent.json', 'EN/Meta.json', 'EN/Weapon.json']);
@@ -162,15 +465,17 @@ async function checkWishHistory(page, local, fixture) {
   fixture.offline = false;
 
   await selectTab('Past banners');
-  const banners = page.getByLabel('Past banner', { exact: true });
-  await banners.selectOption({ label: '5.3 · Parallel banner' });
-  const selectedBanner = await banners.inputValue();
+  const banners = page.getByRole('combobox', { name: 'Past banner', exact: true });
+  await selectOption('Past banner', '5.3 · Parallel banner');
+  const selectedBanner = await banners.textContent();
   fixture.eventVersion = 'updated';
   await page.clock.fastForward('06:01:00');
-  await banners.getByRole('option', { name: '5.3 · Newly matched banner' }).waitFor({ state: 'attached' });
-  assert.equal(await banners.inputValue(), selectedBanner);
+  await banners.click();
+  await page.getByRole('option', { name: '5.3 · Newly matched banner' }).waitFor();
+  await page.keyboard.press('Escape');
+  assert.equal(await banners.textContent(), selectedBanner);
   await page.getByRole('heading', { name: 'Parallel banner' }).waitFor();
-  await banners.selectOption({ label: '5.3 · Newly matched banner' });
+  await selectOption('Past banner', '5.3 · Newly matched banner');
   await page.getByRole('heading', { name: 'Newly matched banner' }).waitFor();
   assert.equal(await page.locator('.wish-banner').count(), 0);
   assert.equal(fixture.untrustedRequests, 0);
@@ -568,6 +873,12 @@ async function main() {
   const errors = [];
   try {
     browser = await chromium.launch();
+    await checkWishSequence(browser, local, errors);
+    await checkWishLuckPreview(browser, local, errors);
+    if (sequenceOnly) {
+      assert.deepEqual(errors, []);
+      return;
+    }
     await checkAccountLayout(browser, local);
     const languagePage = await browser.newPage({ locale: 'zh-CN', viewport: { width: 1440, height: 930 } });
     languagePage.on('pageerror', (error) => errors.push(error.message));

@@ -1,7 +1,6 @@
 'use client';
 
-import { ChevronDown, ChevronLeft, ChevronRight, Grid2X2, List, Sparkles } from 'lucide-react';
-import Image from 'next/image';
+import { ChartNoAxesColumnIncreasing, ChevronDown, ChevronLeft, ChevronRight, Grid2X2, List, Sparkles } from 'lucide-react';
 import { useFormatter, useTranslations } from 'next-intl';
 import { Tabs } from 'radix-ui';
 import type { CSSProperties } from 'react';
@@ -9,8 +8,11 @@ import { useMemo, useState, useSyncExternalStore } from 'react';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent } from '@/components/ui/card';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
+import { WishImage } from '@/components/wish-image';
 import { WishMeasureTabs } from '@/components/wish-measure-tabs';
+import { WishSequenceView } from '@/components/wish-sequence-view';
 import { wishBannerUrl, wishItemImage } from '@/lib/wish-metadata';
+import { buildWishSequences, type WishSequence } from '@/lib/wish-sequence';
 import { sortedCounts, summarizeWishes, wishItemColor, type WishEvent, type WishItem, type WishMetadata, type WishRecord } from '@/lib/wish-statistics';
 
 type Summary = ReturnType<typeof summarizeWishes>;
@@ -18,7 +20,11 @@ const poolLabels = { 100: 'beginner', 200: 'standard', 301: 'character', 302: 'w
 const detailPageSize = 25;
 const dateFormat = { dateStyle: 'medium', timeStyle: 'short', timeZone: 'UTC' } as const;
 const poolLayoutChangeEvent = 'hutao-pool-layout-change';
-const poolLayoutFallback = new Map<string, 'grid' | 'list'>();
+const poolLayouts = { grid: 'Grid', list: 'List', sequence: 'Sequence' } as const;
+type PoolLayout = keyof typeof poolLayouts;
+const archiveLayoutPrefix = 'Control.PanelSelector.StatisticsCard.OrangeList';
+const defaultPoolLayout: PoolLayout = 'sequence';
+const poolLayoutFallback = new Map<string, PoolLayout>();
 
 function subscribePoolLayout(key: string, onChange: () => void) {
   const onStorage = (event: StorageEvent) => {
@@ -32,30 +38,36 @@ function subscribePoolLayout(key: string, onChange: () => void) {
   };
 }
 
-function readPoolLayout(key: string): 'grid' | 'list' {
+function readPoolLayout(key: string): PoolLayout {
   try {
-    return window.localStorage.getItem(key) === 'List' ? 'list' : 'grid';
+    const stored = window.localStorage.getItem(key);
+    if (stored === poolLayouts.list) return 'list';
+    if (stored === poolLayouts.grid) return 'grid';
+    return defaultPoolLayout;
   } catch {
-    return poolLayoutFallback.get(key) ?? 'grid';
+    return poolLayoutFallback.get(key) ?? defaultPoolLayout;
   }
 }
 
-function writePoolLayout(key: string, view: 'grid' | 'list') {
+function writePoolLayout(key: string, view: PoolLayout) {
   poolLayoutFallback.set(key, view);
   try {
-    window.localStorage.setItem(key, view === 'grid' ? 'Grid' : 'List');
+    window.localStorage.setItem(key, poolLayouts[view]);
   } catch {
     // Keep the current view even when browser storage is unavailable.
   }
   window.dispatchEvent(new Event(poolLayoutChangeEvent));
 }
 
-export function WishViews({ records, metadata, metadataLoading }: {
+export function WishViews({ records, metadata, metadataLoading, layoutPrefix = archiveLayoutPrefix, confirmedFiveStarCounts }: {
   records: WishRecord[]; metadata: WishMetadata; metadataLoading: boolean;
+  layoutPrefix?: string;
+  confirmedFiveStarCounts?: ReadonlyMap<string, number>;
 }) {
   const t = useTranslations('wish');
   const format = useFormatter();
   const summary = useMemo(() => summarizeWishes(records, metadata), [records, metadata]);
+  const sequences = useMemo(() => metadataLoading ? undefined : buildWishSequences(records, metadata.items), [records, metadata.items, metadataLoading]);
   return <Tabs.Root className="stack" defaultValue="overview">
     <Tabs.List className="wish-tabs" aria-label={t('views')}>
       {(['overview', 'history', 'avatars', 'weapons', 'records'] as const).map((view) =>
@@ -66,7 +78,8 @@ export function WishViews({ records, metadata, metadataLoading }: {
       {metadataLoading ? <span>{t('loadingMetadata')}</span> : (summary.missingItems > 0 || summary.unmatchedEvents > 0) && <span>{t('incompleteMetadata')}</span>}
     </div>
     <Tabs.Content value="overview" className="wish-overview">
-      {summary.pools.map((pool) => <PoolCard key={pool.type} pool={pool} metadata={metadata} />)}
+      {summary.pools.map((pool) => <PoolCard key={pool.type} pool={pool} metadata={metadata} sequence={sequences?.get(pool.type)}
+        layoutPrefix={layoutPrefix} confirmedFiveStarCounts={confirmedFiveStarCounts} />)}
     </Tabs.Content>
     <Tabs.Content value="history">
       <WishHistory events={summary.history} metadata={metadata} />
@@ -84,14 +97,17 @@ export function WishViews({ records, metadata, metadataLoading }: {
   </Tabs.Root>;
 }
 
-function PoolCard({ pool, metadata }: { pool: Summary['pools'][number]; metadata: WishMetadata }) {
+function PoolCard({ pool, metadata, sequence, layoutPrefix, confirmedFiveStarCounts }: {
+  pool: Summary['pools'][number]; metadata: WishMetadata; sequence?: WishSequence; layoutPrefix: string;
+  confirmedFiveStarCounts?: ReadonlyMap<string, number>;
+}) {
   const t = useTranslations('wish');
   const format = useFormatter();
-  const layoutKey = `Control.PanelSelector.StatisticsCard.OrangeList${({ 301: 0, 302: 1, 500: 2, 200: 3 } as const)[pool.type]}`;
+  const layoutKey = `${layoutPrefix}${({ 301: 0, 302: 1, 500: 2, 200: 3 } as const)[pool.type]}`;
   const view = useSyncExternalStore(
     (onChange) => subscribePoolLayout(layoutKey, onChange),
     () => readPoolLayout(layoutKey),
-    (): 'grid' => 'grid',
+    () => defaultPoolLayout,
   );
   const [measure, setMeasure] = useState<'statistics' | 'proportion'>('statistics');
   const [expanded, setExpanded] = useState(true);
@@ -102,7 +118,7 @@ function PoolCard({ pool, metadata }: { pool: Summary['pools'][number]; metadata
   const dateRange = pool.startTime && pool.endTime
     ? `${new Date(pool.startTime).toISOString().slice(0, 10).replaceAll('-', '.')} - ${new Date(pool.endTime).toISOString().slice(0, 10).replaceAll('-', '.')}`
     : undefined;
-  function changeView(next: 'grid' | 'list') {
+  function changeView(next: PoolLayout) {
     writePoolLayout(layoutKey, next);
   }
   function pity(value: typeof pool.fivePity) {
@@ -114,9 +130,10 @@ function PoolCard({ pool, metadata }: { pool: Summary['pools'][number]; metadata
     <CardContent className="wish-pool-content">
       <header className="wish-pool-topbar">
         <h2>{t(pool.name)}</h2>
-        <div className="wish-pool-layout" aria-label={t('itemLayout')}>
-          <button type="button" aria-label={t('listLayout')} aria-pressed={view === 'list'} onClick={() => changeView('list')}><List /></button>
-          <button type="button" aria-label={t('gridLayout')} aria-pressed={view === 'grid'} onClick={() => changeView('grid')}><Grid2X2 /></button>
+        <div className="wish-pool-layout" role="group" aria-label={t('itemLayout')}>
+          <button type="button" title={t('listLayout')} aria-label={t('listLayout')} aria-pressed={view === 'list'} onClick={() => changeView('list')}><List /></button>
+          <button type="button" title={t('gridLayout')} aria-label={t('gridLayout')} aria-pressed={view === 'grid'} onClick={() => changeView('grid')}><Grid2X2 /></button>
+          <button type="button" title={t('sequence.layout')} aria-label={t('sequence.layout')} aria-pressed={view === 'sequence'} onClick={() => changeView('sequence')}><ChartNoAxesColumnIncreasing /></button>
           <button type="button" aria-label={expanded ? t('collapsePool') : t('expandPool')} aria-expanded={expanded} onClick={() => setExpanded(!expanded)}>
             <ChevronDown className={expanded ? 'wish-chevron-expanded' : ''} />
           </button>
@@ -154,7 +171,9 @@ function PoolCard({ pool, metadata }: { pool: Summary['pools'][number]; metadata
             </div>;
           })}
         </div>}
-        <WishPoolItems items={pool.five} metadata={metadata} limit={pool.limit} view={view} />
+        {view === 'sequence'
+          ? <WishSequenceView sequence={sequence} poolType={pool.type} items={metadata.items} fiveStars={pool.five} confirmedFiveStarCounts={confirmedFiveStarCounts} />
+          : <WishPoolItems items={pool.five} metadata={metadata} limit={pool.limit} view={view} />}
       </>}
     </CardContent>
   </Card>;
@@ -166,17 +185,16 @@ function WishPoolItems({ items, metadata, limit, view }: {
   const t = useTranslations('wish');
   const format = useFormatter();
   if (!items.length) return <p className="wish-empty">{t('emptyItems')}</p>;
-  return <ul className={`wish-pool-items ${view === 'list' ? 'is-list' : ''}`}>
+  return <ul className={`wish-pool-items${view === 'list' ? ' is-list' : ''}`}>
     {items.map(({ record, pulls, featured, guaranteed }) => {
       const item = metadata.items.get(record.ItemId);
       const src = item && wishItemImage(item);
       const name = item?.name ?? t('unknownItem', { id: String(record.ItemId) });
       const color = item ? wishItemColor(item.name) : undefined;
       const time = format.dateTime(new Date(record.Time), dateFormat);
-      const pullProgress = pulls === null ? 0 : Math.min(pulls / limit, 1);
-      const style: CSSProperties = {
-        ...(color ? { '--wish-item-color': color } : {}),
-        '--wish-pull-progress': `${pullProgress * 100}%`,
+      const style = {
+        '--wish-item-color': color,
+        '--wish-pull-progress': view === 'list' && pulls !== null ? `${Math.min(pulls / limit, 1) * 100}%` : undefined,
       } as CSSProperties;
       return <li key={record.Id} data-rarity={item?.rarity} data-up={featured === true} data-guaranteed={guaranteed} title={`${name} · ${time}`} style={style}>
         <span className="wish-pool-item-icon">{src && <WishImage src={src} />}</span>
@@ -300,12 +318,4 @@ function WishItemLabel({ item, id }: { item?: WishItem; id: number }) {
       {item && <small>{t('stars', { count: item.rarity })}</small>}
     </span>
   </span>;
-}
-
-function WishImage({ src, banner = false }: { src: string; banner?: boolean }) {
-  const [failed, setFailed] = useState(false);
-  if (failed) return null;
-  return <Image src={src} alt="" width={banner ? 960 : 48} height={banner ? 320 : 48}
-    className={banner ? 'wish-banner' : 'wish-icon-image'} loading="lazy" referrerPolicy="no-referrer"
-    unoptimized onError={() => setFailed(true)} />;
 }
