@@ -25,6 +25,13 @@ internal static partial class DesktopProtocol
         ("gacha.upload", DesktopScope.GachaUpload),
     ];
 
+    private static readonly FrozenSet<string> ReservedRedirectSchemes = new[]
+    {
+        "about", "android-app", "blob", "chrome", "data", "devtools", "edge", "filesystem", "intent",
+        "javascript", "market", "microsoft-edge", "moz-extension", "resource", "shell", "sms", "tel",
+        "vbscript", "view-source", "webcal",
+    }.ToFrozenSet(StringComparer.OrdinalIgnoreCase);
+
     internal static string FormatScope(DesktopScope scope)
     {
         return string.Join(' ', Scopes.Where(item => scope.HasFlag(item.Value)).Select(item => item.Name));
@@ -52,28 +59,46 @@ internal static partial class DesktopProtocol
         return scope != 0;
     }
 
-    internal static bool TryGetRegisteredRedirect(string? value, bool requirePort, out string registered)
+    internal static bool TryGetRegisteredRedirect(string? value, bool requireLoopbackPort, out string registered)
     {
         registered = string.Empty;
-        if (value is null or { Length: > 206 })
+        if (value is null or { Length: > 206 } || !Uri.TryCreate(value, UriKind.Absolute, out Uri? uri))
         {
             return false;
         }
 
-        Match match = LoopbackRedirectPattern().Match(value);
-        if (!match.Success || !Uri.TryCreate(value, UriKind.Absolute, out Uri? uri))
+        Match loopback = LoopbackRedirectPattern().Match(value);
+        if (loopback.Success)
+        {
+            string path = loopback.Groups["path"].Value;
+            if ((requireLoopbackPort && !loopback.Groups["port"].Success) || !string.Equals(path, uri.AbsolutePath, StringComparison.Ordinal))
+            {
+                return false;
+            }
+
+            string address = "http://" + loopback.Groups["host"].Value + path;
+            if (address.Length > 200)
+            {
+                return false;
+            }
+
+            registered = address;
+            return true;
+        }
+
+        Match custom = CustomRedirectPattern().Match(value);
+        string scheme = uri.Scheme;
+        if (value.Length > 200 || !custom.Success
+            || UriParser.IsKnownScheme(scheme) || ReservedRedirectSchemes.Contains(scheme)
+            || scheme.StartsWith("chrome-", StringComparison.OrdinalIgnoreCase)
+            || scheme.StartsWith("ms-", StringComparison.OrdinalIgnoreCase)
+            || custom.Groups["path"].Value.Split('/').Any(static part => part is "." or ".."))
         {
             return false;
         }
 
-        string path = match.Groups["path"].Value;
-        if ((requirePort && !match.Groups["port"].Success) || !string.Equals(path, uri.AbsolutePath, StringComparison.Ordinal))
-        {
-            return false;
-        }
-
-        registered = "http://" + match.Groups["host"].Value + path;
-        return registered.Length <= 200;
+        registered = value;
+        return true;
     }
 
     internal static bool IsHandle(string? value)
@@ -109,6 +134,9 @@ internal static partial class DesktopProtocol
 
     [GeneratedRegex(@"\Ahttp://(?<host>127\.0\.0\.1|\[::1\])(?::(?<port>[1-9][0-9]{0,4}))?(?<path>/[A-Za-z0-9._~/-]*)\z", RegexOptions.CultureInvariant)]
     private static partial Regex LoopbackRedirectPattern();
+
+    [GeneratedRegex(@"\A[A-Za-z][A-Za-z0-9+.-]*:(?://[A-Za-z0-9][A-Za-z0-9._-]*(?<path>/[A-Za-z0-9._~/-]*)?|(?<path>/(?!/)[A-Za-z0-9._~/-]*))\z", RegexOptions.CultureInvariant)]
+    private static partial Regex CustomRedirectPattern();
 
     [GeneratedRegex(@"\A[A-Za-z0-9_-]+\z", RegexOptions.CultureInvariant)]
     private static partial Regex Base64UrlPattern();

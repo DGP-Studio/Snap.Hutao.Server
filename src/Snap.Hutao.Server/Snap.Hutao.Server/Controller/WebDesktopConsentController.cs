@@ -55,7 +55,7 @@ public sealed class WebDesktopConsentController : ControllerBase
 
     [HttpPost("{requestId}")]
     [RequestSizeLimit(2048)]
-    [SwaggerOperation(Summary = "确认或取消桌面应用授权", Description = "携带网页表单令牌，提交当前确认页上的 UserId 和 Approve。随后由浏览器访问响应中的 callback。")]
+    [SwaggerOperation(Summary = "确认或取消桌面应用授权", Description = "携带网页表单令牌，提交当前确认页上的 UserId 和 Approve。HTTP 环回由浏览器直接访问 callback。使用应用自定义协议时 openApp 为 true，由用户点击链接返回应用。")]
     public async Task<IActionResult> DecideAsync(string requestId, [FromBody] DesktopConsent request, CancellationToken cancellationToken)
     {
         HutaoUser user = WebPortalAuthentication.CurrentUser(HttpContext);
@@ -82,7 +82,11 @@ public sealed class WebDesktopConsentController : ControllerBase
             callback = QueryHelpers.AddQueryString(callback, "error", "access_denied");
         }
 
-        return Ok(new { callback });
+        return Ok(new
+        {
+            callback,
+            openApp = !challenge.RedirectUri.StartsWith("http://", StringComparison.Ordinal),
+        });
     }
 
     private Task<DesktopChallenge?> ReadAsync(string requestId, bool consume)
@@ -102,6 +106,9 @@ public sealed class WebDesktopConsentController : ControllerBase
         DesktopApplication? application = await database.DesktopApplications.AsNoTracking()
             .SingleOrDefaultAsync(app => app.Id == challenge.ClientId && app.DisabledAt == null, cancellationToken).ConfigureAwait(false);
 
-        return application?.Scopes.HasFlag(challenge.Scopes) == true ? application : null;
+        return application?.Scopes.HasFlag(challenge.Scopes) == true
+            && DesktopProtocol.TryGetRegisteredRedirect(challenge.RedirectUri, requireLoopbackPort: true, out string registered)
+            && string.Equals(application.RedirectUri, registered, StringComparison.Ordinal)
+            ? application : null;
     }
 }

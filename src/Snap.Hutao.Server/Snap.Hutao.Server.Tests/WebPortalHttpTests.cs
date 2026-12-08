@@ -1246,7 +1246,9 @@ public sealed class WebPortalHttpTests
             Assert.Equal(HttpStatusCode.Conflict, changed.StatusCode);
             using HttpResponseMessage approved = await user.WriteAsync(HttpMethod.Post, path, new { UserId = 2, Approve = true });
             approved.EnsureSuccessStatusCode();
-            Uri callback = new((await approved.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("callback").GetString()!);
+            JsonElement result = await approved.Content.ReadFromJsonAsync<JsonElement>();
+            Assert.False(result.GetProperty("openApp").GetBoolean());
+            Uri callback = new(result.GetProperty("callback").GetString()!);
             Assert.Equal(redirectUri, callback.GetLeftPart(UriPartial.Path));
             var query = QueryHelpers.ParseQuery(callback.Query);
             Assert.Equal(state, query["state"].ToString());
@@ -1402,6 +1404,104 @@ public sealed class WebPortalHttpTests
         Assert.Equal(HttpStatusCode.BadRequest, disabledStart.StatusCode);
     }
 
+    [ExportIntegrationFact("HUTAO_EXPORT_TEST_MYSQL", "HUTAO_EXPORT_TEST_REDIS")]
+    public async Task DesktopCustomSchemeUsesTheExactRegisteredCallbackForConsentAndExchange()
+    {
+        const string registeredUri = "teyvatguide://oauth/hutao/callback";
+        const string otherUri = "teyvatguide://oauth/another/callback";
+        const string api = "/api/desktop-auth/";
+        const string developer = "/api/web/account/developer-applications";
+        const string maintenance = "/api/web/maintenance/desktop-applications";
+        await using WebAccountRedisNamespace redis = new();
+        using ExportTestEnvironment environment = new(mysql: true);
+        environment.Options.RedisAddress = redis.ConnectionString;
+        environment.Handler.Payload = LoginCaptcha;
+        await environment.Context.Users.Where(user => user.Id == 1)
+            .ExecuteUpdateAsync(setters => setters.SetProperty(user => user.IsMaintainer, true).SetProperty(user => user.IsLicensedDeveloper, true));
+
+        await using WebApplication app = await CreateServerAsync(environment, desktopRedisPrefix: redis.Prefix);
+        using Browser browser = new(app.GetTestServer());
+        using HttpClient desktop = app.GetTestClient();
+        await SignInAsync(browser, Owner);
+
+        using HttpResponseMessage submission = await browser.WriteAsync(HttpMethod.Post, developer, new
+        {
+            SubmissionId = Guid.NewGuid(),
+            Application = new
+            {
+                Name = "Custom callback fixture", Publisher = "Fixture publisher", ProjectUrl = "https://example.com/project",
+                RedirectUri = registeredUri, Scope = "identity",
+            },
+        });
+        Assert.Equal(HttpStatusCode.Created, submission.StatusCode);
+        string requestId = (await submission.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("id").GetString()!;
+        using HttpResponseMessage review = await browser.WriteAsync(HttpMethod.Post, maintenance + "/requests/" + requestId + "/review", new { Approve = true });
+        Assert.Equal(HttpStatusCode.NoContent, review.StatusCode);
+        DesktopApplication application = await environment.Context.DesktopApplications.AsNoTracking().SingleAsync();
+        Assert.Equal(registeredUri, application.RedirectUri);
+
+        string state = WebEncoders.Base64UrlEncode(RandomNumberGenerator.GetBytes(32));
+        string verifier = WebEncoders.Base64UrlEncode(RandomNumberGenerator.GetBytes(32));
+        string challenge = WebEncoders.Base64UrlEncode(SHA256.HashData(Encoding.ASCII.GetBytes(verifier)));
+        string AuthorizePath(string redirectUri)
+        {
+            return QueryHelpers.AddQueryString(api + "authorize", new Dictionary<string, string?>
+            {
+                ["response_type"] = "code", ["client_id"] = application.Id.ToString(), ["redirect_uri"] = redirectUri, ["scope"] = "identity",
+                ["state"] = state, ["code_challenge"] = challenge, ["code_challenge_method"] = "S256",
+            });
+        }
+
+        using HttpResponseMessage mismatch = await browser.SendAsync(HttpMethod.Get, AuthorizePath(otherUri));
+        Assert.Equal(HttpStatusCode.BadRequest, mismatch.StatusCode);
+        Assert.Equal("invalid_client", (await mismatch.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("error").GetString());
+
+        var denied = await DecideAsync(approve: false);
+        Assert.Equal("access_denied", denied["error"].ToString());
+        Assert.False(denied.ContainsKey("code"));
+        var accepted = await DecideAsync(approve: true);
+        string code = accepted["code"].ToString();
+        Assert.NotEmpty(code);
+
+        using HttpResponseMessage wrongExchange = await ExchangeAsync(otherUri, verifier);
+        Assert.Equal(HttpStatusCode.BadRequest, wrongExchange.StatusCode);
+        using HttpResponseMessage wrongVerifier = await ExchangeAsync(registeredUri, WebEncoders.Base64UrlEncode(RandomNumberGenerator.GetBytes(32)));
+        Assert.Equal(HttpStatusCode.BadRequest, wrongVerifier.StatusCode);
+        using HttpResponseMessage exchanged = await ExchangeAsync(registeredUri, verifier);
+        exchanged.EnsureSuccessStatusCode();
+        var token = (await exchanged.Content.ReadFromJsonAsync<DesktopTokenResponse>())!;
+        Assert.Equal("identity", token.Scope);
+        using HttpResponseMessage replay = await ExchangeAsync(registeredUri, verifier);
+        Assert.Equal(HttpStatusCode.BadRequest, replay.StatusCode);
+
+        async Task<Dictionary<string, Microsoft.Extensions.Primitives.StringValues>> DecideAsync(bool approve)
+        {
+            using HttpResponseMessage started = await browser.SendAsync(HttpMethod.Get, AuthorizePath(registeredUri));
+            Assert.Equal(HttpStatusCode.Redirect, started.StatusCode);
+            Uri consent = new(new Uri("https://localhost"), started.Headers.Location!);
+            string decisionPath = "/api/web/desktop-authorization/" + QueryHelpers.ParseQuery(consent.Query)["request"];
+            using HttpResponseMessage response = await browser.WriteAsync(HttpMethod.Post, decisionPath, new { UserId = 1, Approve = approve });
+            response.EnsureSuccessStatusCode();
+            JsonElement data = await response.Content.ReadFromJsonAsync<JsonElement>();
+            Assert.True(data.GetProperty("openApp").GetBoolean());
+            Uri callback = new(data.GetProperty("callback").GetString()!);
+            Assert.Equal(registeredUri, callback.GetLeftPart(UriPartial.Path));
+            var fields = QueryHelpers.ParseQuery(callback.Query);
+            Assert.Equal(state, fields["state"].ToString());
+            return fields;
+        }
+
+        async Task<HttpResponseMessage> ExchangeAsync(string redirectUri, string suppliedVerifier)
+        {
+            using FormUrlEncodedContent body = new(new Dictionary<string, string>
+            {
+                ["grant_type"] = "authorization_code", ["client_id"] = application.Id.ToString(), ["redirect_uri"] = redirectUri,
+                ["code"] = code, ["code_verifier"] = suppliedVerifier,
+            });
+            return await desktop.PostAsync(api + "token", body);
+        }
+    }
+
     [Fact]
     public async Task DesktopApplicationRegistrationNormalizesLoopbackPortsAndExplainsInvalidCallbacks()
     {
@@ -1447,10 +1547,29 @@ public sealed class WebPortalHttpTests
         Assert.Equal(HttpStatusCode.BadRequest, invalidDeveloper.StatusCode);
         Assert.Equal("desktopInvalidRedirect", (await invalidDeveloper.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("error").GetString());
 
-        using HttpResponseMessage invalidMaintenance = await browser.WriteAsync(HttpMethod.Post, maintenance,
-            registration with { RedirectUri = "https://example.com/callback" });
-        Assert.Equal(HttpStatusCode.BadRequest, invalidMaintenance.StatusCode);
-        Assert.Equal("desktopInvalidRedirect", (await invalidMaintenance.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("error").GetString());
+        const string privateUri = "org.example.fixture:/callback";
+        using HttpResponseMessage privateApp = await browser.WriteAsync(HttpMethod.Post, maintenance, registration with { RedirectUri = privateUri });
+        Assert.Equal(HttpStatusCode.Created, privateApp.StatusCode);
+        Assert.Contains(privateUri, await environment.Context.DesktopApplications.Select(item => item.RedirectUri).ToListAsync());
+
+        string[] invalidCallbacks =
+        [
+            "https://example.com/callback",
+            "javascript://fixture/callback",
+            "file:///callback",
+            "ms-settings:/callback",
+            "chrome-extension://fixture/callback",
+            "teyvatguide://oauth/hutao/callback?existing=1",
+            "teyvatguide://oauth/hutao/callback#fragment",
+            "teyvatguide://oauth:4500/hutao/callback",
+            "teyvatguide://oauth/hutao/../callback",
+        ];
+        foreach (string invalid in invalidCallbacks)
+        {
+            using HttpResponseMessage rejected = await browser.WriteAsync(HttpMethod.Post, maintenance, registration with { RedirectUri = invalid });
+            Assert.Equal(HttpStatusCode.BadRequest, rejected.StatusCode);
+            Assert.Equal("desktopInvalidRedirect", (await rejected.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("error").GetString());
+        }
     }
 
     [ExportIntegrationFact("HUTAO_EXPORT_TEST_MYSQL")]

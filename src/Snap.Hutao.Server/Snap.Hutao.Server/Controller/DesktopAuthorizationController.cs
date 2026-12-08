@@ -33,7 +33,7 @@ public sealed class DesktopAuthorizationController : ControllerBase
     }
 
     [HttpGet("authorize")]
-    [SwaggerOperation(Summary = "发起桌面应用授权", Description = "用系统浏览器打开。提供 response_type=code、client_id、已登记的环回 redirect_uri、scope、state 和 S256 PKCE 参数。")]
+    [SwaggerOperation(Summary = "发起桌面应用授权", Description = "用系统浏览器打开。提供 response_type=code、client_id、已登记的自定义协议 redirect_uri，或添加当次端口的已登记环回地址、scope、state 和 S256 PKCE 参数。")]
     public async Task<IActionResult> AuthorizeAsync([FromQuery] DesktopAuthorizationRequest request, CancellationToken cancellationToken)
     {
         if (await IsRateLimitedAsync("authorize").ConfigureAwait(false))
@@ -45,7 +45,7 @@ public sealed class DesktopAuthorizationController : ControllerBase
             || request.ResponseType != "code" || request.CodeChallengeMethod != "S256"
             || !DesktopProtocol.IsHandle(request.CodeChallenge) || !DesktopProtocol.IsState(request.State)
             || !DesktopProtocol.TryParseScope(request.Scope, out DesktopScope scopes)
-            || !DesktopProtocol.TryGetRegisteredRedirect(request.RedirectUri, requirePort: true, out string registered))
+            || !DesktopProtocol.TryGetRegisteredRedirect(request.RedirectUri, requireLoopbackPort: true, out string registered))
         {
             return BadRequest(new { error = "invalid_request" });
         }

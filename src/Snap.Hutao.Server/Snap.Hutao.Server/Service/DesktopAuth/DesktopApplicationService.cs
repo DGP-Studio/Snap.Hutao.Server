@@ -211,7 +211,7 @@ public sealed class DesktopApplicationService
             return (null, "invalidRequest");
         }
 
-        if (!DesktopProtocol.TryGetRegisteredRedirect(request.RedirectUri, requirePort: false, out string redirect))
+        if (!DesktopProtocol.TryGetRegisteredRedirect(request.RedirectUri, requireLoopbackPort: false, out string redirect))
         {
             return (null, "desktopInvalidRedirect");
         }

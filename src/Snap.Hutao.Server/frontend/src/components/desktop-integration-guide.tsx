@@ -57,8 +57,10 @@ export function DesktopIntegrationGuide({ name, clientId, redirectUri, scope }: 
 function IntegrationSteps({ origin, clientId, redirectUri, scope }: { origin: string; clientId: string; redirectUri: string; scope: string }) {
   const t = useTranslations('desktopGuide');
   const callback = new URL(redirectUri);
-  callback.port = examplePort;
-  const runtimeRedirect = callback.href;
+  const loopback = callback.protocol === 'http:';
+  if (loopback) callback.port = examplePort;
+  const runtimeRedirect = loopback ? callback.href : redirectUri;
+  const callbackPrefix = (loopback ? 'GET ' : '') + runtimeRedirect;
   const authorization = new URLSearchParams({
     response_type: 'code',
     client_id: clientId,
@@ -86,7 +88,7 @@ function IntegrationSteps({ origin, clientId, redirectUri, scope }: { origin: st
     <ol className="list-decimal space-y-6 pl-5 marker:font-semibold">
       <li className="space-y-2 pl-1">
         <h3 className="font-semibold">{t('prepare')}</h3>
-        <p>{t('prepareListener', { port: examplePort })}</p>
+        <p>{loopback ? t('prepareListener', { port: examplePort }) : t('prepareHandler')}</p>
         <GuideCode>{runtimeRedirect}</GuideCode>
         <p>{t('preparePkce')}</p>
       </li>
@@ -97,8 +99,8 @@ function IntegrationSteps({ origin, clientId, redirectUri, scope }: { origin: st
       </li>
       <li className="space-y-2 pl-1">
         <h3 className="font-semibold">{t('receive')}</h3>
-        <p>{t('receiveDetail')}</p>
-        <GuideCode>{'GET ' + runtimeRedirect + '?code=AUTHORIZATION_CODE&state=STATE\nGET ' + runtimeRedirect + '?error=access_denied&state=STATE'}</GuideCode>
+        <p>{t(loopback ? 'receiveDetail' : 'receiveAppDetail')}</p>
+        <GuideCode>{callbackPrefix + '?code=AUTHORIZATION_CODE&state=STATE\n' + callbackPrefix + '?error=access_denied&state=STATE'}</GuideCode>
       </li>
       <li className="space-y-2 pl-1">
         <h3 className="font-semibold">{t('exchange')}</h3>

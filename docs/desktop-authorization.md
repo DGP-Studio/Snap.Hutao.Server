@@ -1,12 +1,14 @@
 # 胡桃通行证桌面授权
 
-桌面应用通过系统浏览器登录胡桃云，通过本机 HTTP 环回接收一次性授权码，再通过 HTTPS 换取可续期的访问凭据。用户可以使用通行证密码或已绑定的 GitHub 登录，并在胡桃云确认账号、应用和权限。
+桌面应用通过系统浏览器登录胡桃云，通过本机 HTTP 环回或应用自定义协议接收一次性授权码，再通过 HTTPS 换取可续期的访问凭据。用户可以使用通行证密码或已绑定的 GitHub 登录，并在胡桃云确认账号、应用和权限。
 
 ## 登记应用
 
-已取得开发者许可的通行证可在「开发者平台」提交应用名称、发布者、项目主页、环回地址和所需权限。审核通过后，在「我的应用」获取公开的 `client_id`。应用卡片的「接入指南」会按该应用填写授权与换码示例。维护者也可在「维护者工具 → 桌面应用」直接登记已审核的应用。桌面应用使用 PKCE，无需打包客户端密钥。
+已取得开发者许可的通行证可在「开发者平台」提交应用名称、发布者、项目主页、回调地址和所需权限。审核通过后，在「我的应用」获取公开的 `client_id`。应用卡片的「接入指南」会按该应用填写授权与换码示例。维护者也可在「维护者工具 → 桌面应用」直接登记已审核的应用。桌面应用使用 PKCE，无需打包客户端密钥。
 
-回调登记为 `http://127.0.0.1/hutao/callback` 或 `http://[::1]/hutao/callback` 这样的固定地址。登记时可输入带端口的环回回调地址，服务端只保存环回 IP 和路径。每次发起登录时填入已成功绑定的本机端口。回调路径和环回 IP 必须与登记一致。
+- HTTP 环回使用 `http://127.0.0.1/hutao/callback` 或 `http://[::1]/hutao/callback`。允许在登记时输入端口，服务端只保存环回 IP 和路径。每次发起登录时填入已成功绑定的本机端口，环回 IP 与路径须与登记一致。
+- 自定义协议使用应用已在系统注册的地址，例如 `teyvatguide://oauth/hutao/callback` 或 `com.example.app:/oauth2redirect`。登记保存完整地址，授权时须逐字匹配。使用应用自己的协议名，新协议建议采用自有域名的反向命名。保留的浏览器和系统协议不可登记。
+- 登记地址禁止包含查询参数或片段。自定义协议的地址也不接受端口。
 
 | 权限 | 可调用的功能 |
 | --- | --- |
@@ -16,24 +18,24 @@
 
 ## 发起授权与换取令牌
 
-接口以下统一使用胡桃云站点的 HTTPS 地址，只有回到客户端的最后一跳使用 HTTP 环回。
+向胡桃云发出的接口请求统一使用 HTTPS。回到应用时使用已登记的自定义协议或当次本机 HTTP 环回地址。
 
-1. 只监听环回接口，使用系统分配的空闲端口。生成至少 128 位随机 `state` 和 43 至 128 个字符的 PKCE `code_verifier`，保存在当前登录操作中。对 verifier 计算 SHA-256，再进行无填充的 Base64URL 编码，得到 `code_challenge`。
+1. 使用 HTTP 环回时，只监听环回接口并使用系统分配的空闲端口。使用自定义协议时，在系统中登记处理程序并接收传给应用的 URI。生成至少 128 位随机 `state` 和 43 至 128 个字符的 PKCE `code_verifier`，保存在当前登录操作中。对 verifier 计算 SHA-256，再进行无填充的 Base64URL 编码，得到 `code_challenge`。
 2. 用系统浏览器打开 `GET /api/desktop-auth/authorize`，按下表发送查询参数。对每个值做查询字符串编码。
-3. 核对回调中的 `state`。成功返回 `code`，用户取消时返回 `error=access_denied`。等待超时或浏览器被关闭时，结束本地监听并允许用户重新发起。
+3. HTTP 环回会直接跳转。使用自定义协议时，用户确认或取消后点击「返回应用」。应用收到回调后核对 `state`。成功返回 `code`，取消返回 `error=access_denied`。等待超时或浏览器关闭后可重新发起授权。如果使用本地监听，应结束当次监听。
 4. 使用 `POST /api/desktop-auth/token` 和 `application/x-www-form-urlencoded` 提交 `grant_type=authorization_code`、`client_id`、原始 `redirect_uri`、`code`、`code_verifier`。授权码签发后两分钟内可使用一次。HTTPS 响应返回 `access_token`、`refresh_token`、`token_type`、`expires_in`（秒）和实际取得的 `scope`。
 
 | 授权参数 | 值 |
 | --- | --- |
 | `response_type` | `code` |
 | `client_id` | 应用审核通过后发放的客户端 ID |
-| `redirect_uri` | 当次完整环回 URL，例如 `http://127.0.0.1:49152/hutao/callback` |
+| `redirect_uri` | 当次带端口的环回 URL，例如 `http://127.0.0.1:49152/hutao/callback`，或已登记的完整自定义协议地址 |
 | `scope` | 空格分隔的所需权限，例如 `identity gacha.read gacha.upload` |
 | `state` | 22 至 128 个 Base64URL 字符。示例对 32 个随机字节做 Base64URL 编码 |
 | `code_challenge_method` | `S256` |
 | `code_challenge` | 由当前 verifier 计算的 PKCE challenge |
 
-[原生应用的环回回调和 PKCE](https://www.rfc-editor.org/rfc/rfc8252.html#section-7.3)
+[原生应用的自定义协议回调](https://www.rfc-editor.org/rfc/rfc8252.html#section-7.1) · [HTTP 环回回调](https://www.rfc-editor.org/rfc/rfc8252.html#section-7.3)
 
 ## 同步祈愿记录
 
@@ -75,7 +77,7 @@
 
 ## 运行 Windows 示例
 
-使用 .NET 11 SDK。请为示例登记 `http://127.0.0.1/hutao/callback`，授予上表中的三项权限，并使用隔离测试账号。示例通过 Windows DPAPI 保存凭据，使用真实的临时环回端口和默认浏览器。
+此示例通过 HTTP 环回接收授权码。使用 .NET 11 SDK，并为示例登记 `http://127.0.0.1/hutao/callback`，授予上表中的三项权限，并使用隔离测试账号。示例通过 Windows DPAPI 保存凭据，使用真实的临时环回端口和默认浏览器。
 
 ```powershell
 $hutaoClientId = '替换为维护者发放的客户端 ID'

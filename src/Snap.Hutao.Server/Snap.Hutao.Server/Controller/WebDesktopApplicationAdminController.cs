@@ -81,7 +81,7 @@ public sealed class WebDesktopApplicationAdminController : ControllerBase
 
     [HttpPost]
     [RequestSizeLimit(8192)]
-    [SwaggerOperation(Summary = "登记已获审核的桌面应用", Description = "提交 Name、Publisher、ProjectUrl、环回 RedirectUri 和 Scope。登记会省略回调端口。需要维护者会话和网页表单令牌。成功返回 clientId。")]
+    [SwaggerOperation(Summary = "登记已获审核的桌面应用", Description = "提交 Name、Publisher、ProjectUrl、RedirectUri 和 Scope。回调支持 HTTP 环回或应用自定义协议。HTTP 环回登记会省略端口。需要维护者会话和网页表单令牌。成功返回 clientId。")]
     public async Task<IActionResult> RegisterAsync([FromBody] RegisterDesktopApplication request, CancellationToken cancellationToken)
     {
         var (clientId, error) = await applications.RegisterAsync(request, cancellationToken).ConfigureAwait(false);

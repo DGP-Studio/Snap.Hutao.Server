@@ -1,6 +1,6 @@
 'use client';
 
-import { Monitor, ShieldCheck } from 'lucide-react';
+import { ArrowUpRight, Monitor, ShieldCheck } from 'lucide-react';
 import { useSearchParams } from 'next/navigation';
 import { useTranslations } from 'next-intl';
 import { useEffect, useRef, useState } from 'react';
@@ -31,6 +31,13 @@ export function DesktopConsentPanel() {
   const [error, setError] = useState<string>();
   const [action, setAction] = useState<'approve' | 'cancel' | 'switch'>();
   const lock = useRef(false);
+  const [completed, setCompleted] = useState<{ request: string; callback: string; approved: boolean }>();
+  const returnToApp = completed?.request === request ? completed : undefined;
+  const returnLink = useRef<HTMLAnchorElement>(null);
+
+  useEffect(() => {
+    if (returnToApp) returnLink.current?.focus();
+  }, [returnToApp]);
 
   useEffect(() => {
     if (!valid) return;
@@ -58,11 +65,13 @@ export function DesktopConsentPanel() {
         return;
       }
 
-      const { callback } = await portalJson<{ callback: string }>(endpoint, 'POST', {
+      const approved = choice === 'approve';
+      const { callback, openApp } = await portalJson<{ callback: string; openApp?: boolean }>(endpoint, 'POST', {
         UserId: consent.userId,
-        Approve: choice === 'approve',
+        Approve: approved,
       });
-      window.location.replace(callback);
+      if (openApp) setCompleted({ request, callback, approved });
+      else window.location.replace(callback);
     } catch (failure) {
       if (failure instanceof PortalError && failure.status === 401) window.location.replace(signIn);
       else setError(errorKey(failure));
@@ -72,7 +81,7 @@ export function DesktopConsentPanel() {
   }
 
   const notice = valid ? error : 'desktopRequestExpired';
-  const usable = consent && notice !== 'desktopRequestExpired' && notice !== 'desktopAccountChanged';
+  const usable = consent && !returnToApp && notice !== 'desktopRequestExpired' && notice !== 'desktopAccountChanged';
 
   return <Card>
     <CardHeader>
@@ -85,6 +94,14 @@ export function DesktopConsentPanel() {
       <PortalErrorNotice code={notice} persistent toast={false} />
       {!consent && !notice && <p role="status">{common('loading')}</p>}
       {notice === 'desktopAccountChanged' && <Button variant="outline" onClick={() => window.location.reload()}>{common('retry')}</Button>}
+      {returnToApp && consent && <div className="stack">
+        <p role="status">{t(returnToApp.approved ? 'authorizationComplete' : 'authorizationCancelled')}</p>
+        <Button asChild className="self-start">
+          <a ref={returnLink} href={returnToApp.callback} rel="noreferrer">
+            {t('returnToApp', { name: consent.name })}<ArrowUpRight />
+          </a>
+        </Button>
+      </div>}
       {usable && <>
         <dl className="service-list">
           <div><dt>{t('publisher')}</dt><dd className="break-all">{consent.publisher}</dd></div>

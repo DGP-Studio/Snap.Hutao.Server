@@ -25,6 +25,7 @@ if (args.Length is < 3 or > 4 || !Uri.TryCreate(args[0], UriKind.Absolute, out U
 }
 
 const string Api = "/api/desktop-auth/";
+// This sample receives the callback on an HTTP loopback listener. Apps using a custom URI scheme receive it through the OS instead.
 const string CallbackPath = "/hutao/callback";
 using HttpClient http = new(new HttpClientHandler { AllowAutoRedirect = false, UseCookies = false }) { BaseAddress = origin };
 string clientId = applicationId.ToString("D");

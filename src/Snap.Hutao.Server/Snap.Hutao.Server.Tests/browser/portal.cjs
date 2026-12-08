@@ -21,6 +21,9 @@ const developerClientId = '4fa55465-4cf3-4d4e-a1d0-23f32a2fe2e1';
 const desktopGrants = account + '/desktop-applications';
 const desktopRequest = 'p'.repeat(43);
 const desktopApprovalRequest = 'q'.repeat(43);
+const desktopCustomApprovalRequest = 'r'.repeat(43);
+const desktopCustomDenialRequest = 's'.repeat(43);
+const desktopCustomUri = 'teyvatguide://oauth/hutao/callback';
 const desktopPage = '/desktop-authorize/?request=' + desktopRequest;
 const desktopApprovalPage = '/desktop-authorize/?request=' + desktopApprovalRequest;
 const desktopConsent = '/api/web/desktop-authorization/';
@@ -637,7 +640,7 @@ async function checkDesktopAuthorization(browser, local, localCallback, callback
     await administrator.getByLabel('Application name').fill('Wish Fixture');
     await administrator.getByLabel('Publisher').fill('Test Publisher');
     await administrator.getByLabel('Project website').fill('https://example.com/wish');
-    await administrator.getByLabel('Loopback callback').fill('http://127.0.0.1/hutao/callback');
+    await administrator.getByLabel('Callback URL').fill('http://127.0.0.1/hutao/callback');
     await administrator.getByLabel('Read cloud wish records', { exact: true }).check();
     await administrator.getByLabel('Upload wish records', { exact: true }).check();
     await administrator.getByRole('button', { name: 'Register application' }).click();
@@ -671,6 +674,20 @@ async function checkDesktopAuthorization(browser, local, localCallback, callback
       '/hutao/callback?error=access_denied&state=fixture-state',
       '/hutao/callback?code=fixture-code&state=fixture-state',
     ]);
+
+    for (const [handle, decision, query] of [
+      [desktopCustomApprovalRequest, 'Authorize', '?code=fixture-code&state=fixture-state'],
+      [desktopCustomDenialRequest, 'Cancel', '?error=access_denied&state=fixture-state'],
+    ]) {
+      const consentPage = local + '/desktop-authorize/?request=' + handle;
+      await user.goto(consentPage);
+      await user.getByRole('button', { name: decision, exact: true }).click();
+      const launch = user.getByRole('link', { name: 'Return to Wish Fixture' });
+      await launch.waitFor();
+      assert.equal(await launch.getAttribute('href'), desktopCustomUri + query);
+      assert.equal(user.url(), consentPage);
+      await user.waitForFunction(() => document.activeElement?.textContent === 'Return to Wish Fixture');
+    }
 
     await user.goto(local + '/account/profile/');
     const authorization = user.getByRole('heading', { name: 'Authorized desktop applications' });
@@ -763,22 +780,22 @@ async function checkDeveloperPlatform(browser, local, errors) {
     await developer.getByLabel('Application name').fill('Developer Fixture');
     await developer.getByLabel('Publisher').fill('Fixture Studio');
     const project = developer.getByLabel('Project website');
-    const callback = developer.getByLabel('Loopback callback');
+    const callback = developer.getByLabel('Callback URL');
     await project.fill('https://example.com/developer');
     await callback.fill('http://localhost/callback');
     assert.equal((await project.boundingBox()).y, (await callback.boundingBox()).y);
     await developer.getByRole('button', { name: 'Submit for review' }).click();
     const callbackError = developer.locator('#desktop-callback-error').getByRole('alert');
-    await callbackError.getByText(/Enter an HTTP callback on 127.0.0.1/).waitFor();
+    await callbackError.getByText(/Enter an HTTP loopback URL on 127.0.0.1/).waitFor();
     assert.equal(await callback.getAttribute('aria-invalid'), 'true');
     assert.equal((await project.boundingBox()).y, (await callback.boundingBox()).y);
 
-    await callback.fill('http://127.0.0.1:4500/callback');
+    await callback.fill(desktopCustomUri);
     await callbackError.waitFor({ state: 'hidden' });
     await developer.getByRole('button', { name: 'Submit for review' }).click();
     const ownedApp = developer.getByRole('article').filter({ hasText: 'Developer Fixture' });
     await ownedApp.getByText('Under review', { exact: true }).waitFor();
-    await ownedApp.getByText('http://127.0.0.1/callback', { exact: true }).waitFor();
+    await ownedApp.getByText(desktopCustomUri, { exact: true }).waitFor();
     assert.equal(await ownedApp.locator('code').getByText(developerClientId).count(), 0);
     assert.equal(await ownedApp.getByRole('button', { name: 'Integration guide' }).count(), 0);
     assert.equal(await callback.isVisible(), true);
@@ -823,10 +840,10 @@ async function checkDeveloperPlatform(browser, local, errors) {
     assert.equal(authorization.origin, local);
     assert.equal(authorization.pathname, '/api/desktop-auth/authorize');
     assert.equal(authorization.searchParams.get('client_id'), developerClientId);
-    assert.equal(authorization.searchParams.get('redirect_uri'), 'http://127.0.0.1:49152/callback');
+    assert.equal(authorization.searchParams.get('redirect_uri'), desktopCustomUri);
     assert.equal(authorization.searchParams.get('scope'), 'identity');
     assert.equal(authorization.searchParams.get('code_challenge_method'), 'S256');
-    assert.ok(examples.some((example) => example.includes('http://127.0.0.1:49152/callback?error=access_denied&state=STATE')));
+    assert.ok(examples.some((example) => example.startsWith(desktopCustomUri + '?code=AUTHORIZATION_CODE&state=STATE') && example.includes(desktopCustomUri + '?error=access_denied&state=STATE')));
     const tokenExamples = examples.filter((example) => example.startsWith('POST /api/desktop-auth/token'));
     assert.equal(tokenExamples.length, 2);
     const exchange = new URLSearchParams(tokenExamples[0].split('\n\n')[1]);
@@ -909,7 +926,7 @@ async function main() {
   const bulkRequests = [];
   let desktopApp;
   let desktopGrant = false;
-  const desktopRequests = new Set([desktopRequest, desktopApprovalRequest]);
+  const desktopRequests = new Set([desktopRequest, desktopApprovalRequest, desktopCustomApprovalRequest, desktopCustomDenialRequest]);
   const desktopCallbacks = [];
   const callback = http.createServer((request, response) => {
     if (request.url.startsWith('/hutao/callback?')) desktopCallbacks.push(request.url);
@@ -1020,8 +1037,10 @@ async function main() {
         const body = await readBody(request);
         assert.equal(body.UserId, actorId);
         desktopRequests.delete(authorizationId);
-        desktopGrant = body.Approve;
-        return json(response, 200, { callback: localCallback + (body.Approve ? '?code=fixture-code' : '?error=access_denied') + '&state=fixture-state' });
+        const openApp = authorizationId === desktopCustomApprovalRequest || authorizationId === desktopCustomDenialRequest;
+        if (!openApp) desktopGrant = body.Approve;
+        const callback = (openApp ? desktopCustomUri : localCallback) + (body.Approve ? '?code=fixture-code' : '?error=access_denied') + '&state=fixture-state';
+        return json(response, 200, { callback, openApp });
       }
       if (route.startsWith(account + '/profile')) {
         if (!signedIn) return json(response, 401);
@@ -1117,11 +1136,11 @@ async function main() {
         if (Application.RedirectUri === 'http://localhost/callback') return json(response, 400, { error: 'desktopInvalidRedirect' });
         assert.deepEqual(Application, {
           Name: 'Developer Fixture', Publisher: 'Fixture Studio', ProjectUrl: 'https://example.com/developer',
-          RedirectUri: 'http://127.0.0.1:4500/callback', Scope: 'identity',
+          RedirectUri: desktopCustomUri, Scope: 'identity',
         });
         appRequests.push({
           id: SubmissionId, userId: actorId, account: 'fixture@example.com', name: Application.Name, publisher: Application.Publisher,
-          projectUrl: Application.ProjectUrl, redirectUri: 'http://127.0.0.1/callback', scope: Application.Scope, status: 'pending',
+          projectUrl: Application.ProjectUrl, redirectUri: Application.RedirectUri, scope: Application.Scope, status: 'pending',
         });
         return json(response, 201, { id: SubmissionId });
       }
