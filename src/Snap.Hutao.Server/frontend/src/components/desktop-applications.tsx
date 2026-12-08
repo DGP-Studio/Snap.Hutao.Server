@@ -1,6 +1,6 @@
 'use client';
 
-import { Monitor, RefreshCw } from 'lucide-react';
+import { ChevronDown, Monitor, RefreshCw } from 'lucide-react';
 import { useTranslations } from 'next-intl';
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { AlertDialog, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from '@/components/ui/alert-dialog';
@@ -11,6 +11,7 @@ import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { errorKey, portalJson, web } from '@/lib/portal';
 import { PageHeading } from './account-frame';
+import { DesktopIntegrationGuide } from './desktop-integration-guide';
 import { ActionProgress, PortalErrorNotice, SuccessNotice } from './portal-feedback';
 import { ReviewDecisionDialog } from './review-decision-dialog';
 
@@ -175,31 +176,35 @@ export function DesktopApplicationAdminPanel() {
 export function DeveloperApplications() {
   const t = useTranslations('desktopApps');
   const common = useTranslations('common');
-  const { data: items, error, reload } = useApplicationQuery<ApplicationRequest[]>(developerPath);
+  const { data: items, error, loading, reload } = useApplicationQuery<ApplicationRequest[]>(developerPath, true);
+  const expandForm = items ? !items.some((app) => app.status === 'approved' && app.clientId) : Boolean(error);
   const [selected, setSelected] = useState<Grant>();
   const heading = useRef<HTMLHeadingElement>(null);
   const focusTarget = useRef<HTMLElement>(null);
 
   return <>
-    <DesktopApplicationForm developer onSaved={reload} />
+    <DesktopApplicationForm developer expandByDefault={expandForm} onSaved={reload} />
     <Card>
       <CardHeader className="flex flex-wrap items-center justify-between gap-2">
         <CardTitle><h2 ref={heading} tabIndex={-1}>{t('myApplications')}</h2></CardTitle>
-        <Button type="button" size="sm" variant="outline" onClick={reload} disabled={!items && !error}>
+        <Button type="button" size="sm" variant="outline" onClick={reload} disabled={loading}>
           <RefreshCw />{t('refreshApplications')}
         </Button>
       </CardHeader>
-      <CardContent className="stack">
+      <CardContent className="stack" aria-busy={loading}>
         <PortalErrorNotice code={error} persistent />
         {!error && !items && <p role="status">{common('loading')}</p>}
         {items?.length === 0 && <p className="text-sm text-muted-foreground">{t('noSubmissions')}</p>}
         {items?.map((app) => {
           const clientId = app.clientId;
           return <ApplicationCard key={app.id} app={app} status={app.status} reason={app.rejectionReason}>
-            {app.status === 'approved' && clientId && <Button variant="outline" size="sm" onClick={(event) => {
-              focusTarget.current = event.currentTarget;
-              setSelected({ ...app, clientId });
-            }}>{t('disable')}</Button>}
+            {app.status === 'approved' && clientId && <>
+              <DesktopIntegrationGuide name={app.name} clientId={clientId} redirectUri={app.redirectUri} scope={app.scope} />
+              <Button variant="outline" size="sm" onClick={(event) => {
+                focusTarget.current = event.currentTarget;
+                setSelected({ ...app, clientId });
+              }}>{t('disable')}</Button>
+            </>}
           </ApplicationCard>;
         })}
       </CardContent>
@@ -236,7 +241,9 @@ function ApplicationCard({ app, status, reason, children }: {
   </article>;
 }
 
-function DesktopApplicationForm({ developer = false, onSaved }: { developer?: boolean; onSaved: () => void }) {
+function DesktopApplicationForm({ developer = false, expandByDefault = true, onSaved }: {
+  developer?: boolean; expandByDefault?: boolean; onSaved: () => void;
+}) {
   const t = useTranslations('desktopApps');
   const [formError, setFormError] = useState<string>();
   const callbackError = formError === 'desktopInvalidRedirect' ? formError : undefined;
@@ -285,47 +292,60 @@ function DesktopApplicationForm({ developer = false, onSaved }: { developer?: bo
     }
   }
 
-  return <Card>
-    <CardHeader><CardTitle><h2>{t(developer ? 'requestTitle' : 'registerTitle')}</h2></CardTitle></CardHeader>
-    <CardContent>
-      <form onSubmit={register} className="stack" aria-busy={pending}>
-        <div className="grid items-start gap-4 sm:grid-cols-2">
-          <div className="field"><Label htmlFor="desktop-name">{t('name')}</Label><Input id="desktop-name" name="name" required maxLength={100} disabled={pending} /></div>
-          <div className="field"><Label htmlFor="desktop-publisher">{t('publisher')}</Label><Input id="desktop-publisher" name="publisher" required maxLength={100} disabled={pending} /></div>
-          <div className="field"><Label htmlFor="desktop-project">{t('projectUrl')}</Label><Input id="desktop-project" name="projectUrl" type="url" required maxLength={512} disabled={pending} /></div>
-          <div className="field">
-            <Label htmlFor="desktop-callback">{t('redirectUri')}</Label>
-            <Input id="desktop-callback" name="redirectUri" type="url" required maxLength={206} placeholder="http://127.0.0.1/hutao/callback"
-              aria-describedby={callbackError ? 'desktop-callback-help desktop-callback-error' : 'desktop-callback-help'}
-              aria-invalid={callbackError ? true : undefined}
-              onChange={() => { if (callbackError) setFormError(undefined); }} disabled={pending} />
-            <p id="desktop-callback-help" className="form-help">{t('redirectHelp')}</p>
-            {callbackError && <div id="desktop-callback-error"><PortalErrorNotice code={callbackError} persistent /></div>}
-          </div>
+  const content = <CardContent>
+    <form onSubmit={register} className="stack" aria-busy={pending}>
+      <div className="grid items-start gap-4 sm:grid-cols-2">
+        <div className="field"><Label htmlFor="desktop-name">{t('name')}</Label><Input id="desktop-name" name="name" required maxLength={100} disabled={pending} /></div>
+        <div className="field"><Label htmlFor="desktop-publisher">{t('publisher')}</Label><Input id="desktop-publisher" name="publisher" required maxLength={100} disabled={pending} /></div>
+        <div className="field"><Label htmlFor="desktop-project">{t('projectUrl')}</Label><Input id="desktop-project" name="projectUrl" type="url" required maxLength={512} disabled={pending} /></div>
+        <div className="field">
+          <Label htmlFor="desktop-callback">{t('redirectUri')}</Label>
+          <Input id="desktop-callback" name="redirectUri" type="url" required maxLength={206} placeholder="http://127.0.0.1/hutao/callback"
+            aria-describedby={callbackError ? 'desktop-callback-help desktop-callback-error' : 'desktop-callback-help'}
+            aria-invalid={callbackError ? true : undefined}
+            onChange={() => { if (callbackError) setFormError(undefined); }} disabled={pending} />
+          <p id="desktop-callback-help" className="form-help">{t('redirectHelp')}</p>
+          {callbackError && <div id="desktop-callback-error"><PortalErrorNotice code={callbackError} persistent /></div>}
         </div>
-        <fieldset className="space-y-2" disabled={pending}>
-          <legend className="mb-2 text-sm font-medium">{t('permissions')}</legend>
-          {permissions.map(([value, label]) => <label key={value} className="flex items-center gap-2 text-sm">
-            <input type="checkbox" name="scope" value={value} defaultChecked={value === 'identity'} className="size-4 accent-primary" />
-            {t(label)}
-          </label>)}
-        </fieldset>
-        <PortalErrorNotice code={callbackError ? undefined : formError} persistent />
-        <Button type="submit" className="self-start" disabled={pending}>
-          {pending && <ActionProgress />}{t(developer ? 'request' : 'register')}
-        </Button>
-        {created && <p role="status" className="flex flex-wrap gap-2 break-all text-sm font-medium">
-          {developer ? created : <>{t('registeredId')} <code>{created}</code></>}
-        </p>}
-      </form>
-    </CardContent>
+      </div>
+      <fieldset className="space-y-2" disabled={pending}>
+        <legend className="mb-2 text-sm font-medium">{t('permissions')}</legend>
+        {permissions.map(([value, label]) => <label key={value} className="flex items-center gap-2 text-sm">
+          <input type="checkbox" name="scope" value={value} defaultChecked={value === 'identity'} className="size-4 accent-primary" />
+          {t(label)}
+        </label>)}
+      </fieldset>
+      <PortalErrorNotice code={callbackError ? undefined : formError} persistent />
+      <Button type="submit" className="self-start" disabled={pending}>
+        {pending && <ActionProgress />}{t(developer ? 'request' : 'register')}
+      </Button>
+      {created && <p role="status" className="flex flex-wrap gap-2 break-all text-sm font-medium">
+        {developer ? created : <>{t('registeredId')} <code>{created}</code></>}
+      </p>}
+    </form>
+  </CardContent>;
+
+  return developer ? <Card className="py-0">
+    <details className="group/application-form" open={expandByDefault}>
+      <summary className="cursor-pointer list-none rounded-xl px-6 py-6 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring [&::-webkit-details-marker]:hidden">
+        <h2 className="flex items-center justify-between gap-3 font-semibold">
+          {t('requestTitle')}
+          <ChevronDown aria-hidden="true" className="size-4 shrink-0 group-open/application-form:rotate-180" />
+        </h2>
+      </summary>
+      <div className="pb-6">{content}</div>
+    </details>
+  </Card> : <Card>
+    <CardHeader><CardTitle><h2>{t('registerTitle')}</h2></CardTitle></CardHeader>
+    {content}
   </Card>;
 }
 
-function useApplicationQuery<T>(endpoint: string) {
+function useApplicationQuery<T>(endpoint: string, keepDataOnReload = false) {
   const [data, setData] = useState<T>();
   const [error, setError] = useState<string>();
   const [attempt, setAttempt] = useState(0);
+  const [loading, setLoading] = useState(true);
   const active = useRef<AbortController>(null);
   useEffect(() => {
     const controller = new AbortController();
@@ -333,18 +353,19 @@ function useApplicationQuery<T>(endpoint: string) {
     void portalJson<T>(endpoint, 'GET', undefined, controller.signal).then(
       (result) => { if (!controller.signal.aborted) setData(result); },
       (failure: unknown) => { if (!controller.signal.aborted) setError(errorKey(failure)); },
-    );
+    ).finally(() => { if (!controller.signal.aborted) setLoading(false); });
     return () => controller.abort();
   }, [attempt, endpoint]);
 
   function reload() {
     active.current?.abort();
-    setData(undefined);
+    if (!keepDataOnReload) setData(undefined);
     setError(undefined);
+    setLoading(true);
     setAttempt((value) => value + 1);
   }
 
-  return { data, error, reload };
+  return { data, error, loading, reload };
 }
 
 function ApplicationConfirmation({ app, kind, close, onSuccess, restoreFocus, disablePath = maintenancePath }: {

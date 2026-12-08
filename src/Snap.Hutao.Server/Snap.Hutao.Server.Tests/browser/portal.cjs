@@ -780,6 +780,8 @@ async function checkDeveloperPlatform(browser, local, errors) {
     await ownedApp.getByText('Under review', { exact: true }).waitFor();
     await ownedApp.getByText('http://127.0.0.1/callback', { exact: true }).waitFor();
     assert.equal(await ownedApp.locator('code').getByText(developerClientId).count(), 0);
+    assert.equal(await ownedApp.getByRole('button', { name: 'Integration guide' }).count(), 0);
+    assert.equal(await callback.isVisible(), true);
 
     await maintainer.getByRole('link', { name: 'Desktop applications' }).click();
     await maintainer.getByRole('article').filter({ hasText: 'Developer Fixture' }).getByRole('button', { name: 'Approve' }).click();
@@ -788,12 +790,88 @@ async function checkDeveloperPlatform(browser, local, errors) {
     await maintainer.getByRole('button', { name: 'Reviewed', exact: true }).click();
     await maintainer.getByText('Approved', { exact: true }).waitFor();
 
-    await developer.getByRole('button', { name: 'Refresh application status' }).click();
-    await ownedApp.getByText(developerClientId, { exact: true }).waitFor();
-    await ownedApp.getByRole('button', { name: 'Disable' }).click();
+    const refreshApps = developer.getByRole('button', { name: 'Refresh application status' });
+    const guideButton = ownedApp.getByRole('button', { name: 'Integration guide' });
+    const disableButton = ownedApp.getByRole('button', { name: 'Disable' });
+    await refreshApps.click();
+    await guideButton.waitFor();
+    await callback.waitFor({ state: 'hidden' });
+
+    await developer.reload();
+    await guideButton.waitFor();
+    assert.equal(await callback.isVisible(), false);
+    const applicationToggle = developer.locator('summary').filter({ hasText: 'Request a new application' });
+    await applicationToggle.click();
+    await project.fill('https://example.com/unsent');
+    await Promise.all([
+      developer.waitForResponse((response) => new URL(response.url()).pathname === developerApplications && response.request().method() === 'GET'),
+      refreshApps.click(),
+    ]);
+    assert.equal(await project.isVisible(), true);
+    assert.equal(await project.inputValue(), 'https://example.com/unsent');
+    await applicationToggle.click();
+    await project.waitFor({ state: 'hidden' });
+
+    assert.ok((await guideButton.boundingBox()).x < (await disableButton.boundingBox()).x);
+    await guideButton.click();
+    const guide = developer.getByRole('dialog', { name: 'Integration guide' });
+    await guide.getByText('Desktop integration for Developer Fixture', { exact: true }).waitFor();
+    const examples = await guide.locator('pre code').allTextContents();
+    const authorizationExample = examples.find((example) => example.startsWith('GET ' + local + '/api/desktop-auth/authorize?'));
+    assert.ok(authorizationExample);
+    const authorization = new URL(authorizationExample.slice(4));
+    assert.equal(authorization.origin, local);
+    assert.equal(authorization.pathname, '/api/desktop-auth/authorize');
+    assert.equal(authorization.searchParams.get('client_id'), developerClientId);
+    assert.equal(authorization.searchParams.get('redirect_uri'), 'http://127.0.0.1:49152/callback');
+    assert.equal(authorization.searchParams.get('scope'), 'identity');
+    assert.equal(authorization.searchParams.get('code_challenge_method'), 'S256');
+    assert.ok(examples.some((example) => example.includes('http://127.0.0.1:49152/callback?error=access_denied&state=STATE')));
+    const tokenExamples = examples.filter((example) => example.startsWith('POST /api/desktop-auth/token'));
+    assert.equal(tokenExamples.length, 2);
+    const exchange = new URLSearchParams(tokenExamples[0].split('\n\n')[1]);
+    assert.equal(exchange.get('grant_type'), 'authorization_code');
+    assert.equal(exchange.get('redirect_uri'), authorization.searchParams.get('redirect_uri'));
+    assert.equal(exchange.get('code_verifier'), 'CODE_VERIFIER');
+    const refresh = new URLSearchParams(tokenExamples[1].split('\n\n')[1]);
+    assert.equal(refresh.get('grant_type'), 'refresh_token');
+    assert.equal(refresh.get('client_id'), developerClientId);
+    assert.equal(refresh.get('refresh_token'), 'REFRESH_TOKEN');
+    for (const endpoint of [
+      'GET /api/desktop-auth/me',
+      'GET /api/desktop-auth/gacha/entries',
+      'GET /api/desktop-auth/gacha/records/{uid}',
+      'POST /api/desktop-auth/gacha/records',
+    ]) {
+      await guide.getByText(endpoint, { exact: true }).waitFor();
+    }
+
+    await developer.setViewportSize({ width: 390, height: 844 });
+    const bounds = await guide.boundingBox();
+    assert.ok(bounds.x >= 0 && bounds.x + bounds.width <= 390);
+    const guideBody = guide.getByRole('region', { name: 'Integration guide' });
+    assert.ok(await guideBody.evaluate((element) => element.scrollHeight > element.clientHeight
+      && element.scrollWidth === element.clientWidth));
+    await guideBody.press('End');
+    await developer.waitForFunction(() => document.activeElement.scrollTop > 0);
+    await developer.keyboard.press('Escape');
+    await guide.waitFor({ state: 'hidden' });
+    assert.equal(await guideButton.evaluate((button) => document.activeElement === button), true);
+
+    await developer.setViewportSize({ width: 1280, height: 720 });
+    await developer.getByRole('button', { name: 'Switch language to 简体中文' }).click();
+    await ownedApp.getByRole('button', { name: '接入指南' }).click();
+    const chineseGuide = developer.getByRole('dialog', { name: '接入指南' });
+    await chineseGuide.getByRole('heading', { name: '刷新令牌与恢复登录' }).waitFor();
+    await chineseGuide.getByRole('button', { name: '关闭接入指南' }).click();
+    await chineseGuide.waitFor({ state: 'hidden' });
+    await developer.getByRole('button', { name: '切换到英语' }).click();
+    await disableButton.click();
     await developer.getByRole('alertdialog').getByRole('button', { name: 'Disable', exact: true }).click();
     await ownedApp.getByText('Disabled', { exact: true }).waitFor();
-    console.log('Developer platform applications, reviews, status persistence and owner controls passed.');
+    await project.waitFor({ state: 'visible' });
+    assert.equal(await guideButton.count(), 0);
+    console.log('Developer platform applications, reviews, integration guide and owner controls passed.');
   } finally {
     await Promise.all([maintainer.close(), developer.close()]);
   }
