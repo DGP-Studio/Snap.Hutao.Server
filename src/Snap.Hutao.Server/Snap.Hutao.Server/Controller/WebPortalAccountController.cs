@@ -93,7 +93,7 @@ public sealed class WebPortalAccountController : ControllerBase
             cursor = id;
         }
 
-        WebGachaRecordPage? page = await export.GetRecordsAsync(GetExportIdentity(), uid, cursor, cancellationToken).ConfigureAwait(false);
+        WebGachaRecordPage? page = await export.GetRecordsAsync(GetExportIdentity(), uid, cursor, cancellationToken, includeCapturingRadiance: true).ConfigureAwait(false);
         return page is null ? NotFound() : Ok(page);
     }
 

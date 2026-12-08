@@ -7,6 +7,7 @@ import { Button } from '@/components/ui/button';
 import { Card, CardContent } from '@/components/ui/card';
 import { Skeleton } from '@/components/ui/skeleton';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
+import { readCapturingRadiance, type CapturingRadianceEstimate } from '@/lib/capturing-radiance';
 import { errorKey, portalJson, web } from '@/lib/portal';
 import { loadWishMetadata, metadataRefreshInterval } from '@/lib/wish-metadata';
 import type { WishMetadata, WishRecord } from '@/lib/wish-statistics';
@@ -15,7 +16,7 @@ import { ExportPanel, exportEndpoint, type ExportEntry } from './export-panel';
 import { PortalErrorNotice } from './portal-feedback';
 import { WishViews } from './wish-views';
 
-type RecordPage = { Items: WishRecord[]; NextBeforeId: string | null };
+type RecordPage = { Items: WishRecord[]; NextBeforeId: string | null; CapturingRadiance?: unknown };
 const emptyMetadata: WishMetadata = { items: new Map(), events: [] };
 
 export function WishHistoryPanel() {
@@ -77,7 +78,7 @@ function WishArchive({ uid }: { uid: string }) {
   const common = useTranslations('common');
   const locale = useLocale();
   const [attempt, setAttempt] = useState(0);
-  const [result, setResult] = useState<{ attempt: number; records?: WishRecord[]; error?: string }>();
+  const [result, setResult] = useState<{ attempt: number; records?: WishRecord[]; capturingRadiance?: CapturingRadianceEstimate; error?: string }>();
   const archive = result?.attempt === attempt ? result : undefined;
   const records = archive?.records;
   const [catalog, setCatalog] = useState<{ locale: string; records: WishRecord[]; data: WishMetadata }>();
@@ -88,18 +89,21 @@ function WishArchive({ uid }: { uid: string }) {
     const { signal } = controller;
     async function readArchive() {
       const all: WishRecord[] = [];
+      let capturingRadiance = readCapturingRadiance(undefined);
       let before: string | null = null;
       do {
         const path = web + '/account/gacha-records/' + encodeURIComponent(uid);
         const page: RecordPage = await portalJson(path + (before === null ? '' : '?beforeId=' + encodeURIComponent(before)), 'GET', undefined, signal);
         signal.throwIfAborted();
+        // The first page carries the estimate for the UID, not for these rows.
+        if (before === null) capturingRadiance = readCapturingRadiance(page.CapturingRadiance);
         all.push(...page.Items);
         before = page.NextBeforeId;
       } while (before !== null);
-      return all;
+      return { records: all, capturingRadiance };
     }
     readArchive().then(
-      (data) => { if (!signal.aborted) setResult({ attempt, records: data }); },
+      (data) => { if (!signal.aborted) setResult({ attempt, ...data }); },
       (failure) => { if (!signal.aborted) setResult({ attempt, error: errorKey(failure) }); },
     );
     return () => controller.abort();
@@ -136,5 +140,5 @@ function WishArchive({ uid }: { uid: string }) {
   </div>;
   if (!records) return <Skeleton className="h-48" role="status" aria-label={common('loading')} />;
   if (!records.length) return <p className="text-muted-foreground">{t('empty')}</p>;
-  return <WishViews records={records} metadata={metadata ?? emptyMetadata} metadataLoading={!metadata} />;
+  return <WishViews records={records} metadata={metadata ?? emptyMetadata} metadataLoading={!metadata} capturingRadiance={archive?.capturingRadiance} />;
 }

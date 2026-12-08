@@ -9,4 +9,7 @@ public sealed class WebGachaRecordPage
 
     [JsonIgnore(Condition = JsonIgnoreCondition.Never)]
     public string? NextBeforeId { get; init; }
+
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public WebCapturingRadiance? CapturingRadiance { get; init; }
 }

@@ -7,6 +7,7 @@ using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.TestHost;
 using Microsoft.AspNetCore.WebUtilities;
+using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.Extensions.DependencyInjection;
@@ -228,17 +229,34 @@ public sealed class WebPortalHttpTests
         Assert.Equal(HttpStatusCode.ServiceUnavailable, disabled.StatusCode);
     }
 
-    [Fact]
-    public async Task WishRecordsArePrivateAndPageByExactIdForExpiredOwners()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task WishRecordsArePrivateAndPageByExactIdForExpiredOwners(bool includeMetadata)
     {
         const string route = "/api/web/account/gacha-records/";
         const string uid = "100000005";
         const long firstId = 9007199254740993L;
         DateTimeOffset time = new(2025, 1, 1, 8, 30, 0, TimeSpan.FromHours(8));
-        using ExportTestEnvironment environment = new();
+        await using SqliteConnection metadataConnection = new("Data Source=:memory:");
+        await metadataConnection.OpenAsync();
+        await using MetadataDbContext metadata = new(new DbContextOptionsBuilder<MetadataDbContext>().UseSqlite(metadataConnection).Options);
+        if (includeMetadata)
+        {
+            await metadata.Database.EnsureCreatedAsync();
+            metadata.KnownItems.AddRange(new KnownItem { Id = 11301, Quality = 3 }, new KnownItem { Id = 10000016, Quality = 5 });
+            metadata.GachaEvents.Add(new()
+            {
+                Version = "test", Name = "Second", Locale = "CHS", From = time.DateTime.AddDays(-1), To = time.DateTime.AddDays(1),
+                Type = GachaConfigType.SpeicalActivityAvatar, UpOrangeList = "[10000002]",
+            });
+            await metadata.SaveChangesAsync();
+        }
+
+        using ExportTestEnvironment environment = new(metadata: includeMetadata ? metadata : null);
         environment.Context.GachaItems.AddRange(Enumerable.Range(0, 1001).Select(index => new EntityGachaItem
         {
-            UserId = 1, Uid = uid, Id = firstId + index, ItemId = 10000002, Time = time,
+            UserId = 1, Uid = uid, Id = firstId + index, ItemId = index == 0 ? 10000016 : 11301, Time = time,
             GachaType = GachaConfigType.SpeicalActivityAvatar, QueryType = GachaConfigType.ActivityAvatar,
         }));
         await environment.Context.SaveChangesAsync();
@@ -267,9 +285,22 @@ public sealed class WebPortalHttpTests
         JsonElement items = page.GetProperty("Items");
         Assert.Equal(1000, items.GetArrayLength());
         Assert.Equal("9007199254741993", items[0].GetProperty("Id").GetString());
+        JsonElement estimate = page.GetProperty("CapturingRadiance");
+        if (includeMetadata)
+        {
+            Assert.Equal("IncompleteHistory", estimate.GetProperty("Availability").GetString());
+            Assert.Equal(1, estimate.GetProperty("Counter").GetInt32()); // The loss is only on the next records page.
+            Assert.True(estimate.GetProperty("Guaranteed").GetBoolean());
+            Assert.Equal(100, estimate.GetProperty("NextFiveStarFeaturedPercent").GetInt32());
+        }
+        else
+        {
+            Assert.Equal("MetadataUnavailable", estimate.GetProperty("Availability").GetString());
+            Assert.False(estimate.TryGetProperty("Counter", out _));
+        }
         Assert.Equal(400, items[0].GetProperty("GachaType").GetInt32());
         Assert.Equal(301, items[0].GetProperty("QueryType").GetInt32());
-        Assert.Equal(10000002, items[0].GetProperty("ItemId").GetInt32());
+        Assert.Equal(11301, items[0].GetProperty("ItemId").GetInt32());
         Assert.Equal(time.ToUniversalTime(), items[0].GetProperty("Time").GetDateTimeOffset());
         Assert.Equal(TimeSpan.Zero, items[0].GetProperty("Time").GetDateTimeOffset().Offset);
         string? cursor = page.GetProperty("NextBeforeId").GetString();
@@ -278,6 +309,7 @@ public sealed class WebPortalHttpTests
         JsonElement last = await next.Content.ReadFromJsonAsync<JsonElement>();
         Assert.Equal(JsonValueKind.Null, last.GetProperty("NextBeforeId").ValueKind);
         Assert.Equal("9007199254740993", Assert.Single(last.GetProperty("Items").EnumerateArray()).GetProperty("Id").GetString());
+        Assert.False(last.TryGetProperty("CapturingRadiance", out _));
 
         environment.Options.GachaWebExport.Enabled = false;
         using HttpResponseMessage disabled = await browser.SendAsync(HttpMethod.Get, route + uid);

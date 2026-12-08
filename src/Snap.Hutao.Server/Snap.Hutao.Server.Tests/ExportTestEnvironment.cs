@@ -21,7 +21,7 @@ internal sealed class ExportTestEnvironment : IDisposable
 {
     private readonly SqliteConnection? sqlite;
 
-    public ExportTestEnvironment(bool mysql = false)
+    public ExportTestEnvironment(bool mysql = false, MetadataDbContext? metadata = null)
     {
         DbContextOptionsBuilder<AppDbContext> builder = new();
         if (mysql)
@@ -54,7 +54,7 @@ internal sealed class ExportTestEnvironment : IDisposable
         Context.SaveChanges();
         Context.ChangeTracker.Clear();
         Settings = new(Context, Options, DataProtection);
-        Service = new(Context, new UpperInvariantLookupNormalizer(), Store, Mailer, new(new HttpClient(Handler), Settings), Options);
+        Service = new(Context, new UpperInvariantLookupNormalizer(), Store, Mailer, new(new HttpClient(Handler), Settings), Options, metadata);
     }
 
     public AppDbContext Context { get; }

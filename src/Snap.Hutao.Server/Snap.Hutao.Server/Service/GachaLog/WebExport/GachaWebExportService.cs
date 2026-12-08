@@ -10,6 +10,7 @@ using Snap.Hutao.Server.Model.Response;
 using Snap.Hutao.Server.Model.WebPortal;
 using Snap.Hutao.Server.Option;
 using Snap.Hutao.Server.Service.Turnstile;
+using System.Data.Common;
 using System.Globalization;
 using System.Security.Cryptography;
 
@@ -19,15 +20,17 @@ public sealed class GachaWebExportService
 {
     private const int RecordsPageSize = 1000;
     private readonly AppDbContext context;
+    private readonly MetadataDbContext? metadata;
     private readonly ILookupNormalizer normalizer;
     private readonly IExportVerificationStore store;
     private readonly IGachaExportMailer mailer;
     private readonly TurnstileService turnstile;
     private readonly AppOptions options;
 
-    public GachaWebExportService(AppDbContext context, ILookupNormalizer normalizer, IExportVerificationStore store, IGachaExportMailer mailer, TurnstileService turnstile, AppOptions options)
+    public GachaWebExportService(AppDbContext context, ILookupNormalizer normalizer, IExportVerificationStore store, IGachaExportMailer mailer, TurnstileService turnstile, AppOptions options, MetadataDbContext? metadata = null)
     {
         this.context = context;
+        this.metadata = metadata;
         this.normalizer = normalizer;
         this.store = store;
         this.mailer = mailer;
@@ -132,7 +135,7 @@ public sealed class GachaWebExportService
             .ToListAsync(cancellationToken);
     }
 
-    public async Task<WebGachaRecordPage?> GetRecordsAsync(ExportIdentity identity, string uid, long? beforeId, CancellationToken cancellationToken)
+    public async Task<WebGachaRecordPage?> GetRecordsAsync(ExportIdentity identity, string uid, long? beforeId, CancellationToken cancellationToken, bool includeCapturingRadiance = false)
     {
         IQueryable<GachaBackupItem> archive = QueryItems(identity).Where(item => item.Uid == uid);
         IQueryable<GachaBackupItem> page = beforeId is long cursor ? archive.Where(item => item.Id < cursor) : archive;
@@ -158,6 +161,9 @@ public sealed class GachaWebExportService
                 Time = item.Time.ToUniversalTime(),
             }).ToList(),
             NextBeforeId = items.Count > RecordsPageSize ? items[RecordsPageSize - 1].Id.ToString(CultureInfo.InvariantCulture) : null,
+            CapturingRadiance = includeCapturingRadiance && beforeId is null
+                ? await GetCapturingRadianceAsync(archive, items[0].Id, cancellationToken).ConfigureAwait(false)
+                : null,
         };
     }
 
@@ -224,6 +230,45 @@ public sealed class GachaWebExportService
     private static WebExportException Unauthorized()
     {
         return new(401, ReturnCode.LoginFail, "导出验证已失效，请重新验证邮箱。");
+    }
+
+    private async Task<WebCapturingRadiance> GetCapturingRadianceAsync(IQueryable<GachaBackupItem> archive, long newestId, CancellationToken cancellationToken)
+    {
+        List<GachaBackupItem> characterWishes = await archive
+            .Where(item => item.Id <= newestId && (item.GachaType == GachaConfigType.ActivityAvatar || item.GachaType == GachaConfigType.SpeicalActivityAvatar))
+            .ToListAsync(cancellationToken)
+            .ConfigureAwait(false);
+        if (characterWishes.Count == 0)
+        {
+            return new() { Availability = WebCapturingRadiance.NoCharacterHistory };
+        }
+
+        if (metadata is null)
+        {
+            return new() { Availability = WebCapturingRadiance.MetadataUnavailable };
+        }
+
+        try
+        {
+            uint[] ids = characterWishes.Select(item => (uint)item.ItemId).Distinct().ToArray();
+            Dictionary<int, int> quality = await metadata.KnownItems.AsNoTracking()
+                .Where(item => ids.Contains(item.Id))
+                .ToDictionaryAsync(item => (int)item.Id, item => (int)item.Quality, cancellationToken)
+                .ConfigureAwait(false);
+            DateTime from = GachaRadianceCalculator.GetBannerTime(characterWishes.Min(item => item.Time));
+            DateTime to = GachaRadianceCalculator.GetBannerTime(characterWishes.Max(item => item.Time));
+            List<GachaEventInfo> banners = await metadata.GachaEvents.AsNoTracking()
+                .Where(banner => (banner.Type == GachaConfigType.ActivityAvatar || banner.Type == GachaConfigType.SpeicalActivityAvatar)
+                    && banner.From <= to && banner.To >= from)
+                .ToListAsync(cancellationToken)
+                .ConfigureAwait(false);
+            return GachaRadianceCalculator.Calculate(characterWishes, quality, banners);
+        }
+        catch (DbException)
+        {
+            // An unavailable metadata store should not prevent viewing or downloading the archive.
+            return new() { Availability = WebCapturingRadiance.MetadataUnavailable };
+        }
     }
 
     private string GetCodeHash(string requestId, string code)

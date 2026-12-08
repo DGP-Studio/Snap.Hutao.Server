@@ -5,12 +5,14 @@ import { useFormatter, useTranslations } from 'next-intl';
 import { Tabs } from 'radix-ui';
 import type { CSSProperties } from 'react';
 import { useMemo, useState, useSyncExternalStore } from 'react';
+import { CapturingRadianceBadge } from '@/components/capturing-radiance';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent } from '@/components/ui/card';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { WishImage } from '@/components/wish-image';
 import { WishMeasureTabs } from '@/components/wish-measure-tabs';
 import { WishSequenceView } from '@/components/wish-sequence-view';
+import type { CapturingRadianceEstimate } from '@/lib/capturing-radiance';
 import { wishBannerUrl, wishItemImage } from '@/lib/wish-metadata';
 import { buildWishSequences, type WishSequence } from '@/lib/wish-sequence';
 import { sortedCounts, summarizeWishes, wishItemColor, type WishEvent, type WishItem, type WishMetadata, type WishRecord } from '@/lib/wish-statistics';
@@ -59,8 +61,9 @@ function writePoolLayout(key: string, view: PoolLayout) {
   window.dispatchEvent(new Event(poolLayoutChangeEvent));
 }
 
-export function WishViews({ records, metadata, metadataLoading, layoutPrefix = archiveLayoutPrefix, confirmedFiveStarCounts }: {
+export function WishViews({ records, metadata, metadataLoading, layoutPrefix = archiveLayoutPrefix, confirmedFiveStarCounts, capturingRadiance }: {
   records: WishRecord[]; metadata: WishMetadata; metadataLoading: boolean;
+  capturingRadiance?: CapturingRadianceEstimate;
   layoutPrefix?: string;
   confirmedFiveStarCounts?: ReadonlyMap<string, number>;
 }) {
@@ -79,7 +82,8 @@ export function WishViews({ records, metadata, metadataLoading, layoutPrefix = a
     </div>
     <Tabs.Content value="overview" className="wish-overview">
       {summary.pools.map((pool) => <PoolCard key={pool.type} pool={pool} metadata={metadata} sequence={sequences?.get(pool.type)}
-        layoutPrefix={layoutPrefix} confirmedFiveStarCounts={confirmedFiveStarCounts} />)}
+        layoutPrefix={layoutPrefix} confirmedFiveStarCounts={confirmedFiveStarCounts}
+        capturingRadiance={pool.type === 301 ? capturingRadiance : undefined} />)}
     </Tabs.Content>
     <Tabs.Content value="history">
       <WishHistory events={summary.history} metadata={metadata} />
@@ -97,8 +101,9 @@ export function WishViews({ records, metadata, metadataLoading, layoutPrefix = a
   </Tabs.Root>;
 }
 
-function PoolCard({ pool, metadata, sequence, layoutPrefix, confirmedFiveStarCounts }: {
+function PoolCard({ pool, metadata, sequence, layoutPrefix, confirmedFiveStarCounts, capturingRadiance }: {
   pool: Summary['pools'][number]; metadata: WishMetadata; sequence?: WishSequence; layoutPrefix: string;
+  capturingRadiance?: CapturingRadianceEstimate;
   confirmedFiveStarCounts?: ReadonlyMap<string, number>;
 }) {
   const t = useTranslations('wish');
@@ -140,7 +145,10 @@ function PoolCard({ pool, metadata, sequence, layoutPrefix, confirmedFiveStarCou
         </div>
       </header>
       <div className="wish-pool-summary">
-        <div className="wish-pool-total"><strong>{pool.total}</strong><span>{t('pullUnit')}</span></div>
+        <div className="wish-pool-total">
+          <div className="wish-pool-count"><strong>{pool.total}</strong><span>{t('pullUnit')}</span></div>
+          {capturingRadiance && <CapturingRadianceBadge estimate={capturingRadiance} />}
+        </div>
         <div className="wish-pity-bars">
           <div className="wish-pity-bar" data-rarity="5">
             <span>{t('pityFive')}</span><strong>{pity(pool.fivePity)}</strong>

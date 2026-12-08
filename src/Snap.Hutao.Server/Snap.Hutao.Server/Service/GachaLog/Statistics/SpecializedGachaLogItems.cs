@@ -66,22 +66,14 @@ internal static class SpecializedGachaLogItems
 
     public static bool IsAvatarStandardWishItem(EntityGachaItem item)
     {
-        if (DefiniteStandardAvatars.Contains(item.ItemId))
-        {
-            return true;
-        }
+        return IsAvatarStandardWishItem(item.ItemId, item.Time);
+    }
 
-        if (item.ItemId is 10000069 && item.Time > MinAllowedTime31)
-        {
-            return true;
-        }
-
-        if (item.ItemId is 10000079 && item.Time > MinAllowedTime36)
-        {
-            return true;
-        }
-
-        return false;
+    public static bool IsAvatarStandardWishItem(int itemId, DateTimeOffset time)
+    {
+        return DefiniteStandardAvatars.Contains(itemId)
+            || (itemId is 10000069 && time > MinAllowedTime31)
+            || (itemId is 10000079 && time > MinAllowedTime36);
     }
 
     public static bool IsWeaponStandardWishItem(EntityGachaItem item)
