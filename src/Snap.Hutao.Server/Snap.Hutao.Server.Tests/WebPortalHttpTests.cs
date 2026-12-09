@@ -1835,6 +1835,16 @@ public sealed class WebPortalHttpTests
         Assert.Equal(HttpStatusCode.NoContent, raceDisable.StatusCode);
         Assert.False(await environment.Context.DesktopApplicationRequests.AnyAsync(item => item.TargetClientId == raceClientId && item.Status == ReviewStatus.Pending));
 
+        // An older instance only set DisabledAt. Repeating the disable on upgrade must close its leftover request.
+        var stranded = MakeRequest(1, ReviewStatus.Pending);
+        stranded.TargetClientId = raceClientId;
+        stranded.Scopes = DesktopScope.GachaDelete;
+        environment.Context.DesktopApplicationRequests.Add(stranded);
+        await environment.Context.SaveChangesAsync();
+        using HttpResponseMessage repair = await owner.WriteAsync(HttpMethod.Post, "/api/web/maintenance/desktop-applications/" + raceClientId + "/disable");
+        Assert.Equal(HttpStatusCode.NoContent, repair.StatusCode);
+        Assert.Equal(ReviewStatus.Revoked, await environment.Context.DesktopApplicationRequests.Where(item => item.Id == stranded.Id).Select(item => item.Status).SingleAsync());
+
         async Task CheckPagesAsync(bool processed, int lastPageSize, string status)
         {
             string filter = queue + (processed ? "?processed=true" : "?processed=false");

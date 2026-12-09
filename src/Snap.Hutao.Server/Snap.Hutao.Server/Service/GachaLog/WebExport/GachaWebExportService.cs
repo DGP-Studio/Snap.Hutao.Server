@@ -184,15 +184,25 @@ public sealed class GachaWebExportService
 
         List<GachaBackupItem> items = await query.ToListAsync(cancellationToken).ConfigureAwait(false);
         bool tooLarge = recordLimit.HasValue && items.Count > recordLimit.Value;
-        int foundUids = items.Select(item => item.Uid).Distinct().Count();
-        if (tooLarge && foundUids < selected.Length)
+        HashSet<string> missing = new(selected, StringComparer.Ordinal);
+        foreach (GachaBackupItem item in items)
         {
-            foundUids = await archive.Select(item => item.Uid).Distinct().CountAsync(cancellationToken).ConfigureAwait(false);
+            missing.Remove(item.Uid);
+            if (missing.Count == 0)
+            {
+                break;
+            }
         }
 
-        if (foundUids != selected.Length)
+        foreach (string uid in missing)
         {
-            throw new WebExportException(403, ReturnCode.InvalidQueryString, "所选 UID 不属于此账号，或记录已不存在，请刷新列表后重试。");
+            // A truncated page may omit a selected UID. Either backup source establishes ownership.
+            if (!tooLarge || !await context.Users.AnyAsync(user => user.Id == identity.UserId && user.NormalizedUserName == identity.NormalizedUserName
+                && (context.GachaItems.Any(row => row.UserId == user.Id && row.Uid == uid)
+                    || context.DesktopGachaItems.Any(row => row.UserId == user.Id && row.Uid == uid)), cancellationToken).ConfigureAwait(false))
+            {
+                throw new WebExportException(403, ReturnCode.InvalidQueryString, "所选 UID 不属于此账号，或记录已不存在，请刷新列表后重试。");
+            }
         }
 
         if (tooLarge)
