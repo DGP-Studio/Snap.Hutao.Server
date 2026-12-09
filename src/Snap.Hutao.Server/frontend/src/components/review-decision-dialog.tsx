@@ -8,8 +8,8 @@ import { Label } from '@/components/ui/label';
 import { errorKey, portalJson } from '@/lib/portal';
 import { ActionProgress, PortalErrorNotice } from './portal-feedback';
 
-export function ReviewDecisionDialog({ path, name, approve, onClose, onReviewed, restoreFocus }: {
-  path: string; name: string; approve: boolean; onClose: () => void;
+export function ReviewDecisionDialog({ path, name, approve, reviewedScope, onClose, onReviewed, restoreFocus }: {
+  path: string; name: string; approve: boolean; reviewedScope?: string; onClose: () => void;
   onReviewed: (conflict?: string) => void; restoreFocus: () => void;
 }) {
   const t = useTranslations('review');
@@ -32,7 +32,7 @@ export function ReviewDecisionDialog({ path, name, approve, onClose, onReviewed,
     setBusy(true);
     setError(undefined);
     try {
-      await portalJson(path, 'POST', { Approve: approve, Reason: approve ? undefined : reason });
+      await portalJson(path, 'POST', { Approve: approve, ReviewedScope: approve ? reviewedScope : undefined, Reason: approve ? undefined : reason });
       onReviewed();
     } catch (failure) {
       const code = errorKey(failure);

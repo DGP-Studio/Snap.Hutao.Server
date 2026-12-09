@@ -84,7 +84,8 @@
 - `/api/desktop-auth` 提供系统浏览器授权、PKCE S256 换码、刷新和限权资源访问。登记支持 HTTP 环回和应用自定义协议。HTTP 环回保存时省略端口，发起授权时须提供当次端口并匹配环回 IP 和路径。自定义协议保存完整 URI，授权和换码须逐字匹配。确认或取消后，浏览器提供「返回应用」链接交由系统打开。授权页复用密码和已绑定 GitHub 网页登录。浏览器凭据和授权码均短期有效，访问与刷新令牌通过 HTTPS 兑换。
 - 维护者在 `/account/maintenance/desktop-applications/` 登记和停用应用。个人中心可撤销当前账号的应用授权。第三方凭据使用独立授权记录，每次访问检查账号凭据状态、授权状态和应用状态。撤销后拒绝后续换码、续期和访问。相关日志和 Sentry 不得包含凭据及祈愿正文。
 - 回滚应用版本并保留第三方祈愿备份时，让能访问两处备份的实例处理 `GET /GachaLog/Delete` 和 `POST /GachaLog/Upload`，否则在入口对这两个接口返回 HTTP 503。若要回滚数据库迁移后再从快照恢复，在拍摄快照前停止相关写入并等待在途请求结束，恢复完成后才放开写入。细节见 [接入文档](docs/desktop-authorization.md#回滚)。
-- 授权范围为 `identity`、`gacha.read` 和 `gacha.upload`，继续校验归属和上传权益。第三方上传使用 `desktop_gacha_items`，按通行证、UID 与记录 ID 隔离。同一通行证的备份读取合并来源并优先选择旧客户端记录。共享统计和旧客户端上传游标独立于第三方备份。修改协议时同步 [接入文档](docs/desktop-authorization.md) 和 `samples/DesktopAuthorization`。设置隔离 MySQL 与 Redis 运行 `DesktopAuthorizationLimitsAccessAndRevokesCredentialsImmediately`，构建静态站点后可用 `node portal.cjs --desktop-auth` 验证浏览器交互。
+- 原 Client ID 的扩权申请在登记申请表用 `TargetClientId` 标识，`ApplicationId` 仅用于原登记与所有权关联。停用应用与关闭其待审扩权申请在同一事务内完成。OAuth 删除保留共享统计排除标记。OAuth 文件导出限制为每次 25,000 条、每实例并发两份，超限可分页读取。批准只增加应用可申请的权限，用户须重新授权。混合版本期间不要开放扩权审批。保留扩权申请回滚时，开发者与维护者的停用入口均须留在能关闭待审申请的实例上，否则暂返 503。若还要降级扩权迁移，先暂停这两个入口并等在途停用请求结束，降级成功后再切到旧版恢复。恢复步骤见接入文档。
+- 授权范围为 `identity`、`gacha.read`、`gacha.upload` 和 `gacha.delete`。OAuth 导出复用 UIGF 服务，上传资格查询使用上传权限；删除需要独立删除权限及有效权益，按当前通行证和单个 UID 清理两种来源，继续校验归属和上传权益。第三方上传使用 `desktop_gacha_items`，按通行证、UID 与记录 ID 隔离。同一通行证的备份读取合并来源并优先选择旧客户端记录。共享统计和旧客户端上传游标独立于第三方备份。修改协议时同步 [接入文档](docs/desktop-authorization.md) 和 `samples/DesktopAuthorization`。设置隔离 MySQL 与 Redis 运行 `DesktopAuthorizationLimitsAccessAndRevokesCredentialsImmediately`，构建静态站点后可用 `node portal.cjs --desktop-auth` 验证浏览器交互。
 
 ## 云端祈愿记录网页查看与导出
 

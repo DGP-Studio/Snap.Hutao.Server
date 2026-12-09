@@ -150,13 +150,13 @@ public sealed class GachaLogService
         }
     }
 
-    public async ValueTask<int> DeleteGachaItemsAsync(int userId, string uid)
+    public async ValueTask<int> DeleteGachaItemsAsync(int userId, string uid, bool clearStatisticsExclusion = true)
     {
         using IDbContextTransaction transaction = await appDbContext.Database.BeginTransactionAsync().ConfigureAwait(false);
         await appDbContext.LockAccountAsync(userId).ConfigureAwait(false);
 
         IQueryable<EntityGachaItem> legacy = appDbContext.GachaItems.Where(item => item.UserId == userId && item.Uid == uid);
-        bool hadTrustedRecords = await legacy.AnyAsync(item => item.IsTrusted).ConfigureAwait(false);
+        bool hadTrustedRecords = clearStatisticsExclusion && await legacy.AnyAsync(item => item.IsTrusted).ConfigureAwait(false);
         int count = await QueryBackups(appDbContext, userId).CountAsync(item => item.Uid == uid).ConfigureAwait(false);
         await legacy.ExecuteDeleteAsync().ConfigureAwait(false);
         await appDbContext.DesktopGachaItems.Where(item => item.UserId == userId && item.Uid == uid)

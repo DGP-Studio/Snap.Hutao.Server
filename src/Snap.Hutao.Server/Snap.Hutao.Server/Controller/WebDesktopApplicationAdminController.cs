@@ -72,7 +72,7 @@ public sealed class WebDesktopApplicationAdminController : ControllerBase
 
     [HttpPost("requests/{id:guid}/review")]
     [RequestSizeLimit(4096)]
-    [SwaggerOperation(Summary = "审核桌面应用", Description = "提供申请 ID、Approve 和网页表单令牌。拒绝需填写 Reason。收到 409 时刷新列表。")]
+    [SwaggerOperation(Summary = "审核桌面应用", Description = "提供申请 ID、Approve 和网页表单令牌。批准扩权或含删除权限的申请时，ReviewedScope 须包含页面展示的全部申请权限。拒绝需填写 Reason。收到 409 时刷新列表。")]
     public async Task<IActionResult> ReviewAsync(Guid id, ReviewDecision request, CancellationToken cancellationToken)
     {
         int result = await applications.ReviewAsync(id, WebPortalAuthentication.CurrentUser(HttpContext).Id, request, cancellationToken).ConfigureAwait(false);
@@ -94,7 +94,7 @@ public sealed class WebDesktopApplicationAdminController : ControllerBase
     [SwaggerOperation(Summary = "停用桌面应用", Description = "指定应用 clientId，使用维护者会话和网页表单令牌确认停用。应用的下一次换码、续期或访问请求将被拒绝。")]
     public async Task<IActionResult> DisableAsync(Guid clientId, CancellationToken cancellationToken)
     {
-        await applications.DisableAsync(clientId, cancellationToken).ConfigureAwait(false);
+        await applications.DisableAsync(clientId, WebPortalAuthentication.CurrentUser(HttpContext).Id, cancellationToken).ConfigureAwait(false);
         return NoContent();
     }
 }

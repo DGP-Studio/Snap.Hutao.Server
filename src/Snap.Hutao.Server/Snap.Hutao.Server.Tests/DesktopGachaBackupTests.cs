@@ -8,6 +8,7 @@ using Snap.Hutao.Server.Model.GachaLog.WebExport;
 using Snap.Hutao.Server.Model.Metadata;
 using Snap.Hutao.Server.Model.WebPortal;
 using Snap.Hutao.Server.Service.GachaLog;
+using Snap.Hutao.Server.Service.GachaLog.WebExport;
 using Xunit;
 
 namespace Snap.Hutao.Server.Tests;
@@ -46,6 +47,19 @@ public sealed class DesktopGachaBackupTests
         Assert.Equal(GachaLogSaveResultKind.Ok,
             (await gacha.SaveGachaItemsAsync(1, SharedUid, [CreateRecord(RecordId, legacyTime)])).Kind);
         Assert.True(await environment.Context.GachaItems.AnyAsync(item => item.Uid == SharedUid && item.UserId == 1 && item.IsTrusted));
+
+        // The first UID fills the two-row probe. The later UIDs exist only in legacy or only in desktop storage.
+        const string DesktopOnlyUid = "100000044";
+        Assert.Equal(GachaLogSaveResultKind.Ok,
+            (await gacha.SaveDesktopGachaItemsAsync(1, new() { Uid = DesktopOnlyUid, Items = [CreateRecord(RecordId, desktopTime)] }, default)).Kind);
+        string[] owned = ["100000001", "100000002", DesktopOnlyUid];
+        var oversized = await Assert.ThrowsAsync<WebExportException>(() => environment.Service.ExportAsync(environment.Identity, owned, default, recordLimit: 1));
+        Assert.Equal(413, oversized.StatusCode);
+        foreach (string unavailable in new[] { "100000003", "100000099" })
+        {
+            var denied = await Assert.ThrowsAsync<WebExportException>(() => environment.Service.ExportAsync(environment.Identity, [.. owned, unavailable], default, recordLimit: 1));
+            Assert.Equal(403, denied.StatusCode);
+        }
 
         ExportIdentity other = new(2, "OTHER@EXAMPLE.COM");
         var ownArchive = Assert.IsType<WebGachaRecordPage>(await environment.Service.GetRecordsAsync(other, SharedUid, null, default));

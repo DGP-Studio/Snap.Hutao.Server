@@ -23,6 +23,7 @@ internal static partial class DesktopProtocol
         ("identity", DesktopScope.Identity),
         ("gacha.read", DesktopScope.GachaRead),
         ("gacha.upload", DesktopScope.GachaUpload),
+        ("gacha.delete", DesktopScope.GachaDelete),
     ];
 
     private static readonly FrozenSet<string> ReservedRedirectSchemes = new[]
@@ -99,6 +100,11 @@ internal static partial class DesktopProtocol
 
         registered = value;
         return true;
+    }
+
+    internal static bool IsConsentRequestId(string value)
+    {
+        return IsHandle(value) || (value.StartsWith("v2_", StringComparison.Ordinal) && IsHandle(value[3..]));
     }
 
     internal static bool IsHandle(string? value)

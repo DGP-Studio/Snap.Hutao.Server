@@ -91,7 +91,7 @@ public sealed class WebDesktopConsentController : ControllerBase
 
     private Task<DesktopChallenge?> ReadAsync(string requestId, bool consume)
     {
-        if (!DesktopProtocol.IsHandle(requestId)
+        if (!DesktopProtocol.IsConsentRequestId(requestId)
             || !Request.Cookies.TryGetValue(DesktopFlowStore.CookieName(requestId), out string? browserSecret)
             || !DesktopProtocol.IsHandle(browserSecret))
         {

@@ -9,4 +9,5 @@ public enum DesktopScope
     Identity = 1,
     GachaRead = 2,
     GachaUpload = 4,
+    GachaDelete = 8,
 }

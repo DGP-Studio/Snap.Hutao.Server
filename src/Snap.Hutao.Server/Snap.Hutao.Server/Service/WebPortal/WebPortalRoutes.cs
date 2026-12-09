@@ -36,7 +36,7 @@ public static class WebPortalRoutes
 
         const string desktopRequest = DesktopProtocol.PagePath + "?request=";
         if (destination?.StartsWith(desktopRequest, StringComparison.Ordinal) == true
-            && DesktopProtocol.IsHandle(destination[desktopRequest.Length..]))
+            && DesktopProtocol.IsConsentRequestId(destination[desktopRequest.Length..]))
         {
             return destination;
         }

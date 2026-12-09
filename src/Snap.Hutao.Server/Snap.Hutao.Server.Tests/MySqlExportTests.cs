@@ -56,7 +56,7 @@ public sealed class MySqlExportTests
             Assert.Equal([
                 "20261206153125_AddWebAccountManagement", "20261207000000_AddBenefitGrants",
                 "20261207163608_AddDesktopApplicationAuthorization", "20261207172740_AddDesktopGachaBackups",
-                "20261207190149_AddDeveloperPlatform",
+                "20261207190149_AddDeveloperPlatform", "20261209000000_AddDesktopScopeRequests",
             ],
                 await context.Database.GetPendingMigrationsAsync());
             await context.Database.MigrateAsync();

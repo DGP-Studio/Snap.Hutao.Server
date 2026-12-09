@@ -122,6 +122,15 @@ function IntegrationSteps({ origin, clientId, redirectUri, scope }: { origin: st
             <code className="break-all">{'POST ' + api + '/gacha/records'}</code><p>{t('uploadDetail')}</p>
             <GuideCode>{'Content-Type: application/json\n\n' + exampleUpload}</GuideCode>
           </li>
+          {scope.split(' ').includes('gacha.read') && <li className="space-y-1 px-3 py-2">
+            <code>{'POST ' + api + '/gacha/export'}</code><p>{t('exportDetail')}</p><GuideCode>{'{"Uids":["100000003"]}'}</GuideCode>
+          </li>}
+          {scope.split(' ').includes('gacha.upload') && <li className="space-y-1 px-3 py-2">
+            <code>{'GET ' + api + '/gacha/upload-status'}</code><p>{t('uploadStatusDetail')}</p>
+          </li>}
+          {scope.split(' ').includes('gacha.delete') && <li className="space-y-1 px-3 py-2">
+            <code>{'DELETE ' + api + '/gacha/records/{uid}'}</code><p>{t('deleteDetail')}</p>
+          </li>}
         </ul>
       </li>
       <li className="space-y-2 pl-1">
@@ -136,7 +145,7 @@ function IntegrationSteps({ origin, clientId, redirectUri, scope }: { origin: st
       <dl className="space-y-2">
         <div><dt className="inline font-mono">400 invalid_client / invalid_scope</dt><dd className="text-muted-foreground">{t('configurationError')}</dd></div>
         <div><dt className="inline font-mono">400 invalid_grant / 401 invalid_token</dt><dd className="text-muted-foreground">{t('tokenError')}</dd></div>
-        <div><dt className="inline font-mono">403 insufficient_scope / gacha_upload_unavailable</dt><dd className="text-muted-foreground">{t('permissionError')}</dd></div>
+        <div><dt className="inline font-mono">403 insufficient_scope / gacha_upload_unavailable / gacha_delete_unavailable</dt><dd className="text-muted-foreground">{t('permissionError')}</dd></div>
         <div><dt className="inline font-mono">400 invalid_records / 404 / 409 uid_limit</dt><dd className="text-muted-foreground">{t('recordError')}</dd></div>
         <div><dt className="inline font-mono">429 slow_down / 503</dt><dd className="text-muted-foreground">{t('retryError')}</dd></div>
       </dl>
