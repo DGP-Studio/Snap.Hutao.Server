@@ -157,7 +157,7 @@
 ## 网页注册
 
 - 登录入口与 `/register/` 共用站内目标白名单，第三方授权请求在注册后仍须用户确认。邮箱密码注册、统一 GitHub 登录的接口及部署要求见 README 的「网页注册」。
-- 注册发码使用独立用途、限额及 `web_register` Turnstile action。密码与 GitHub 建号共享通行证事务，网页仅建立 Cookie 会话。未绑定的 GitHub 身份使用已验证主邮箱建号或进入同邮箱通行证密码确认。已有绑定按身份登录。网页 GitHub 建号在同一事务中对 MySQL 设置行持共享锁并提交账号，不改变桌面注册行为。注册发码使用独立队列和投递工作线程，可通过 `App:WebRegistrationSmtp` 使用独立配额的发信账号。专用配置和发送失败都不回退，其他邮件继续使用默认 SMTP。经典 OAuth 的邮箱权限仅在确认身份未绑定后追加，二次授权须匹配首次身份。
+- 注册发码使用独立用途、限额及 `web_register` Turnstile action。密码与 GitHub 建号共享通行证事务，网页仅建立 Cookie 会话。未绑定的 GitHub 身份使用已验证主邮箱建号或进入同邮箱通行证密码确认。已有绑定按身份登录。网页 GitHub 建号在同一事务中对 MySQL 设置行持共享锁并提交账号，不改变桌面注册行为。注册发码使用独立队列和投递工作线程。经典 OAuth 的邮箱权限仅在确认身份未绑定后追加，二次授权须匹配首次身份。
 - 使用隔离的 MySQL、Redis 运行 `WebRegistrationVerifiesMailboxCreatesSessionAndPreservesConsent`，在浏览器测试目录运行 `node portal.cjs --registration` 验证两种语言与第三方授权衔接。
 
 ## 桌面 GitHub OAuth 注册

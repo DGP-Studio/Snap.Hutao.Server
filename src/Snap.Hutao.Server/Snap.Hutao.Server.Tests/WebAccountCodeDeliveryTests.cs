@@ -4,7 +4,6 @@
 using Microsoft.AspNetCore.DataProtection;
 using Microsoft.Extensions.Logging.Abstractions;
 using Snap.Hutao.Server.Option;
-using Snap.Hutao.Server.Service;
 using Snap.Hutao.Server.Service.WebPortal;
 using StackExchange.Redis;
 using System.Security.Cryptography;
@@ -15,38 +14,6 @@ namespace Snap.Hutao.Server.Tests;
 
 public sealed class WebAccountCodeDeliveryTests
 {
-    [Fact]
-    public void DedicatedSmtpAppliesOnlyToWebRegistration()
-    {
-        AppOptions options = new() { Smtp = new() { Server = "shared.example", UserName = "shared@example.org", Password = "fixture" } };
-        MailService shared = new(null!, options, NullLogger<MailService>.Instance);
-        Assert.Same(options.Smtp, shared.GetWebAccountSmtp(WebAccountCodePurpose.Register));
-
-        options.WebRegistrationSmtp = new() { Server = "signup.example", UserName = "signup@example.org", Password = "fixture" };
-        MailService isolated = new(null!, options, NullLogger<MailService>.Instance);
-        foreach (WebAccountCodePurpose purpose in Enum.GetValues<WebAccountCodePurpose>())
-        {
-            Assert.Same(purpose == WebAccountCodePurpose.Register ? options.WebRegistrationSmtp : options.Smtp, isolated.GetWebAccountSmtp(purpose));
-        }
-    }
-
-    [Theory]
-    [InlineData("", "signup@example.org", "fixture")]
-    [InlineData("signup.example", " ", "fixture")]
-    [InlineData("signup.example", "signup@example.org", "")]
-    public async Task PartialRegistrationSmtpRefusesDeliveryWithoutUsingRecoveryCredentials(string server, string userName, string password)
-    {
-        AppOptions options = new()
-        {
-            Smtp = new(),
-            WebRegistrationSmtp = new() { Server = server, UserName = userName, Password = password },
-        };
-        MailService mailer = new(null!, options, NullLogger<MailService>.Instance);
-        await Assert.ThrowsAsync<InvalidOperationException>(() => mailer.SendWebAccountCodeAsync(
-            "test@example.org", "12345678", WebAccountCodePurpose.Register, false, CancellationToken.None));
-        Assert.Same(options.Smtp, mailer.GetWebAccountSmtp(WebAccountCodePurpose.ResetPassword));
-    }
-
     [ExportIntegrationFact("HUTAO_EXPORT_TEST_REDIS")]
     public async Task ProfileAndRecoveryHaveIndependentDestinationAndIpQuotas()
     {

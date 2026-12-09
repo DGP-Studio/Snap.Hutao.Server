@@ -37,8 +37,6 @@ public sealed class AppOptions
 
     public SmtpOptions Smtp { get; set; } = default!;
 
-    public SmtpOptions? WebRegistrationSmtp { get; set; }
-
     public GithubOptions Github { get; set; } = default!;
 
     public TurnstileOptions GetTurnstileOptions()

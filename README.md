@@ -30,7 +30,6 @@
 - 首页和注册页的 GitHub 按钮共用 `POST /api/web/auth/github`，接受站内 ReturnTo。GitHub 已绑定时按身份直接登录，即使主邮箱改变也不变更归属。首次使用时读取 GitHub 已验证、可收信的主邮箱。GitHub App 须授予 Email addresses 读取权限，经典 OAuth App 可设置 `App__Github__RequestEmailScope=true` 请求 `user:email`。首次授权不显式请求邮箱权限；经典 OAuth 模式下仅在发现未绑定身份时再次授权，同一浏览器须继续使用同一 GitHub 身份。
 - 主邮箱未对应通行证且网页建号已开启时，创建已验证邮箱的通行证并绑定 GitHub，沿用首次注册权益。同邮箱已有通行证时，网页提示输入原密码。GET `/api/web/auth/github/link` 获取待绑定账号，POST 到同一路径提交 RequestId、Password 和启用时的 web_login TurnstileToken。确认限发起浏览器、十分钟内有效。待确认的绑定数据通过共享 Data Protection 密钥保护后存入 Redis。无法使用原密码时，使用现有登录方式或先找回密码；已绑定其他 GitHub 的账号请到个人中心管理。要将 GitHub 从 A 换到 B，先在 A 解绑，再登录 B 主动绑定。
 - 邮箱密码注册仍使用 `POST /api/web/auth/register/code`（Email、Locale、启用时的 web_register TurnstileToken）和 `POST /api/web/auth/register/password`（Email、Password、含 RequestId 和 Code 的 Verification）。所有写操作需要网页 CSRF。两种方式都建立 Cookie 会话并返回原目标；第三方应用仍需用户单独确认授权。
-- 网页注册验证码默认使用 `App__Smtp`，与找回密码共享服务商配额。要隔离投递容量，在所有实例配置 `App__WebRegistrationSmtp__Server`、`App__WebRegistrationSmtp__UserName` 和 `App__WebRegistrationSmtp__Password`，使用服务商单独限额的发信账号（用户名也是发件邮箱）。配置不全或专用账号投递失败时，注册邮件不会回退到默认账号；找回密码和桌面邮件仍走原配置。上线前在隔离环境确认服务商按账号或中继分别计额，并在注册配额用尽时验证找回邮件仍可送达。
 - 维护者在「系统设置」分别管理 Turnstile 和 GitHub 网页建号。应用 `AddWebGithubSettings` 迁移并升级所有实例后再保存。首次继承 `App__Github__RegistrationEnabled`，默认关闭；保存后网页使用数据库设置。关闭操作会等待已通过策略检查的建号事务结束，成功后不再允许网页 GitHub 建号。桌面注册协议和配置不变。回滚该迁移会删除网页开关覆盖值；再次升级将继承部署值。回滚前备份设置。禁止记录注册请求正文或 OAuth 回调查询参数。
 
 ## 个人中心与找回密码
