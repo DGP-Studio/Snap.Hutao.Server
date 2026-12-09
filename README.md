@@ -15,7 +15,7 @@
 - 网站要求 HTTPS。由反向代理终止 TLS 时，以 `App__WebPortal__TrustedProxies__0` 等配置入口 IP 或 CIDR，入口覆盖 `X-Forwarded-Proto` 和 `X-Real-IP`。GitHub 网页登录复用同一站点的 `/OAuth/Callback/GitHub` 回调。
 - 已审核的第三方桌面应用可通过系统浏览器登录，在本机接收一次性授权码，并按用户授权同步祈愿记录。接入、部署和可运行示例见 [桌面授权接入文档](docs/desktop-authorization.md)。
 - 网页会话和 GitHub 授权挑战复用 `App__RedisAddress` 的 Redis DB 15，要求 Redis 6.2 或以上版本。设置 `App__GachaWebExport__Enabled=true` 开启登录后的祈愿记录查看及 UIGF 下载。旧邮箱验证码导出及开发者许可通知使用 SMTP。
-- 维护者可在侧栏的「维护者工具」中打开「Turnstile 验证」，配置 Site Key、Secret Key、允许域名和总开关。验证覆盖网页密码登录、网页找回密码发码以及旧匿名提交。登录后的账号功能使用会话与 CSRF。部署时应用 `AddTurnstileSettings` 迁移，并保留 Data Protection 密钥卷。
+- 维护者可在侧栏的「维护者工具」中打开「系统设置」，配置 Site Key、Secret Key、允许域名和总开关。验证覆盖网页密码登录、网页注册和找回密码发码以及旧匿名提交。登录后的账号功能使用会话与 CSRF。部署时应用 `AddTurnstileSettings` 迁移，并保留 Data Protection 密钥卷。
 - 尚未保存后台策略的部署默认开启 Turnstile。首次安装可先注入 Widget 配置，或显式设置 `App__Turnstile__Enabled=false` 后登录后台配置。后台保存的开关优先于部署默认值。
 - 默认使用 Node 24 构建。部署环境可设置 `HUTAO_FRONTEND_NODE_IMAGE`，从可访问的镜像源选择兼容的 Node 镜像。
 
@@ -23,7 +23,14 @@
 
 - 在 `src/Snap.Hutao.Server/frontend` 执行 `npm ci`、`npm run translations`、`npm run lint`、`npm run typecheck` 和 `npm run build`。中英文文案保存在 `messages`，仓库根目录提供 `crowdin.yml`。
 - 前端构建后，在测试项目的 `browser` 目录执行 `npm ci`、`npx playwright install chromium` 和 `npm test`。测试在 Chromium 中运行并模拟网站 API 与 Turnstile，截图保存到 `output/playwright`。
-- 发布前在隔离 HTTPS 站点，用测试 GitHub App、Turnstile 和邮件配置完成登录、个人中心、找回密码、许可申请、兑换、导出以及胡桃客户端重新导入。注册使用胡桃客户端。
+- 发布前在隔离 HTTPS 站点，用测试 GitHub App、Turnstile 和邮件配置完成网页注册、登录、个人中心、找回密码、许可申请、兑换、导出以及胡桃客户端重新导入。
+
+## 网页注册
+
+- 首页和注册页的 GitHub 按钮共用 `POST /api/web/auth/github`，接受站内 ReturnTo。GitHub 已绑定时按身份直接登录，即使主邮箱改变也不变更归属。首次使用时读取 GitHub 已验证、可收信的主邮箱。GitHub App 须授予 Email addresses 读取权限，经典 OAuth App 可设置 `App__Github__RequestEmailScope=true` 请求 `user:email`。首次授权不显式请求邮箱权限；经典 OAuth 模式下仅在发现未绑定身份时再次授权，同一浏览器须继续使用同一 GitHub 身份。
+- 主邮箱未对应通行证且网页建号已开启时，创建已验证邮箱的通行证并绑定 GitHub，沿用首次注册权益。同邮箱已有通行证时，网页提示输入原密码。GET `/api/web/auth/github/link` 获取待绑定账号，POST 到同一路径提交 RequestId、Password 和启用时的 web_login TurnstileToken。确认限发起浏览器、十分钟内有效。待确认的绑定数据通过共享 Data Protection 密钥保护后存入 Redis。无法使用原密码时，使用现有登录方式或先找回密码；已绑定其他 GitHub 的账号请到个人中心管理。要将 GitHub 从 A 换到 B，先在 A 解绑，再登录 B 主动绑定。
+- 邮箱密码注册仍使用 `POST /api/web/auth/register/code`（Email、Locale、启用时的 web_register TurnstileToken）和 `POST /api/web/auth/register/password`（Email、Password、含 RequestId 和 Code 的 Verification）。所有写操作需要网页 CSRF。两种方式都建立 Cookie 会话并返回原目标；第三方应用仍需用户单独确认授权。
+- 维护者在「系统设置」分别管理 Turnstile 和 GitHub 网页建号。应用 `AddWebGithubSettings` 迁移并升级所有实例后再保存。首次继承 `App__Github__RegistrationEnabled`，默认关闭；保存后网页使用数据库设置。关闭操作会等待已通过策略检查的建号事务结束，成功后不再允许网页 GitHub 建号。桌面注册协议和配置不变。回滚该迁移会删除网页开关覆盖值；再次升级将继承部署值。回滚前备份设置。禁止记录注册请求正文或 OAuth 回调查询参数。
 
 ## 个人中心与找回密码
 

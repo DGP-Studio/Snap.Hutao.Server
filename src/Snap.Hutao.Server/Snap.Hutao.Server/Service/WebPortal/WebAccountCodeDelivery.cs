@@ -9,9 +9,12 @@ namespace Snap.Hutao.Server.Service.WebPortal;
 public sealed class WebAccountCodeDelivery : BackgroundService
 {
     internal const int Capacity = 64;
+    internal const int RegistrationCapacity = 16;
 
     private readonly Channel<Delivery> queue = Channel.CreateBounded<Delivery>(Capacity);
     private readonly SemaphoreSlim slots = new(Capacity, Capacity);
+    private readonly Channel<Delivery> registrationQueue = Channel.CreateBounded<Delivery>(RegistrationCapacity);
+    private readonly SemaphoreSlim registrationSlots = new(RegistrationCapacity, RegistrationCapacity);
     private readonly WebAccountCodeStore store;
     private readonly IWebAccountCodeMailer mailer;
     private readonly ILogger<WebAccountCodeDelivery> logger;
@@ -26,7 +29,9 @@ public sealed class WebAccountCodeDelivery : BackgroundService
     internal async Task<int?> QueueAsync(WebAccountCodePurpose purpose, string normalizedEmail, string ip,
         string? address, string code, string scope, string requestId, bool chinese)
     {
-        if (!slots.Wait(0))
+        bool registration = purpose == WebAccountCodePurpose.Register;
+        var available = registration ? registrationSlots : slots;
+        if (!available.Wait(0))
         {
             return null;
         }
@@ -40,7 +45,7 @@ public sealed class WebAccountCodeDelivery : BackgroundService
                 return retryAfter;
             }
 
-            await queue.Writer.WriteAsync(new(address, code, scope, requestId, purpose, chinese)).ConfigureAwait(false);
+            await (registration ? registrationQueue : queue).Writer.WriteAsync(new(address, code, scope, requestId, purpose, chinese)).ConfigureAwait(false);
             queued = true;
             return 0;
         }
@@ -48,23 +53,28 @@ public sealed class WebAccountCodeDelivery : BackgroundService
         {
             if (!queued)
             {
-                slots.Release();
+                available.Release();
             }
         }
     }
 
     protected override Task ExecuteAsync(CancellationToken stoppingToken)
     {
-        return Parallel.ForEachAsync(queue.Reader.ReadAllAsync(stoppingToken), new ParallelOptions
+        return Task.WhenAll(DeliverAsync(queue, 3, stoppingToken), DeliverAsync(registrationQueue, 1, stoppingToken));
+    }
+
+    private Task DeliverAsync(Channel<Delivery> channel, int workers, CancellationToken stoppingToken)
+    {
+        return Parallel.ForEachAsync(channel.Reader.ReadAllAsync(stoppingToken), new ParallelOptions
         {
-            MaxDegreeOfParallelism = 4,
+            MaxDegreeOfParallelism = workers,
             CancellationToken = stoppingToken,
         }, SendAsync);
     }
 
     private async ValueTask SendAsync(Delivery delivery, CancellationToken stoppingToken)
     {
-        slots.Release();
+        (delivery.Purpose == WebAccountCodePurpose.Register ? registrationSlots : slots).Release();
         if (delivery.Address is null)
         {
             return;

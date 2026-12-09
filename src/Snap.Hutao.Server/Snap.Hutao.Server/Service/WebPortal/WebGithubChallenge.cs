@@ -5,9 +5,13 @@ namespace Snap.Hutao.Server.Service.WebPortal;
 
 public sealed class WebGithubChallenge
 {
-    public required string Verifier { get; init; }
+    public string Verifier { get; init; } = string.Empty;
 
     public required string Destination { get; init; }
+
+    public WebGithubPasswordLink? PasswordLink { get; init; }
+
+    public string? EmailScopeNodeId { get; init; }
 
     public string? BindingSession { get; init; }
 }

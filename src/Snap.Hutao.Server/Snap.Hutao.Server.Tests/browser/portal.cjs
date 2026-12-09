@@ -935,6 +935,74 @@ async function checkDeveloperPlatform(browser, local, errors) {
   }
 }
 
+async function checkRegistration(browser, local, errors) {
+  const target = '/desktop-authorize/?request=' + 'w'.repeat(43);
+  for (const github of [false, true]) {
+    const page = await browser.newPage({ locale: github ? 'zh-CN' : 'en-US' });
+    page.on('pageerror', (error) => errors.push(error.message));
+    let cancelled = false;
+    await page.route('**' + desktopConsent + '*', async (route) => {
+      assert.equal(route.request().method(), 'GET');
+      const cookie = (await route.request().allHeaders()).cookie ?? '';
+      return route.fulfill(cookie.includes('fixture=user') ? { json: {
+        name: 'Fixture', publisher: 'Fixture', scope: 'identity', userId: 2, userName: 'new@example.com',
+      } } : { status: 401 });
+    });
+    await page.route('**' + auth + '/register/**', async route => {
+      assert.equal((await route.request().allHeaders())['x-hutao-csrf'], 'fixture-csrf');
+      const body = route.request().postDataJSON();
+      assert.equal(body.Email, 'new@example.com');
+      if (route.request().url().endsWith('/code')) return route.fulfill({ status: 202, json: { requestId: 'a'.repeat(32), retryAfter: 60 } });
+      assert.deepEqual(body.Verification, { RequestId: 'a'.repeat(32), Code: '01234567' });
+      assert.equal(body.Password, 'fixture-password');
+      await page.context().addCookies([{ name: 'fixture', value: 'user', url: local }]);
+      return route.fulfill({ status: 204 });
+    });
+    await page.route('**' + auth + '/github', async route => {
+      assert.deepEqual(route.request().postDataJSON(), { ReturnTo: target });
+      const next = cancelled ? '/github-link/?' : '/?oauth=cancelled&';
+      cancelled = true;
+      return route.fulfill({ json: { url: local + next + 'returnTo=' + encodeURIComponent(target) } });
+    });
+    await page.route('**' + auth + '/github/link', async route => {
+      if (route.request().method() === 'GET') return route.fulfill({ json: {
+        github: 'fixture-provider', email: 'new@example.com', requestId: 'b'.repeat(32),
+      } });
+      assert.equal((await route.request().allHeaders())['x-hutao-csrf'], 'fixture-csrf');
+      assert.deepEqual(route.request().postDataJSON(), { Password: 'fixture-password', RequestId: 'b'.repeat(32) });
+      await page.context().addCookies([{ name: 'fixture', value: 'user', url: local }]);
+      return route.fulfill({ json: { url: target } });
+    });
+    try {
+      await page.goto(local + target);
+      await page.getByRole('link', { name: github ? '注册胡桃通行证' : 'Create a Snap Hutao Passport' }).click();
+      const login = page.getByRole('link', { name: github ? '已有通行证？登录' : 'Already have a Passport? Sign in' });
+      assert.equal(new URL(await login.getAttribute('href'), local).searchParams.get('returnTo'), target);
+      if (github) {
+        await page.getByRole('button', { name: '继续前往 GitHub' }).click();
+        await page.waitForURL(url => url.searchParams.get('oauth') === 'cancelled');
+        await page.getByRole('button', { name: /GitHub/ }).click();
+        await page.getByText(/已找到使用 new@example.com 的通行证/).waitFor();
+        await page.locator('#passport-password').fill('fixture-password');
+        await page.getByRole('button', { name: '验证密码并绑定' }).click();
+      } else {
+        await page.locator('#register-email').fill('new@example.com');
+        await page.getByRole('button', { name: 'Send code', exact: true }).click();
+        await page.locator('#register-code').fill('01234567');
+        await page.locator('#new-password').fill('fixture-password');
+        await page.locator('#confirm-password').fill('fixture-password');
+        await page.getByRole('button', { name: 'Create account and sign in' }).click();
+      }
+      await page.waitForURL(local + target);
+      await page.getByRole('button', { name: github ? '授权' : 'Authorize', exact: true }).waitFor();
+      await page.goto(local + '/register/?returnTo=' + encodeURIComponent(target));
+      await page.waitForURL(local + target);
+    } finally {
+      await page.close();
+    }
+  }
+}
+
 async function main() {
   await fs.access(path.join(output, 'index.html'));
   await fs.mkdir(artifacts, { recursive: true });
@@ -944,6 +1012,7 @@ async function main() {
   const licenseApplications = [];
   const licensedDevelopers = new Set();
   const appRequests = [];
+  let githubSettings = { enabled: false, configured: true, revision: 'initial' };
   let turnstile = { enabled: false, siteKey: 'fixture-key', allowedHostnames: ['fixture.example.com'], hasSecret: true, revision: 'turnstile-initial' };
   let failedPasswordToken;
   let conflict = true;
@@ -1271,6 +1340,15 @@ async function main() {
         assert.deepEqual(await readBody(request), { code: recoveryCode });
         return json(response, 204);
       }
+      if (route === '/api/web/maintenance/settings/github') {
+        if (!maintainer) return json(response, 403);
+        if (request.method === 'GET') return json(response, 200, githubSettings);
+        assert.equal(request.headers['x-hutao-csrf'], 'fixture-csrf');
+        const body = await readBody(request);
+        assert.equal(body.Revision, githubSettings.revision);
+        githubSettings = { ...githubSettings, enabled: body.Enabled, revision: 'saved' };
+        return json(response, 204);
+      }
       if (route === '/api/web/maintenance/turnstile') {
         if (!maintainer) return json(response, 403);
         if (request.method === 'GET') return json(response, 200, turnstile);
@@ -1340,6 +1418,13 @@ async function main() {
   const errors = [];
   try {
     browser = await chromium.launch();
+    if (!sequenceOnly && !developerOnly && !desktopOnly) {
+      await checkRegistration(browser, local, errors);
+      if (process.argv.includes('--registration')) {
+        assert.deepEqual(errors, []);
+        return;
+      }
+    }
     if (!sequenceOnly && !developerOnly) await checkDesktopAuthorization(browser, local, localCallback, desktopCallbacks, errors);
     if (desktopOnly) {
       assert.deepEqual(errors, []);
@@ -1509,7 +1594,7 @@ async function main() {
     await page.waitForURL('**/account/gacha-export/');
     await page.getByRole('heading', { name: 'Wish history', exact: true }).waitFor();
     assert.equal(await page.getByRole('link', { name: 'User-Agent rules' }).count(), 0);
-    assert.equal(await page.getByRole('link', { name: 'Turnstile verification' }).count(), 0);
+    assert.equal(await page.getByRole('link', { name: 'System settings' }).count(), 0);
     assert.equal(await page.getByRole('navigation', { name: 'Maintainer tools' }).count(), 0);
     await page.getByRole('button', { name: 'Download UIGF', exact: true }).click();
     assert.equal(await page.getByRole('checkbox', { name: /100000002/ }).isChecked(), true);
@@ -1718,14 +1803,18 @@ async function main() {
     await recipient.getByText('Your sign-in email has changed. You can sign in with the new address.').waitFor();
     await recipient.close();
 
-    await page.getByRole('link', { name: 'Turnstile verification' }).click();
+    await page.getByRole('link', { name: 'System settings' }).click();
     await page.getByRole('heading', { name: 'Turnstile verification' }).waitFor();
     assert.equal(await page.getByLabel('Secret Key', { exact: true }).inputValue(), '');
+    await page.getByLabel('Allow GitHub to create new Passports on the web').click();
+    await page.getByRole('button', { name: 'Save GitHub settings' }).click();
+    await page.getByText('GitHub settings saved.').waitFor();
+    assert.equal(githubSettings.enabled, true);
     await page.getByLabel('Public Site Key').fill('changed-public-key');
     await page.getByLabel('Secret Key', { exact: true }).fill('fixture-new-secret');
     await page.getByLabel('Allowed hostnames').fill('new.example.com');
     await page.getByRole('switch', { name: 'Require Turnstile verification' }).click();
-    await page.getByRole('button', { name: 'Save settings' }).click();
+    await page.locator('form').filter({ has: page.locator('#turnstile-enabled') }).getByRole('button', { name: 'Save settings' }).click();
     await page.getByText('Turnstile settings saved.').waitFor();
     assert.equal(await page.getByLabel('Secret Key', { exact: true }).inputValue(), '');
     await page.screenshot({ path: path.join(artifacts, 'portal-turnstile-en-desktop.png'), fullPage: true });

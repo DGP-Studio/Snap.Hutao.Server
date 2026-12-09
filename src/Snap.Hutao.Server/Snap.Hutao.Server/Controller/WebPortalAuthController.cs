@@ -59,6 +59,26 @@ public sealed class WebPortalAuthController : ControllerBase
         return GithubAuthorizationReply(await signIn.StartGithubAsync(HttpContext, request.ReturnTo).ConfigureAwait(false));
     }
 
+    [AllowAnonymous]
+    [HttpGet("github/link")]
+    [SwaggerOperation(Summary = "查看待绑定的 GitHub 账号", Description = "在发起授权的浏览器中获取待确认邮箱、GitHub 用户名及请求标识。过期时重新发起授权。")]
+    public async Task<IActionResult> ReadLinkAsync()
+    {
+        var link = await signIn.ReadPasswordLinkAsync(HttpContext).ConfigureAwait(false);
+        return link is null ? StatusCode(410, new { error = "oauthExpired" })
+            : Ok(new { email = link.Email, github = link.Identity.DisplayName, requestId = link.RequestId });
+    }
+
+    [AllowAnonymous]
+    [HttpPost("github/link")]
+    [RequestSizeLimit(8192)]
+    [SwaggerOperation(Summary = "验证密码并绑定 GitHub", Description = "提交 RequestId、Password、表单令牌及启用验证时的 web_login TurnstileToken。成功后打开站内 url。")]
+    public async Task<IActionResult> ConfirmLinkAsync([FromBody] WebGithubLinkConfirmation request)
+    {
+        var result = await signIn.ConfirmPasswordLinkAsync(HttpContext, request).ConfigureAwait(false);
+        return result.Url is null ? StatusCode(result.Status, new { error = result.Error }) : Ok(new { url = result.Url });
+    }
+
     [HttpPost("github/bind")]
     [RequestSizeLimit(8192)]
     [SwaggerOperation(Summary = "开始绑定当前通行证的 GitHub 账号", Description = "使用当前网页会话和 X-Hutao-CSRF，随后让浏览器访问响应中的 url。授权完成后使用同一会话返回个人中心。")]

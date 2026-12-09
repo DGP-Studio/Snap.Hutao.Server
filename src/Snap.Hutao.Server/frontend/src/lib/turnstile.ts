@@ -1,4 +1,4 @@
-export type TurnstileAction = 'web_login' | 'web_password_reset';
+export type TurnstileAction = 'web_login' | 'web_password_reset' | 'web_register';
 
 type WidgetOptions = {
   sitekey: string;

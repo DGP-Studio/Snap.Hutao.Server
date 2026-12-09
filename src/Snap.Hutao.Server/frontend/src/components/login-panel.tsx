@@ -19,6 +19,7 @@ import { PortalTurnstile, usePortalTurnstile } from './portal-turnstile';
 
 export function LoginPanel() {
   const t = useTranslations('login');
+  const register = useTranslations('registration');
   const credentials = useTranslations('credentials');
   const query = useSearchParams();
   const destination = accountDestination(query.get('returnTo'));
@@ -37,7 +38,8 @@ export function LoginPanel() {
   const updated = query.get('updated');
   const oauthError = oauth === 'cancelled' ? 'oauthCancelled'
     : oauth === 'expired' ? 'oauthExpired'
-    : oauth === 'failed' ? 'oauthFailed' : undefined;
+    : oauth === 'failed' ? 'oauthFailed'
+    : oauth === 'emailRequired' || oauth === 'signInToLink' || oauth === 'registrationClosed' ? oauth : undefined;
 
   useEffect(() => {
     let current = true;
@@ -139,6 +141,7 @@ export function LoginPanel() {
                 <Button type="button" variant="outline" className="w-full" disabled={!!pending} onClick={() => void signIn('github')}>
                   {pending === 'github' ? <ActionProgress /> : <Image className="github-mark" src="/github-mark.svg" alt="" width={18} height={18} />} {t('github')}
                 </Button>
+                <Button asChild variant="link"><Link href={'/register/?returnTo=' + encodeURIComponent(destination)}>{register('title')}</Link></Button>
               </>
             )}
           </CardContent>

@@ -120,7 +120,7 @@
 ## 网页统一 Turnstile
 
 - 网页密码登录及原维护者登录入口使用 `web_login` Turnstile action。网页 GitHub OAuth 发起不要求 Turnstile，仍执行 IP 限流并绑定一次性状态、PKCE 和浏览器 Cookie。旧匿名兑换和验证码导出继续验证各自的 action。
-- 维护者通过各语言后台的 `/account/maintenance/turnstile/` 设置验证开关、Site Key、Secret Key 和允许域名。设置保存在 MySQL，写入需要 CSRF 与当前修订号。密钥须来自同一 Cloudflare Widget，Secret Key 使用 Data Protection 加密保存，读取接口仅显示是否已配置。允许域名需精确匹配浏览器访问域名。
+- 维护者通过各语言后台的 `/account/maintenance/settings/` 设置验证开关、Site Key、Secret Key 和允许域名。设置保存在 MySQL，写入需要 CSRF 与当前修订号。密钥须来自同一 Cloudflare Widget，Secret Key 使用 Data Protection 加密保存，读取接口仅显示是否已配置。允许域名需精确匹配浏览器访问域名。
 - `AddTurnstileSettings` 初始化为继承部署配置。首次保存后台策略前，`App:Turnstile:Enabled` 默认开启，可显式设置为 false 启动尚未配置 Widget 的网站。后台策略保存后立即生效。Widget 字段优先使用整组 `App:Turnstile`，整组未配置时兼容 `App:GachaWebExport`。Secret Key 留空时保留当前有效值。保留并备份持久化 Data Protection 密钥。
 - Turnstile 使用 `appearance: interaction-only`，只有 Cloudflare 要求交互验证时才占用可见页面空间；页面容器仍保留 65px 高度，避免交互验证出现时内容突跳。
 - `GET /Turnstile/Config` 无需登录，返回 `Required`、组件可用状态 `Enabled` 和公开 `SiteKey`。只有明确关闭时 `Required` 为 false；缺失或无法读取配置时保持要求验证。`/GachaLog/WebExport/Config` 的 `Enabled` 表示导出服务可用，`CaptchaRequired` 表示是否需要人机验证。
@@ -154,7 +154,13 @@
 - 客户端不受支持和版本不符合条件分别使用现有响应格式的 `511004`、`511005`。后台登录和管理请求从 Sentry 事件及事务过滤，不得记录密码、会话或表单令牌。
 - `ClientUserAgentHttpTests` 覆盖权限撤销、CSRF、过期修订号和 UA 策略回归。`browser/portal.cjs` 验证维护者导航、接口搜索和冲突后重试。设置 `HUTAO_EXPORT_TEST_MYSQL` 可通过隔离 MySQL 8 验证 UA 策略迁移和回滚。
 
-## GitHub OAuth 注册
+## 网页注册
+
+- 登录入口与 `/register/` 共用站内目标白名单，第三方授权请求在注册后仍须用户确认。邮箱密码注册、统一 GitHub 登录的接口及部署要求见 README 的「网页注册」。
+- 注册发码使用独立用途、限额及 `web_register` Turnstile action。密码与 GitHub 建号共享通行证事务，网页仅建立 Cookie 会话。未绑定的 GitHub 身份使用已验证主邮箱建号或进入同邮箱通行证密码确认。已有绑定按身份登录。网页 GitHub 建号在同一事务中对 MySQL 设置行持共享锁并提交账号，不改变桌面注册行为。注册发码使用独立队列和投递工作线程。经典 OAuth 的邮箱权限仅在确认身份未绑定后追加，二次授权须匹配首次身份。
+- 使用隔离的 MySQL、Redis 运行 `WebRegistrationVerifiesMailboxCreatesSessionAndPreservesConsent`，在浏览器测试目录运行 `node portal.cjs --registration` 验证两种语言与第三方授权衔接。
+
+## 桌面 GitHub OAuth 注册
 
 - 桌面端先按普通通行证注册流程请求 POST /Passport/v2/Verify，再向 POST /OAuth/Register 提交 Email、VerifyCode、DeviceId、Callback，可选 DeviceName、DeviceOs。Callback 使用本地 HTTP 环回 IP，如 http://127.0.0.1:<port>/oauth。客户端读取响应的 Location 并在浏览器打开；验证码通过请求体提交。GET /OAuth/Auth 继续用于登录和绑定。注册默认关闭，通过 App:Github:RegistrationEnabled 启用。
 - GitHub App 需要账户级 Email addresses 读取权限。使用经典 OAuth App 时通过 App:Github:RequestEmailScope 为注册请求添加 user:email。已绑定账号登录与主动绑定无需读取邮箱。

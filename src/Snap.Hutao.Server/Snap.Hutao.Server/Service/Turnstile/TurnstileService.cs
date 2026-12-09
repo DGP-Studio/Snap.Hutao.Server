@@ -9,6 +9,7 @@ public sealed class TurnstileService
 {
     public const string GachaExportAction = "gacha_export";
     public const string LoginAction = "web_login";
+    public const string RegisterAction = "web_register";
     public const string PasswordResetAction = "web_password_reset";
     public const string RedeemAction = "redeem";
 

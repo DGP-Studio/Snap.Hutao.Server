@@ -11,7 +11,6 @@ import { Skeleton } from '@/components/ui/skeleton';
 import { Switch } from '@/components/ui/switch';
 import { Textarea } from '@/components/ui/textarea';
 import { errorKey, portalJson, web } from '@/lib/portal';
-import { PageHeading } from './account-frame';
 import { ActionProgress, PortalErrorNotice, SuccessNotice } from './portal-feedback';
 
 type Settings = {
@@ -96,7 +95,7 @@ export function TurnstileSettingsPanel() {
   }
 
   return <>
-    <PageHeading title={t('title')} description={t('description')} />
+    <h2 id="turnstile" className="text-xl font-semibold">{t('title')}</h2>
     <PortalErrorNotice code={error} />
     {saved && <SuccessNotice>{t('saved')}</SuccessNotice>}
     {!settings ? (
