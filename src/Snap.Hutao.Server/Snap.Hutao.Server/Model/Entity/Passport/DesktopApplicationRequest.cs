@@ -19,6 +19,8 @@ public sealed class DesktopApplicationRequest
 
     public HutaoUser User { get; set; } = default!;
 
+    public Guid? TargetClientId { get; set; }
+
     public Guid? ApplicationId { get; set; }
 
     public DesktopApplication? Application { get; set; }

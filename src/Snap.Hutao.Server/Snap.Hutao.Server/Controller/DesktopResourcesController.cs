@@ -114,6 +114,67 @@ public sealed class DesktopResourcesController : ControllerBase
         };
     }
 
+    [HttpGet("gacha/upload-status")]
+    [SwaggerOperation(Summary = "查询祈愿上传资格", Description = "使用 gacha.upload 权限。canUpload 表示当前账号是否具备上传权益，上传时会重新检查。")]
+    public async Task<IActionResult> GetUploadStatusAsync(CancellationToken cancellationToken)
+    {
+        var (grant, error) = await AuthorizeAsync(DesktopScope.GachaUpload, cancellationToken).ConfigureAwait(false);
+        return grant is null ? error! : Ok(new { canUpload = ValidateGachaLogPermission.CanUpload(grant.User) });
+    }
+
+    [HttpPost("gacha/export")]
+    [RequestSizeLimit(8192)]
+    [SwaggerOperation(Summary = "下载祈愿备份", Description = "使用 gacha.read 权限，提交 Uids（1 至 100 个当前账号的 UID）。返回完整 UIGF v4.1 JSON 文件。权益到期后仍可导出。")]
+    public async Task<IActionResult> ExportAsync([FromBody] DownloadExportRequest request, CancellationToken cancellationToken)
+    {
+        var (grant, error) = await AuthorizeAsync(DesktopScope.GachaRead, cancellationToken).ConfigureAwait(false);
+        if (grant is null)
+        {
+            return error!;
+        }
+
+        try
+        {
+            ExportIdentity identity = new(grant.UserId, grant.User.NormalizedUserName ?? string.Empty);
+            UigfExport result = await archive.ExportAsync(identity, request.Uids, cancellationToken).ConfigureAwait(false);
+            return File(JsonSerializer.SerializeToUtf8Bytes(result), "application/json", $"SnapHutao-UIGF-{DateTimeOffset.UtcNow:yyyyMMdd-HHmmss}.json");
+        }
+        catch (WebExportException exception)
+        {
+            string code = exception.StatusCode switch
+            {
+                403 => "export_ownership",
+                422 => "invalid_records",
+                _ => "invalid_request",
+            };
+            return StatusCode(exception.StatusCode, new { error = code });
+        }
+    }
+
+    [HttpDelete("gacha/records/{uid}")]
+    [SwaggerOperation(Summary = "删除指定 UID 的整份云备份", Description = "需要 gacha.delete 权限及有效的祈愿云权益。永久删除当前账号该 UID 的所有来源记录。成功或没有记录均返回 204。")]
+    public async Task<IActionResult> DeleteAsync(string uid, CancellationToken cancellationToken)
+    {
+        var (grant, error) = await AuthorizeAsync(DesktopScope.GachaDelete, cancellationToken).ConfigureAwait(false);
+        if (grant is null)
+        {
+            return error!;
+        }
+
+        if (!ValidateGachaLogPermission.CanUpload(grant.User))
+        {
+            return StatusCode(StatusCodes.Status403Forbidden, new { error = "gacha_delete_unavailable" });
+        }
+
+        if (!GachaWebExportService.IsValidUid(uid))
+        {
+            return BadRequest(new { error = "invalid_request" });
+        }
+
+        await gacha.DeleteGachaItemsAsync(grant.UserId, uid).ConfigureAwait(false);
+        return NoContent();
+    }
+
     private async Task<(DesktopGrant? Grant, IActionResult? Error)> AuthorizeAsync(DesktopScope scope, CancellationToken cancellationToken)
     {
         DesktopGrant? grant = await tokens.AuthenticateAsync(Request.Headers.Authorization, cancellationToken).ConfigureAwait(false);

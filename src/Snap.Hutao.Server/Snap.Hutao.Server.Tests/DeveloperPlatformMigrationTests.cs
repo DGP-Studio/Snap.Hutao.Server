@@ -48,8 +48,30 @@ public sealed class DeveloperPlatformMigrationTests
                        ({owner.Id}, 'https://example.com/pending', 'retired', 0, 0);
                 """);
 
+            await database.Database.MigrateAsync(latest);
+            Guid registration = Guid.NewGuid();
+            Guid submission = Guid.NewGuid();
+            await database.Database.ExecuteSqlAsync($"""
+                INSERT INTO desktop_application_requests
+                  (Id, SubmissionId, UserId, ApplicationId, Name, Publisher, ProjectUrl, RedirectUri, Scopes, Status, CreatedAt)
+                VALUES ({registration}, {submission}, {owner.Id}, {clientId}, 'Fixture', 'Publisher', 'https://example.com',
+                  'http://127.0.0.1/callback', 1, 1, UTC_TIMESTAMP());
+                """);
             await database.Database.MigrateAsync();
             Assert.False(database.Database.HasPendingModelChanges());
+            var original = await database.DesktopApplicationRequests.AsNoTracking().SingleAsync();
+            Assert.Equal(clientId, original.ApplicationId);
+            Assert.Null(original.TargetClientId);
+            database.DesktopApplicationRequests.Add(new()
+            {
+                Id = Guid.NewGuid(), SubmissionId = Guid.NewGuid(), TargetClientId = clientId, UserId = owner.Id,
+                Name = original.Name, Publisher = original.Publisher, ProjectUrl = original.ProjectUrl,
+                RedirectUri = original.RedirectUri, Scopes = DesktopScope.GachaDelete, CreatedAt = DateTime.UtcNow,
+            });
+            await database.SaveChangesAsync();
+            await database.Database.MigrateAsync(latest);
+            await database.Database.MigrateAsync();
+            Assert.Equal(registration, await database.DesktopApplicationRequests.Select(item => item.Id).SingleAsync());
             var licenses = await database.Licenses.AsNoTracking().OrderBy(item => item.PrimaryId).ToListAsync();
             Assert.Equal([ReviewStatus.Approved, ReviewStatus.Revoked, ReviewStatus.Revoked, ReviewStatus.Pending], licenses.Select(item => item.Status).ToArray());
             Assert.All(licenses, item =>

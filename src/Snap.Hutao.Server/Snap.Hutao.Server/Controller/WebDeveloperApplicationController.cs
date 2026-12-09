@@ -54,6 +54,16 @@ public sealed class WebDeveloperApplicationController : ControllerBase
         return id.HasValue ? StatusCode(status, new { id }) : StatusCode(status);
     }
 
+    [HttpPost("{clientId:guid}/scope-requests")]
+    [RequestSizeLimit(4096)]
+    [SwaggerOperation(Summary = "申请增加桌面应用权限", Description = "提供原 Client ID、SubmissionId、仅包含新增权限的 Scope 和网页表单令牌。重试使用原 SubmissionId。批准后用户需重新授权。")]
+    public async Task<IActionResult> SubmitScopeChangeAsync(Guid clientId, SubmitDesktopScopeChange request, CancellationToken cancellationToken)
+    {
+        int userId = WebPortalAuthentication.CurrentUser(HttpContext).Id;
+        var (status, id, error) = await applications.SubmitScopeChangeAsync(userId, clientId, request, cancellationToken).ConfigureAwait(false);
+        return error is not null ? StatusCode(status, new { error }) : id.HasValue ? StatusCode(status, new { id }) : StatusCode(status);
+    }
+
     [HttpPost("{clientId:guid}/disable")]
     [SwaggerOperation(Summary = "停用自己创建的桌面应用", Description = "提供 Client ID 和网页表单令牌。需要开发者许可，停用后拒绝后续换码、续期和访问。")]
     public async Task<IActionResult> DisableAsync(Guid clientId, CancellationToken cancellationToken)

@@ -64,38 +64,17 @@ public sealed class DesktopApplicationService
             return (StatusCodes.Status400BadRequest, null, error);
         }
 
-        using var transaction = await database.Database.BeginTransactionAsync(cancellationToken).ConfigureAwait(false);
-        if (await passports.LoadAccountForUpdateAsync(userId).ConfigureAwait(false) is not { IsLicensedDeveloper: true })
+        return await SaveRequestAsync(userId, request.SubmissionId, details, null, cancellationToken).ConfigureAwait(false);
+    }
+
+    internal async Task<(int Status, Guid? Id, string? Error)> SubmitScopeChangeAsync(int userId, Guid clientId, SubmitDesktopScopeChange request, CancellationToken cancellationToken)
+    {
+        if (request.SubmissionId == Guid.Empty || !DesktopProtocol.TryParseScope(request.Scope, out DesktopScope scopes))
         {
-            return (StatusCodes.Status403Forbidden, null, null);
+            return (StatusCodes.Status400BadRequest, null, "invalidRequest");
         }
 
-        DesktopApplicationRequest? prior = await database.DesktopApplicationRequests.AsNoTracking()
-            .SingleOrDefaultAsync(item => item.UserId == userId && item.SubmissionId == request.SubmissionId, cancellationToken).ConfigureAwait(false);
-        if (prior is not null)
-        {
-            bool sameRequest = prior.Name == details.Name && prior.Publisher == details.Publisher && prior.ProjectUrl == details.ProjectUrl
-                && prior.RedirectUri == details.RedirectUri && prior.Scopes == details.Scopes;
-            return sameRequest ? (StatusCodes.Status200OK, prior.Id, null) : (StatusCodes.Status409Conflict, null, null);
-        }
-
-        // Keep the count and insertion under the same owner lock as approval and revocation.
-        int pending = await database.DesktopApplicationRequests
-            .Where(item => item.UserId == userId && item.Status == ReviewStatus.Pending)
-            .Take(MaxPendingRequests).CountAsync(cancellationToken).ConfigureAwait(false);
-        if (pending == MaxPendingRequests)
-        {
-            return (StatusCodes.Status409Conflict, null, "desktopPendingLimit");
-        }
-
-        details.Id = Guid.NewGuid();
-        details.SubmissionId = request.SubmissionId;
-        details.UserId = userId;
-        details.CreatedAt = DateTime.UtcNow;
-        database.DesktopApplicationRequests.Add(details);
-        await database.SaveChangesAsync(cancellationToken).ConfigureAwait(false);
-        await transaction.CommitAsync(cancellationToken).ConfigureAwait(false);
-        return (StatusCodes.Status201Created, details.Id, null);
+        return await SaveRequestAsync(userId, request.SubmissionId, new() { Scopes = scopes }, clientId, cancellationToken).ConfigureAwait(false);
     }
 
     internal async Task<int> ReviewAsync(Guid id, int actorId, ReviewDecision decision, CancellationToken cancellationToken)
@@ -124,10 +103,31 @@ public sealed class DesktopApplicationService
         request.ReviewerId = actorId;
         if (decision.Approve is true)
         {
-            DesktopApplication application = CreateApplication(request);
-            database.DesktopApplications.Add(application);
+            if ((request.TargetClientId.HasValue || request.Scopes.HasFlag(DesktopScope.GachaDelete))
+                && (!DesktopProtocol.TryParseScope(decision.ReviewedScope, out DesktopScope reviewed) || reviewed != request.Scopes))
+            {
+                return StatusCodes.Status409Conflict;
+            }
+
+            if (request.TargetClientId is Guid target)
+            {
+                int updated = await database.DesktopApplications
+                    .Where(app => app.Id == target && app.DisabledAt == null
+                        && database.DesktopApplicationRequests.Any(original => original.UserId == userId && original.ApplicationId == app.Id))
+                    .ExecuteUpdateAsync(setters => setters.SetProperty(app => app.Scopes, app => app.Scopes | request.Scopes), cancellationToken).ConfigureAwait(false);
+                if (updated != 1)
+                {
+                    return StatusCodes.Status409Conflict;
+                }
+            }
+            else
+            {
+                DesktopApplication application = CreateApplication(request);
+                database.DesktopApplications.Add(application);
+                request.Application = application;
+            }
+
             request.Status = ReviewStatus.Approved;
-            request.Application = application;
         }
         else
         {
@@ -175,7 +175,7 @@ public sealed class DesktopApplicationService
             .Select(item => new
             {
                 item.Id, item.UserId, Account = includeAccount ? item.User.UserName : null, item.Name, item.Publisher, item.ProjectUrl,
-                item.RedirectUri, item.Scopes, item.Status, ClientId = item.ApplicationId, item.CreatedAt, item.ReviewedAt, item.ReviewerId,
+                item.RedirectUri, item.Scopes, item.TargetClientId, CurrentScopes = (DesktopScope?)item.Application!.Scopes, item.Status, ClientId = item.ApplicationId, item.CreatedAt, item.ReviewedAt, item.ReviewerId,
                 item.RejectionReason, item.Application!.DisabledAt,
             })
             .ToListAsync(cancellationToken).ConfigureAwait(false);
@@ -189,7 +189,9 @@ public sealed class DesktopApplicationService
             publisher = item.Publisher,
             projectUrl = item.ProjectUrl,
             redirectUri = item.RedirectUri,
-            clientId = item.ClientId,
+            clientId = item.ClientId ?? item.TargetClientId,
+            kind = item.TargetClientId.HasValue ? "scopeChange" : "registration",
+            currentScope = item.CurrentScopes.HasValue ? DesktopProtocol.FormatScope(item.CurrentScopes.Value) : null,
             scope = DesktopProtocol.FormatScope(item.Scopes),
             status = item.DisabledAt.HasValue ? "disabled" : item.Status.ToString().ToLowerInvariant(),
             createdAt = item.CreatedAt,
@@ -239,5 +241,66 @@ public sealed class DesktopApplicationService
             SubjectKey = DesktopProtocol.NewSecret(),
             CreatedAt = DateTime.UtcNow,
         };
+    }
+
+    private async Task<(int Status, Guid? Id, string? Error)> SaveRequestAsync(
+        int userId, Guid submissionId, DesktopApplicationRequest details, Guid? target, CancellationToken cancellationToken)
+    {
+        using var transaction = await database.Database.BeginTransactionAsync(cancellationToken).ConfigureAwait(false);
+        if (await passports.LoadAccountForUpdateAsync(userId).ConfigureAwait(false) is not { IsLicensedDeveloper: true })
+        {
+            return (StatusCodes.Status403Forbidden, null, null);
+        }
+
+        DesktopApplicationRequest? prior = await database.DesktopApplicationRequests.AsNoTracking()
+            .SingleOrDefaultAsync(item => item.UserId == userId && item.SubmissionId == submissionId, cancellationToken).ConfigureAwait(false);
+        if (prior is not null)
+        {
+            bool sameRegistration = prior.Name == details.Name && prior.Publisher == details.Publisher
+                && prior.ProjectUrl == details.ProjectUrl && prior.RedirectUri == details.RedirectUri;
+            bool sameRequest = prior.TargetClientId == target && prior.Scopes == details.Scopes && (target.HasValue || sameRegistration);
+            return sameRequest ? (StatusCodes.Status200OK, prior.Id, null) : (StatusCodes.Status409Conflict, null, null);
+        }
+
+        if (target.HasValue)
+        {
+            DesktopApplication? application = await database.DesktopApplicationRequests
+                .Where(item => item.UserId == userId && item.ApplicationId == target)
+                .Select(item => item.Application).SingleOrDefaultAsync(cancellationToken).ConfigureAwait(false);
+            if (application is null)
+            {
+                return (StatusCodes.Status404NotFound, null, null);
+            }
+
+            if (application.DisabledAt.HasValue || (application.Scopes & details.Scopes) != 0 ||
+                await database.DesktopApplicationRequests.AnyAsync(item => item.TargetClientId == target && item.Status == ReviewStatus.Pending, cancellationToken).ConfigureAwait(false))
+            {
+                return (StatusCodes.Status409Conflict, null, "reviewConflict");
+            }
+
+            details.TargetClientId = target;
+            details.Name = application.Name;
+            details.Publisher = application.Publisher;
+            details.ProjectUrl = application.ProjectUrl;
+            details.RedirectUri = application.RedirectUri;
+        }
+
+        // Keep the count and insertion under the same owner lock as approval and revocation.
+        int pending = await database.DesktopApplicationRequests
+            .Where(item => item.UserId == userId && item.Status == ReviewStatus.Pending)
+            .Take(MaxPendingRequests).CountAsync(cancellationToken).ConfigureAwait(false);
+        if (pending == MaxPendingRequests)
+        {
+            return (StatusCodes.Status409Conflict, null, "desktopPendingLimit");
+        }
+
+        details.Id = Guid.NewGuid();
+        details.SubmissionId = submissionId;
+        details.UserId = userId;
+        details.CreatedAt = DateTime.UtcNow;
+        database.DesktopApplicationRequests.Add(details);
+        await database.SaveChangesAsync(cancellationToken).ConfigureAwait(false);
+        await transaction.CommitAsync(cancellationToken).ConfigureAwait(false);
+        return (StatusCodes.Status201Created, details.Id, null);
     }
 }

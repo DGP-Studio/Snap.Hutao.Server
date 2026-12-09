@@ -6,7 +6,7 @@ import { useTranslations } from 'next-intl';
 import { useEffect, useRef, useState } from 'react';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
-import { desktopConsentPath, loginPath } from '@/i18n/routing';
+import { desktopConsentPath, isDesktopConsentRequest, loginPath } from '@/i18n/routing';
 import { errorKey, PortalError, portalJson, web } from '@/lib/portal';
 import { DesktopPermissions } from './desktop-applications';
 import { ActionProgress, PortalErrorNotice } from './portal-feedback';
@@ -23,7 +23,7 @@ export function DesktopConsentPanel() {
   const t = useTranslations('desktopApps');
   const common = useTranslations('common');
   const request = useSearchParams().get('request') ?? '';
-  const valid = /^[A-Za-z0-9_-]{43}$/.test(request);
+  const valid = isDesktopConsentRequest(request);
   const endpoint = web + '/desktop-authorization/' + request;
   const signIn = loginPath(desktopConsentPath + '?request=' + request);
   const [loaded, setLoaded] = useState<{ request: string; consent: Consent }>();

@@ -20,7 +20,7 @@ if (args.Length is < 3 or > 4 || !Uri.TryCreate(args[0], UriKind.Absolute, out U
     || origin.Scheme != Uri.UriSchemeHttps || origin.AbsolutePath != "/" || origin.Query.Length != 0
     || origin.Fragment.Length != 0 || origin.UserInfo.Length != 0 || !Guid.TryParse(args[1], out Guid applicationId))
 {
-    Console.Error.WriteLine("Usage: DesktopAuthorization https://hutao.example <client-id> sign-in|me|entries|read <uid>|upload <file>");
+    Console.Error.WriteLine("Usage: DesktopAuthorization https://hutao.example <client-id> sign-in [--allow-delete]|me|entries|read <uid>|upload <file>|upload-status|export <uid>|delete <uid>");
     return 1;
 }
 
@@ -40,7 +40,7 @@ try
 {
     // Keep one process from rotating the same stored refresh token while another is using it.
     using FileStream sessionLock = new(sessionPath + ".lock", FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
-    if (args[2] == "sign-in")
+    if (args[2] == "sign-in" && (args.Length == 3 || args[3] == "--allow-delete"))
     {
         StoreSession(await SignInAsync());
         Console.WriteLine("Authorization complete. Try 'me' or 'entries'.");
@@ -58,6 +58,26 @@ try
         case "read" when args.Length == 4:
             await ReadArchiveAsync(args[3]);
             break;
+        case "upload-status":
+            await PrintAsync("gacha/upload-status");
+            break;
+        case "export" when args.Length == 4:
+            using (JsonContent body = JsonContent.Create(new { Uids = new[] { args[3] } }))
+            using (HttpResponseMessage response = await SendAuthorizedAsync(HttpMethod.Post, "gacha/export", body))
+            {
+                response.EnsureSuccessStatusCode();
+                Console.WriteLine(await response.Content.ReadAsStringAsync());
+            }
+
+            break;
+        case "delete" when args.Length == 4 && args[3].Length > 0 && args[3].All(char.IsAsciiDigit):
+            using (HttpResponseMessage response = await SendAuthorizedAsync(HttpMethod.Delete, "gacha/records/" + args[3]))
+            {
+                response.EnsureSuccessStatusCode();
+                Console.WriteLine("No cloud backup remains for the specified UID.");
+            }
+
+            break;
         case "upload" when args.Length == 4:
             using (Stream input = File.OpenRead(args[3]))
             using (StreamContent body = new(input))
@@ -70,7 +90,7 @@ try
 
             break;
         default:
-            Console.Error.WriteLine("Use sign-in, me, entries, read <uid>, or upload <file>.");
+            Console.Error.WriteLine("Specify a supported command and its required arguments.");
             return 1;
     }
 
@@ -126,7 +146,7 @@ async Task<TokenReply> SignInAsync()
         ["response_type"] = "code",
         ["client_id"] = clientId,
         ["redirect_uri"] = redirectUri,
-        ["scope"] = "identity gacha.read gacha.upload",
+        ["scope"] = args.Length == 4 ? "identity gacha.read gacha.upload gacha.delete" : "identity gacha.read gacha.upload",
         ["state"] = state,
         ["code_challenge"] = challenge,
         ["code_challenge_method"] = "S256",

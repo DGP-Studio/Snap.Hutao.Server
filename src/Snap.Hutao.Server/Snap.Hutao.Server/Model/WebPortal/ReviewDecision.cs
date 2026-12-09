@@ -8,6 +8,9 @@ public sealed class ReviewDecision : IValidatableObject
     [Required]
     public bool? Approve { get; init; }
 
+    [StringLength(100)]
+    public string? ReviewedScope { get; init; }
+
     [StringLength(500)]
     public string? Reason { get; init; }
 

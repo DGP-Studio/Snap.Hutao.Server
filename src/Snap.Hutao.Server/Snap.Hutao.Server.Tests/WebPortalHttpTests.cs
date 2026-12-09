@@ -1261,7 +1261,9 @@ public sealed class WebPortalHttpTests
             Assert.True(start.Headers.CacheControl?.NoStore);
             Uri page = new(new Uri("https://localhost"), Assert.IsType<Uri>(start.Headers.Location, exactMatch: false));
             Assert.Equal(page.PathAndQuery, WebPortalRoutes.GetDestination(page.PathAndQuery));
-            return "/api/web/desktop-authorization/" + QueryHelpers.ParseQuery(page.Query)["request"];
+            string handle = QueryHelpers.ParseQuery(page.Query)["request"].ToString();
+            Assert.Equal(scope.Contains("gacha.delete", StringComparison.Ordinal) ? 46 : 43, handle.Length);
+            return "/api/web/desktop-authorization/" + handle;
         }
 
         async Task<string> ApproveAsync(string scope)
@@ -1307,9 +1309,9 @@ public sealed class WebPortalHttpTests
             return await desktop.PostAsync(api + "token", form);
         }
 
-        async Task<HttpResponseMessage> ResourceAsync(string token, string path, object? body = null)
+        async Task<HttpResponseMessage> ResourceAsync(string token, string path, object? body = null, HttpMethod? method = null)
         {
-            using HttpRequestMessage request = new(body is null ? HttpMethod.Get : HttpMethod.Post, path);
+            using HttpRequestMessage request = new(method ?? (body is null ? HttpMethod.Get : HttpMethod.Post), path);
             request.Headers.Authorization = new("Bearer", token);
             request.Content = body is null ? null : JsonContent.Create(body);
             return await desktop.SendAsync(request);
@@ -1373,16 +1375,92 @@ public sealed class WebPortalHttpTests
         Assert.Equal("400", exportedRecord.GachaType);
         Assert.Equal("301", exportedRecord.QueryType);
 
+        string deletePath = api + "gacha/records/" + upload.Uid;
+        using HttpResponseMessage legacyDelete = await ResourceAsync(first.AccessToken, "/GachaLog/Delete?Uid=" + upload.Uid);
+        Assert.Equal((int)ReturnCode.LoginFail, (await legacyDelete.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("retcode").GetInt32());
+        using HttpResponseMessage beforeUpgrade = await user.SendAsync(HttpMethod.Get, AuthorizePath("gacha.delete", redirectUri));
+        Assert.Equal(HttpStatusCode.BadRequest, beforeUpgrade.StatusCode);
+        var expansion = new { SubmissionId = Guid.NewGuid(), Scope = "gacha.delete" };
+        string changePath = developer + "/" + clientId + "/scope-requests";
+        using HttpResponseMessage submittedChange = await admin.WriteAsync(HttpMethod.Post, changePath, expansion);
+        Assert.Equal(HttpStatusCode.Created, submittedChange.StatusCode);
+        string changeId = (await submittedChange.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("id").GetString()!;
+        using HttpResponseMessage retriedChange = await admin.WriteAsync(HttpMethod.Post, changePath, expansion);
+        Assert.Equal(HttpStatusCode.OK, retriedChange.StatusCode);
+        using HttpResponseMessage overlapping = await admin.WriteAsync(HttpMethod.Post, changePath, expansion with { SubmissionId = Guid.NewGuid() });
+        Assert.Equal(HttpStatusCode.Conflict, overlapping.StatusCode);
+        string changeReview = management + "/requests/" + changeId + "/review";
+        using HttpResponseMessage outdatedUi = await admin.WriteAsync(HttpMethod.Post, changeReview, new { Approve = true });
+        Assert.Equal(HttpStatusCode.Conflict, outdatedUi.StatusCode);
+        HttpResponseMessage[] reviews = await Task.WhenAll(
+            admin.WriteAsync(HttpMethod.Post, changeReview, new { Approve = true, ReviewedScope = expansion.Scope }),
+            admin.WriteAsync(HttpMethod.Post, changeReview, new { Approve = true, ReviewedScope = expansion.Scope }));
+        using HttpResponseMessage approvedExpansion = Assert.Single(reviews, response => response.StatusCode == HttpStatusCode.NoContent);
+        using HttpResponseMessage staleExpansion = Assert.Single(reviews, response => response.StatusCode == HttpStatusCode.Conflict);
+        Assert.Equal(2, await environment.Context.DesktopApplications.CountAsync());
+        using HttpResponseMessage oldGrant = await ResourceAsync(first.AccessToken, deletePath, method: HttpMethod.Delete);
+        Assert.Equal(HttpStatusCode.Forbidden, oldGrant.StatusCode);
+
         using HttpResponseMessage rotated = await RefreshAsync(first.RefreshToken);
         rotated.EnsureSuccessStatusCode();
         var refreshed = (await rotated.Content.ReadFromJsonAsync<DesktopTokenResponse>())!;
         Assert.NotEqual(first.RefreshToken, refreshed.RefreshToken);
+        Assert.Equal(allScopes, refreshed.Scope);
+        using HttpResponseMessage oldRefresh = await ResourceAsync(refreshed.AccessToken, deletePath, method: HttpMethod.Delete);
+        Assert.Equal(HttpStatusCode.Forbidden, oldRefresh.StatusCode);
         using HttpResponseMessage refreshedAccount = await ResourceAsync(refreshed.AccessToken, api + "me");
         Assert.Equal(subject.GetProperty("sub").GetString(), (await refreshedAccount.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("sub").GetString());
         using HttpResponseMessage replay = await RefreshAsync(first.RefreshToken);
         Assert.Equal(HttpStatusCode.BadRequest, replay.StatusCode);
         using HttpResponseMessage replayRevoked = await ResourceAsync(refreshed.AccessToken, api + "me");
         Assert.Equal(HttpStatusCode.Unauthorized, replayRevoked.StatusCode);
+
+        using HttpResponseMessage expanded = await ExchangeAsync(await ApproveAsync(allScopes + " gacha.delete"), verifier);
+        expanded.EnsureSuccessStatusCode();
+        var elevated = (await expanded.Content.ReadFromJsonAsync<DesktopTokenResponse>())!;
+        using HttpResponseMessage eligible = await ResourceAsync(elevated.AccessToken, api + "gacha/upload-status");
+        Assert.True((await eligible.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("canUpload").GetBoolean());
+        await environment.Context.Users.Where(candidate => candidate.Id == 2)
+            .ExecuteUpdateAsync(setters => setters.SetProperty(candidate => candidate.GachaLogExpireAt, 0));
+        using HttpResponseMessage expired = await ResourceAsync(elevated.AccessToken, api + "gacha/upload-status");
+        Assert.False((await expired.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("canUpload").GetBoolean());
+        using HttpResponseMessage expiredDelete = await ResourceAsync(elevated.AccessToken, deletePath, method: HttpMethod.Delete);
+        Assert.Equal("gacha_delete_unavailable", (await expiredDelete.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("error").GetString());
+        using HttpResponseMessage file = await ResourceAsync(elevated.AccessToken, api + "gacha/export", new { Uids = new[] { upload.Uid } });
+        file.EnsureSuccessStatusCode();
+        Assert.Equal("attachment", file.Content.Headers.ContentDisposition?.DispositionType);
+        JsonElement entries = (await file.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("hk4e")[0].GetProperty("list");
+        Assert.Equal(2, entries.GetArrayLength());
+        Assert.Contains(entries.EnumerateArray(), item => item.GetProperty("id").GetString() == upload.Items[0].Id);
+        using HttpResponseMessage mixedExport = await ResourceAsync(elevated.AccessToken, api + "gacha/export", new { Uids = new[] { upload.Uid, "100000001" } });
+        Assert.Equal(HttpStatusCode.Forbidden, mixedExport.StatusCode);
+        await environment.Context.Users.Where(candidate => candidate.Id == 2)
+            .ExecuteUpdateAsync(setters => setters.SetProperty(candidate => candidate.GachaLogExpireAt, DateTimeOffset.UtcNow.AddDays(1).ToUnixTimeSeconds()));
+        using HttpResponseMessage otherUid = await ResourceAsync(elevated.AccessToken, api + "gacha/records/100000001", method: HttpMethod.Delete);
+        Assert.Equal(HttpStatusCode.NoContent, otherUid.StatusCode);
+        using HttpResponseMessage invalidUid = await ResourceAsync(elevated.AccessToken, api + "gacha/records/invalid", method: HttpMethod.Delete);
+        Assert.Equal(HttpStatusCode.BadRequest, invalidUid.StatusCode);
+        using HttpResponseMessage deleted = await ResourceAsync(elevated.AccessToken, deletePath, method: HttpMethod.Delete);
+        Assert.Equal(HttpStatusCode.NoContent, deleted.StatusCode);
+        var secondUid = upload with { Uid = "100000004" };
+        using HttpResponseMessage otherBackup = await ResourceAsync(elevated.AccessToken, api + "gacha/records", secondUid);
+        otherBackup.EnsureSuccessStatusCode();
+        // A concurrent batch either survives in full or is removed in full under the account lock.
+        var batch = upload with { Items = new[] { upload.Items[0], upload.Items[0] with { Id = "9007199254740998" } } };
+        var writes = await Task.WhenAll(
+            ResourceAsync(elevated.AccessToken, api + "gacha/records", batch),
+            ResourceAsync(elevated.AccessToken, deletePath, method: HttpMethod.Delete));
+        using HttpResponseMessage racedUpload = writes[0];
+        using HttpResponseMessage racedDelete = writes[1];
+        racedUpload.EnsureSuccessStatusCode();
+        Assert.Equal(HttpStatusCode.NoContent, racedDelete.StatusCode);
+        Assert.Contains(await environment.Context.DesktopGachaItems.CountAsync(item => item.UserId == 2 && item.Uid == upload.Uid), new[] { 0, 2 });
+        using HttpResponseMessage repeated = await ResourceAsync(elevated.AccessToken, deletePath, method: HttpMethod.Delete);
+        Assert.Equal(HttpStatusCode.NoContent, repeated.StatusCode);
+        Assert.False(await environment.Context.GachaItems.AnyAsync(item => item.UserId == 2 && item.Uid == upload.Uid));
+        Assert.False(await environment.Context.DesktopGachaItems.AnyAsync(item => item.UserId == 2 && item.Uid == upload.Uid));
+        Assert.True(await environment.Context.GachaItems.AnyAsync(item => item.UserId == 1 && item.Uid == "100000001"));
+        Assert.True(await environment.Context.DesktopGachaItems.AnyAsync(item => item.UserId == 2 && item.Uid == secondUid.Uid));
 
         using HttpResponseMessage scoped = await ExchangeAsync(await ApproveAsync("identity"), verifier);
         scoped.EnsureSuccessStatusCode();
@@ -1394,6 +1472,8 @@ public sealed class WebPortalHttpTests
         string pending = await ApproveAsync(allScopes);
         using HttpResponseMessage revoked = await user.WriteAsync(HttpMethod.Delete, grants + "/" + clientId);
         Assert.Equal(HttpStatusCode.NoContent, revoked.StatusCode);
+        using HttpResponseMessage revokedDelete = await ResourceAsync(elevated.AccessToken, api + "gacha/records/" + secondUid.Uid, method: HttpMethod.Delete);
+        Assert.Equal(HttpStatusCode.Unauthorized, revokedDelete.StatusCode);
         using HttpResponseMessage revokedAccess = await ResourceAsync(limited.AccessToken, api + "me");
         using HttpResponseMessage revokedRefresh = await RefreshAsync(limited.RefreshToken);
         using HttpResponseMessage revokedCode = await ExchangeAsync(pending, verifier);
@@ -1401,7 +1481,7 @@ public sealed class WebPortalHttpTests
         Assert.Equal(HttpStatusCode.BadRequest, revokedRefresh.StatusCode);
         Assert.Equal(HttpStatusCode.BadRequest, revokedCode.StatusCode);
 
-        using HttpResponseMessage issuedBeforeDisable = await ExchangeAsync(await ApproveAsync("identity"), verifier);
+        using HttpResponseMessage issuedBeforeDisable = await ExchangeAsync(await ApproveAsync("identity gacha.delete"), verifier);
         issuedBeforeDisable.EnsureSuccessStatusCode();
         var disabledCredential = (await issuedBeforeDisable.Content.ReadFromJsonAsync<DesktopTokenResponse>())!;
         using HttpResponseMessage anotherApp = await admin.WriteAsync(HttpMethod.Post, developer, new { SubmissionId = Guid.NewGuid(), Application = registration });
@@ -1428,6 +1508,9 @@ public sealed class WebPortalHttpTests
 
         using HttpResponseMessage disabled = await admin.WriteAsync(HttpMethod.Post, developer + "/" + clientId + "/disable");
         Assert.Equal(HttpStatusCode.NoContent, disabled.StatusCode);
+        using HttpResponseMessage disabledDelete = await ResourceAsync(disabledCredential.AccessToken, api + "gacha/records/" + secondUid.Uid, method: HttpMethod.Delete);
+        Assert.Equal(HttpStatusCode.Unauthorized, disabledDelete.StatusCode);
+        Assert.True(await environment.Context.DesktopGachaItems.AnyAsync(item => item.UserId == 2 && item.Uid == secondUid.Uid));
         using HttpResponseMessage disabledAccess = await ResourceAsync(disabledCredential.AccessToken, api + "me");
         using HttpResponseMessage disabledRefresh = await RefreshAsync(disabledCredential.RefreshToken);
         using HttpResponseMessage disabledStart = await desktop.GetAsync(AuthorizePath("identity", redirectUri));

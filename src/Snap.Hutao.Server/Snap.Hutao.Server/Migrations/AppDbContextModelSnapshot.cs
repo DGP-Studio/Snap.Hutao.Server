@@ -13,7 +13,7 @@ namespace Snap.Hutao.Server.Migrations
     [DbContext(typeof(AppDbContext))]
     partial class AppDbContextModelSnapshot : ModelSnapshot
     {
-        public override string LastMigrationId => "20261207190149_AddDeveloperPlatform";
+        public override string LastMigrationId => "20261209000000_AddDesktopScopeRequests";
 
         protected override void BuildModel(ModelBuilder modelBuilder)
         {
@@ -650,6 +650,9 @@ namespace Snap.Hutao.Server.Migrations
                         .HasColumnType("int");
 
                     b.Property<Guid>("SubmissionId")
+                        .HasColumnType("char(36)");
+
+                    b.Property<Guid?>("TargetClientId")
                         .HasColumnType("char(36)");
 
                     b.Property<int>("UserId")

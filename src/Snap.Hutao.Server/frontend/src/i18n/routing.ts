@@ -18,6 +18,10 @@ export const accountPaths = {
 
 export const desktopConsentPath = '/desktop-authorize/';
 
+export function isDesktopConsentRequest(value: string) {
+  return /^(?:v2_)?[A-Za-z0-9_-]{43}$/.test(value);
+}
+
 export function localPath(page = '') {
   return page ? '/' + page.replace(/^\/+/, '') : '/';
 }
@@ -25,7 +29,7 @@ export function localPath(page = '') {
 export function accountDestination(value?: string | null) {
   const destination = value?.replace(/^\/(?:zh-CN|en)(?=\/|$)/i, '') ?? null;
   const consent = desktopConsentPath + '?request=';
-  if (destination?.startsWith(consent) && /^[A-Za-z0-9_-]{43}$/.test(destination.slice(consent.length))) return destination;
+  if (destination?.startsWith(consent) && isDesktopConsentRequest(destination.slice(consent.length))) return destination;
   return Object.values(accountPaths).map((page) => localPath(page))
     .find((path) => path === destination) ?? localPath(accountPaths.overview);
 }

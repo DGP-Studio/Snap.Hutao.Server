@@ -23,10 +23,11 @@ const permissions = [
   ['identity', 'identity'],
   ['gacha.read', 'gachaRead'],
   ['gacha.upload', 'gachaUpload'],
+  ['gacha.delete', 'gachaDelete'],
 ] as const;
 
 type Grant = { clientId: string; name: string; publisher: string; scope: string };
-type AppDetails = Omit<Grant, 'clientId'> & { projectUrl: string; redirectUri: string; clientId?: string | null; owner?: string | null };
+type AppDetails = Omit<Grant, 'clientId'> & { projectUrl: string; redirectUri: string; clientId?: string | null; kind?: string; currentScope?: string; owner?: string | null };
 type App = AppDetails & { clientId: string; disabledAt?: string | null };
 type ApplicationRequest = AppDetails & {
   id: string; account?: string | null;
@@ -168,7 +169,7 @@ export function DesktopApplicationAdminPanel() {
       restoreFocus={() => (focusTarget.current?.isConnected ? focusTarget.current : registeredHeading.current)?.focus()}
       onSuccess={() => { focusTarget.current = registeredHeading.current; setSelected(undefined); registered.reload(); requests.reload(); }} />}
     {decision && <ReviewDecisionDialog path={maintenancePath + '/requests/' + decision.request.id + '/review'}
-      name={decision.request.name} approve={decision.approve} onClose={() => setDecision(undefined)} onReviewed={reviewed}
+      name={decision.request.name} reviewedScope={decision.request.scope} approve={decision.approve} onClose={() => setDecision(undefined)} onReviewed={reviewed}
       restoreFocus={() => (focusTarget.current?.isConnected ? focusTarget.current : reviewHeading.current)?.focus()} />}
   </>;
 }
@@ -177,7 +178,7 @@ export function DeveloperApplications() {
   const t = useTranslations('desktopApps');
   const common = useTranslations('common');
   const { data: items, error, loading, reload } = useApplicationQuery<ApplicationRequest[]>(developerPath, true);
-  const expandForm = items ? !items.some((app) => app.status === 'approved' && app.clientId) : Boolean(error);
+  const expandForm = items ? !items.some((app) => app.kind !== 'scopeChange' && app.status === 'approved' && app.clientId) : Boolean(error);
   const [selected, setSelected] = useState<Grant>();
   const heading = useRef<HTMLHeadingElement>(null);
   const focusTarget = useRef<HTMLElement>(null);
@@ -198,8 +199,10 @@ export function DeveloperApplications() {
         {items?.map((app) => {
           const clientId = app.clientId;
           return <ApplicationCard key={app.id} app={app} status={app.status} reason={app.rejectionReason}>
-            {app.status === 'approved' && clientId && <>
-              <DesktopIntegrationGuide name={app.name} clientId={clientId} redirectUri={app.redirectUri} scope={app.scope} />
+            {app.status === 'approved' && app.kind !== 'scopeChange' && clientId && <>
+              <DesktopIntegrationGuide name={app.name} clientId={clientId} redirectUri={app.redirectUri} scope={app.currentScope ?? app.scope} />
+              {!items.some((r) => r.kind === 'scopeChange' && r.clientId === clientId && r.status === 'pending') &&
+                <ScopeChangeForm clientId={clientId} currentScope={app.currentScope ?? app.scope} onSaved={reload} />}
               <Button variant="outline" size="sm" onClick={(event) => {
                 focusTarget.current = event.currentTarget;
                 setSelected({ ...app, clientId });
@@ -215,6 +218,46 @@ export function DeveloperApplications() {
   </>;
 }
 
+function ScopeChangeForm({ clientId, currentScope, onSaved }: { clientId: string; currentScope: string; onSaved: () => void }) {
+  const t = useTranslations('desktopApps');
+  const [pending, setPending] = useState(false);
+  const [error, setError] = useState<string>();
+  const submission = useRef<{ scope: string; id: string }>(null);
+  const available = permissions.filter(([value]) => !currentScope.split(' ').includes(value));
+  if (!available.length) return null;
+
+  async function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const scope = new FormData(event.currentTarget).getAll('scope').join(' ');
+    if (!scope) { setError('invalidRequest'); return; }
+    if (submission.current?.scope !== scope) submission.current = { scope, id: crypto.randomUUID() };
+    setPending(true);
+    setError(undefined);
+    try {
+      await portalJson(developerPath + '/' + clientId + '/scope-requests', 'POST', { SubmissionId: submission.current.id, Scope: scope });
+      onSaved();
+    } catch (failure) {
+      setError(errorKey(failure));
+    } finally {
+      setPending(false);
+    }
+  }
+
+  return <details className="rounded-md border px-3 py-2 text-sm">
+    <summary className="cursor-pointer font-medium">{t('scopeChange')}</summary>
+    <form onSubmit={submit} className="mt-3 space-y-3">
+      <fieldset disabled={pending} className="space-y-2">
+        <legend className="sr-only">{t('permissions')}</legend>
+        {available.map(([value, label]) => <label key={value} className="flex items-start gap-2">
+          <input name="scope" type="checkbox" value={value} />{t(label)}
+        </label>)}
+      </fieldset>
+      <PortalErrorNotice code={error} persistent />
+      <Button size="sm" disabled={pending}>{t('request')}</Button>
+    </form>
+  </details>;
+}
+
 function ApplicationCard({ app, status, reason, children }: {
   app: AppDetails; status?: ApplicationRequest['status']; reason?: string | null; children?: React.ReactNode;
 }) {
@@ -225,6 +268,7 @@ function ApplicationCard({ app, status, reason, children }: {
     <div className="min-w-0 space-y-2">
       <div className="flex flex-wrap items-center gap-2">
         <h3 className="break-words font-semibold">{app.name}</h3>
+        {app.kind === 'scopeChange' && <Badge>{t('scopeChange')}</Badge>}
         {status && <Badge variant="secondary">{status === 'disabled' ? t('disabled') : review(status)}</Badge>}
       </div>
       <p className="break-words text-sm text-muted-foreground">{app.publisher}</p>
@@ -235,7 +279,7 @@ function ApplicationCard({ app, status, reason, children }: {
         <div><dt className="inline font-medium">{t('projectUrl')} </dt><dd className="inline break-all">{app.projectUrl}</dd></div>
         {reason && <div><dt className="inline font-medium">{review('reason')} </dt><dd className="inline whitespace-pre-wrap break-words">{reason}</dd></div>}
       </dl>
-      <DesktopPermissions scope={app.scope} />
+      <DesktopPermissions scope={app.currentScope ?? app.scope} />
     </div>
     <div className="flex flex-wrap gap-2 empty:hidden">{children}</div>
   </article>;
