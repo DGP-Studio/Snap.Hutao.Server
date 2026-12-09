@@ -13,7 +13,7 @@ namespace Snap.Hutao.Server.Migrations
     [DbContext(typeof(AppDbContext))]
     partial class AppDbContextModelSnapshot : ModelSnapshot
     {
-        public override string LastMigrationId => "20261209000000_AddDesktopScopeRequests";
+        public override string LastMigrationId => "20261210000000_AddWebGithubSettings";
 
         protected override void BuildModel(ModelBuilder modelBuilder)
         {
@@ -1402,6 +1402,30 @@ namespace Snap.Hutao.Server.Migrations
                     b.HasKey("Id");
 
                     b.ToTable("turnstile_settings");
+
+                    b.HasData(
+                        new
+                        {
+                            Id = 1,
+                            Revision = new Guid("00000000-0000-0000-0000-000000000000")
+                        });
+                });
+
+            modelBuilder.Entity("Snap.Hutao.Server.Model.Entity.WebGithubSettings", b =>
+                {
+                    b.Property<int>("Id")
+                        .HasColumnType("int");
+
+                    b.Property<bool?>("Enabled")
+                        .HasColumnType("tinyint(1)");
+
+                    b.Property<Guid>("Revision")
+                        .IsConcurrencyToken()
+                        .HasColumnType("char(36)");
+
+                    b.HasKey("Id");
+
+                    b.ToTable("web_github_settings");
 
                     b.HasData(
                         new

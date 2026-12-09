@@ -52,27 +52,16 @@ public sealed class PassportService
             return new(false, "邮箱已被注册", ServerKeys.ServerPassportServiceEmailHasRegistered);
         }
 
-        HutaoUser newUser = new() { UserName = passport.UserName, Email = passport.UserName, EmailConfirmed = true };
-        IdentityResult result = await userManager.CreateAsync(newUser, passport.Password).ConfigureAwait(false);
-
-        if (!result.Succeeded)
+        var (newUser, firstRegistration, result) = await CreateAccountAsync(passport.UserName, passport.Password, null).ConfigureAwait(false);
+        if (newUser is null)
         {
-            StringBuilder messageBuilder = new();
-
-            foreach (IdentityError error in result.Errors)
-            {
-                messageBuilder.AppendLine($"[{error.Code}]: {error.Description}");
-            }
-
-            return new(false, $"注册失败:{messageBuilder}", ServerKeys.ServerPassportServiceInternalException);
+            string errors = string.Join(Environment.NewLine, result.Errors.Select(error => $"[{error.Code}]: {error.Description}"));
+            return new(false, $"注册失败:{errors}", ServerKeys.ServerPassportServiceInternalException);
         }
 
         TokenResponse tokenResponse = await CreateTokenResponseAsync(newUser, deviceInfo).ConfigureAwait(false);
-
-        if (await IsFirstRegistrationAsync(passport.UserName).ConfigureAwait(false))
+        if (firstRegistration)
         {
-            await RecordFirstRegistrationAsync(newUser, passport.UserName).ConfigureAwait(false);
-            await userManager.UpdateAsync(newUser).ConfigureAwait(false);
             return new(true, "注册成功，首次注册获赠 3 天胡桃云权限", ServerKeys.ServerPassportRegisterSucceedFirstTime, tokenResponse);
         }
 
@@ -347,30 +336,37 @@ public sealed class PassportService
         return userManager.UpdateAsync(user);
     }
 
-    internal async Task<bool> RegisterGithubAsync(string email, OAuthBindIdentity binding)
+    internal async Task<(HutaoUser? User, bool FirstRegistration, IdentityResult Result)> CreateAccountAsync(string email, string? password, OAuthBindIdentity? binding)
     {
         using var transaction = await appDbContext.Database.BeginTransactionAsync().ConfigureAwait(false);
         HutaoUser user = new() { UserName = email, Email = email, EmailConfirmed = true };
-        IdentityResult result = await userManager.CreateAsync(user).ConfigureAwait(false);
+        IdentityResult result = password is null
+            ? await userManager.CreateAsync(user).ConfigureAwait(false)
+            : await userManager.CreateAsync(user, password).ConfigureAwait(false);
         if (!result.Succeeded)
         {
-            return false;
+            return (null, false, result);
         }
 
-        if (await IsFirstRegistrationAsync(email).ConfigureAwait(false))
+        bool first = await IsFirstRegistrationAsync(email).ConfigureAwait(false);
+        if (first)
         {
             await RecordFirstRegistrationAsync(user, email).ConfigureAwait(false);
             result = await userManager.UpdateAsync(user).ConfigureAwait(false);
             if (!result.Succeeded)
             {
-                return false;
+                return (null, false, result);
             }
         }
 
-        binding.UserId = user.Id;
-        await appDbContext.OAuthBindIdentities.AddAndSaveAsync(binding).ConfigureAwait(false);
+        if (binding is not null)
+        {
+            binding.UserId = user.Id;
+            await appDbContext.OAuthBindIdentities.AddAndSaveAsync(binding).ConfigureAwait(false);
+        }
+
         await transaction.CommitAsync().ConfigureAwait(false);
-        return true;
+        return (user, first, result);
     }
 
     private static void MarkEmailVerified(HutaoUser user, string email)

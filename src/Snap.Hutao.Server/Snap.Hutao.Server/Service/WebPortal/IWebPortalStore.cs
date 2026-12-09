@@ -19,5 +19,7 @@ public interface IWebPortalStore
 
     Task StoreGithubChallengeAsync(string state, string browserSecret, WebGithubChallenge challenge);
 
+    Task<WebGithubChallenge?> ReadGithubChallengeAsync(string state, string browserSecret);
+
     Task<WebGithubChallenge?> ConsumeGithubChallengeAsync(string state, string browserSecret);
 }

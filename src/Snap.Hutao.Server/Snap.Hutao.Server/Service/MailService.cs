@@ -87,6 +87,8 @@ public sealed class MailService : IGachaExportMailer, IAccountRecoveryMailer, IW
             (WebAccountCodePurpose.ChangeEmailNew, false) => "Change your Snap Hutao Passport email · Verify your new address",
             (WebAccountCodePurpose.SetPassword, true) => "设置胡桃通行证密码",
             (WebAccountCodePurpose.SetPassword, false) => "Set your Snap Hutao Passport password",
+            (WebAccountCodePurpose.Register, true) => "注册胡桃通行证",
+            (WebAccountCodePurpose.Register, false) => "Create your Snap Hutao Passport",
             (_, true) => "找回胡桃通行证密码",
             _ => "Reset your Snap Hutao Passport password",
         };

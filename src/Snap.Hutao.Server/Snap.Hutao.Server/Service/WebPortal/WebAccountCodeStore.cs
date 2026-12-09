@@ -140,7 +140,13 @@ public sealed class WebAccountCodeStore
 
     private string RatePrefix(WebAccountCodePurpose purpose)
     {
-        return prefix + (purpose == WebAccountCodePurpose.ResetPassword ? "recovery:" : "profile:");
+        string category = purpose switch
+        {
+            WebAccountCodePurpose.ResetPassword => "recovery:",
+            WebAccountCodePurpose.Register => "register:",
+            _ => "profile:",
+        };
+        return prefix + category;
     }
 
     private string ActiveKey(string scope)

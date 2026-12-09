@@ -85,7 +85,7 @@ public sealed class WebAccountProfileController : ControllerBase
     [SwaggerOperation(Summary = "申请找回密码验证码", Description = "提交 Email 和网页表单令牌。开启人机验证时提交 TurnstileToken，action 为 web_password_reset。")]
     public async Task<IActionResult> SendResetCodeAsync([FromBody] WebAccountCodeRequest request)
     {
-        return Reply(await profiles.SendResetCodeAsync(HttpContext, request).ConfigureAwait(false));
+        return Reply(await profiles.SendAnonymousCodeAsync(HttpContext, request, WebAccountCodePurpose.ResetPassword).ConfigureAwait(false));
     }
 
     [AllowAnonymous]
@@ -94,6 +94,22 @@ public sealed class WebAccountProfileController : ControllerBase
     public async Task<IActionResult> ResetPasswordAsync([FromBody] WebPasswordChange request)
     {
         return Reply(await profiles.ResetPasswordAsync(HttpContext, request).ConfigureAwait(false));
+    }
+
+    [AllowAnonymous]
+    [HttpPost("auth/register/code")]
+    [SwaggerOperation(Summary = "申请网页注册验证码", Description = "提交 Email、Locale 和网页表单令牌。开启人机验证时提交 web_register 的 TurnstileToken。")]
+    public async Task<IActionResult> SendRegistrationCodeAsync([FromBody] WebAccountCodeRequest request)
+    {
+        return Reply(await profiles.SendAnonymousCodeAsync(HttpContext, request, WebAccountCodePurpose.Register).ConfigureAwait(false));
+    }
+
+    [AllowAnonymous]
+    [HttpPost("auth/register/password")]
+    [SwaggerOperation(Summary = "使用邮箱密码注册", Description = "提交 Email、Password、Verification 和网页表单令牌。成功后保留会话 Cookie 并重新获取表单令牌。")]
+    public async Task<IActionResult> RegisterPasswordAsync([FromBody] WebPasswordRegistration request)
+    {
+        return Reply(await profiles.RegisterPasswordAsync(HttpContext, request).ConfigureAwait(false));
     }
 
     private HutaoUser CurrentUser()

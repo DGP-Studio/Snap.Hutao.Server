@@ -57,7 +57,7 @@ public sealed class WebAccountProfileService
         return db.TryRemoveOAuthBindingAsync(user.Id, OAuthProviderKind.Github, bindingId, cancellationToken);
     }
 
-    internal async Task<WebAccountResult> SendResetCodeAsync(HttpContext context, WebAccountCodeRequest request)
+    internal async Task<WebAccountResult> SendAnonymousCodeAsync(HttpContext context, WebAccountCodeRequest request, WebAccountCodePurpose purpose)
     {
         if (string.IsNullOrEmpty(request.Email))
         {
@@ -65,20 +65,53 @@ public sealed class WebAccountProfileService
         }
 
         string ip = GetClientIp(context);
-        if (await codes.IsRequestRateLimitedAsync(WebAccountCodePurpose.ResetPassword, ip).ConfigureAwait(false))
+        if (await codes.IsRequestRateLimitedAsync(purpose, ip).ConfigureAwait(false))
         {
             return RateLimited();
         }
 
-        if (!await turnstile.VerifyAsync(request.TurnstileToken, TurnstileService.PasswordResetAction, context.RequestAborted).ConfigureAwait(false))
+        if (!await turnstile.VerifyAsync(request.TurnstileToken, purpose == WebAccountCodePurpose.Register ? TurnstileService.RegisterAction : TurnstileService.PasswordResetAction, context.RequestAborted).ConfigureAwait(false))
         {
             return new() { Status = StatusCodes.Status400BadRequest, Error = "captchaFailed" };
         }
 
         string normalizedEmail = users.NormalizeName(request.Email);
         HutaoUser? user = await FindByEmailAsync(normalizedEmail).ConfigureAwait(false);
-        return await SendAsync(WebAccountCodePurpose.ResetPassword, normalizedEmail, user?.UserName,
-            Scope(WebAccountCodePurpose.ResetPassword, user, normalizedEmail), ip, request.Locale).ConfigureAwait(false);
+        string? address = purpose == WebAccountCodePurpose.Register ? (user is null ? request.Email : null) : user?.UserName;
+        return await SendAsync(purpose, normalizedEmail, address,
+            Scope(purpose, user, normalizedEmail), ip, request.Locale).ConfigureAwait(false);
+    }
+
+    internal Task<WebAccountResult?> VerifyRegistrationAsync(HttpContext context, string email, WebEmailCode verification)
+    {
+        const WebAccountCodePurpose purpose = WebAccountCodePurpose.Register;
+        return ConsumeAsync(context, purpose, (verification, Scope(purpose, null, users.NormalizeName(email))));
+    }
+
+    internal async Task<WebAccountResult> RegisterPasswordAsync(HttpContext context, WebPasswordRegistration request)
+    {
+        if (await VerifyRegistrationAsync(context, request.Email, request.Verification).ConfigureAwait(false) is { } error)
+        {
+            return error;
+        }
+
+        try
+        {
+            var result = await passports.CreateAccountAsync(request.Email, request.Password, null).ConfigureAwait(false);
+            if (result.User is null)
+            {
+                return result.Result.Errors.Any(error => error.Code.StartsWith("Password", StringComparison.Ordinal))
+                    ? new() { Status = StatusCodes.Status400BadRequest, Error = "invalidNewPassword" }
+                    : EmailUnavailable();
+            }
+
+            await WebPortalAuthentication.SignInAsync(context, result.User).ConfigureAwait(false);
+            return new();
+        }
+        catch (DbUpdateException exception) when (exception.InnerException is MySqlException { Number: 1062 })
+        {
+            return EmailUnavailable();
+        }
     }
 
     internal async Task<WebAccountResult> SendProfileCodeAsync(HttpContext context, HutaoUser user, WebAccountCodeRequest request)

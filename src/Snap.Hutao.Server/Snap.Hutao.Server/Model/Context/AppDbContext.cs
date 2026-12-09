@@ -30,6 +30,8 @@ public sealed class AppDbContext : IdentityDbContext<HutaoUser, IdentityRole<int
 
     public DbSet<ClientUserAgentPolicy> ClientUserAgentPolicies { get; set; } = default!;
 
+    public DbSet<WebGithubSettings> WebGithubSettings { get; set; } = default!;
+
     public DbSet<TurnstileSettings> TurnstileConfigurations { get; set; } = default!;
 
     public DbSet<LicenseApplicationRecord> Licenses { get; set; } = default!;
@@ -158,6 +160,8 @@ public sealed class AppDbContext : IdentityDbContext<HutaoUser, IdentityRole<int
             EnabledEndpointsJson = ClientUserAgentPolicy.InitialBackupEndpoints,
             Revision = ClientUserAgentPolicy.InitialRevision,
         });
+
+        modelBuilder.Entity<WebGithubSettings>().HasData(new WebGithubSettings { Id = 1, Revision = Guid.Empty });
 
         modelBuilder.Entity<TurnstileSettings>().HasData(new TurnstileSettings
         {

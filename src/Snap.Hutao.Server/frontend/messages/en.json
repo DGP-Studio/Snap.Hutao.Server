@@ -29,6 +29,13 @@
     "licenseDetail": "For maintainers of open-source Genshin Impact projects.",
     "apply": "Apply for a license"
   },
+  "registration": {
+    "title": "Create a Snap Hutao Passport",
+    "sent": "If this email is available for registration, you’ll receive a verification code.",
+    "continueGithub": "Continue to GitHub",
+    "submit": "Create account and sign in",
+    "signIn": "Already have a Passport? Sign in"
+  },
   "login": {
     "title": "Sign in to Hutao Cloud",
     "email": "Email",
@@ -114,7 +121,8 @@
     "turnstile": "Turnstile verification",
     "adminTools": "Maintainer tools",
     "licenseStatus": "Developer license",
-    "developerLicenses": "Developer license reviews"
+    "developerLicenses": "Developer license reviews",
+    "settings": "System settings"
   },
   "desktopApps": {
     "identity": "Identify your Hutao Passport",
@@ -491,7 +499,7 @@
     "invalidRule": "Check the client name and SemVer conditions.",
     "oauthCancelled": "GitHub authorization was cancelled. You can start again.",
     "oauthExpired": "GitHub authorization expired. Start again.",
-    "oauthFailed": "GitHub sign-in failed. Check that your GitHub account is linked to a Snap Hutao Passport.",
+    "oauthFailed": "GitHub sign-in did not finish. Try again or sign in with your Passport.",
     "exportDisabled": "Web wish history is currently unavailable.",
     "exportOwnership": "Some UIDs are no longer available. Refresh the list and select again.",
     "exportInvalidData": "Some wish records cannot be converted. Contact a maintainer.",
@@ -515,7 +523,11 @@
     "licenseDeclarationsRequired": "Confirm all three project declarations.",
     "desktopInvalidRedirect": "Enter an HTTP loopback URL on 127.0.0.1 or [::1], or a URL using your app’s own scheme. Callback URLs cannot include a query string or fragment.",
     "desktopPendingLimit": "You have five applications under review. Wait for one decision before submitting another.",
-    "reviewConflict": "This application’s status has changed. Check the refreshed list."
+    "reviewConflict": "This application’s status has changed. Check the refreshed list.",
+    "emailRequired": "Set a verified primary email on GitHub, or sign in to your Passport and link GitHub in your profile.",
+    "signInToLink": "Sign in using your existing sign-in method and manage GitHub in your profile.",
+    "registrationClosed": "Creating Passports with GitHub is currently disabled. You can register with an email and password.",
+    "githubNotConfigured": "Configure the GitHub OAuth client ID and secret in the deployment to enable registration."
   },
   "turnstileSettings": {
     "title": "Turnstile verification",
@@ -549,5 +561,18 @@
     "emptyProcessed": "No applications have been reviewed yet.",
     "previous": "Previous page",
     "next": "Next page"
+  },
+  "sso": {
+    "save": "Save GitHub settings",
+    "saved": "GitHub settings saved.",
+    "settings": "System settings",
+    "githubSettings": "GitHub sign-in and registration",
+    "allowCreate": "Allow GitHub to create new Passports on the web",
+    "scope": "Turning this off still allows sign-in and password-confirmed linking to existing Passports.",
+    "notConfigured": "Configure the GitHub OAuth client ID and secret in the deployment to enable registration.",
+    "linkTitle": "Link your GitHub account",
+    "linkDetail": "A Passport already uses {email}. Enter its password to link GitHub account {github}.",
+    "confirm": "Verify password and link",
+    "back": "Return to sign-in"
   }
 }

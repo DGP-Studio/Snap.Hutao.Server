@@ -15,6 +15,8 @@ namespace Snap.Hutao.Server.Service.WebPortal;
 public sealed class WebPortalSignIn
 {
     private const string GithubStatePrefix = "web.";
+    private const string LinkCookie = "__Host-HutaoGithubLink";
+    private const string LinkState = "password-link";
     private const string GithubBindingPrefix = GithubStatePrefix + "bind.";
     private const string GithubCookie = "__Host-HutaoGithub";
     private const string ProfilePath = "/account/profile/";
@@ -121,7 +123,23 @@ public sealed class WebPortalSignIn
         HutaoUser? user;
         try
         {
-            user = await github.AuthenticateWebAsync(code, flow.Verifier).ConfigureAwait(false);
+            var result = await github.AuthenticateWebAsync(code, flow.Verifier).ConfigureAwait(false);
+            if (result.Link is { } link)
+            {
+                string secret = RandomSecret();
+                await store.StoreGithubChallengeAsync(LinkState, secret, new() { Destination = flow.Destination, PasswordLink = link }).ConfigureAwait(false);
+                CookieOptions cookie = GithubCookieOptions();
+                cookie.MaxAge = TimeSpan.FromMinutes(10);
+                context.Response.Cookies.Append(LinkCookie, secret, cookie);
+                return QueryHelpers.AddQueryString("/github-link/", "returnTo", flow.Destination);
+            }
+
+            if (result.Error is { } failure)
+            {
+                return QueryHelpers.AddQueryString(failurePage, "oauth", failure);
+            }
+
+            user = result.User;
         }
         catch (Exception exception) when (exception is HttpRequestException or JsonException or TaskCanceledException)
         {
@@ -135,6 +153,50 @@ public sealed class WebPortalSignIn
 
         await WebPortalAuthentication.SignInAsync(context, user).ConfigureAwait(false);
         return flow.Destination;
+    }
+
+    internal async Task<WebGithubPasswordLink?> ReadPasswordLinkAsync(HttpContext context)
+    {
+        return context.Request.Cookies[LinkCookie] is { Length: 43 } secret
+            ? (await store.ReadGithubChallengeAsync(LinkState, secret).ConfigureAwait(false))?.PasswordLink
+            : null;
+    }
+
+    internal async Task<(string? Url, int Status, string? Error)> ConfirmPasswordLinkAsync(HttpContext context, Model.WebPortal.WebGithubLinkConfirmation request)
+    {
+        if (context.Request.Cookies[LinkCookie] is not { Length: 43 } secret
+            || await ReadPasswordLinkAsync(context).ConfigureAwait(false) is not { } link || link.RequestId != request.RequestId)
+        {
+            return (null, 410, "oauthExpired");
+        }
+
+        if (await store.IsIpRateLimitedAsync(GetClientIp(context), github: false).ConfigureAwait(false)
+            || await store.IsAccountRateLimitedAsync(users.NormalizeName(link.Email)).ConfigureAwait(false))
+        {
+            return (null, 429, "rateLimited");
+        }
+
+        if (!await turnstile.VerifyAsync(request.TurnstileToken, TurnstileService.LoginAction, context.RequestAborted).ConfigureAwait(false))
+        {
+            return (null, 400, "captchaFailed");
+        }
+
+        HutaoUser? account = await users.FindByNameAsync(link.Email).ConfigureAwait(false);
+        if (account?.Id != link.Identity.UserId || account.PasswordHash is null || !await users.CheckPasswordAsync(account, request.Password).ConfigureAwait(false))
+        {
+            return (null, 401, "invalidLogin");
+        }
+
+        var flow = await store.ConsumeGithubChallengeAsync(LinkState, secret).ConfigureAwait(false);
+        context.Response.Cookies.Delete(LinkCookie, GithubCookieOptions());
+        if (flow?.PasswordLink is not { } confirmed || confirmed.RequestId != request.RequestId
+            || await services.GetRequiredService<GithubService>().CompletePasswordLinkAsync(confirmed).ConfigureAwait(false) is not { } user)
+        {
+            return (null, 410, "oauthExpired");
+        }
+
+        await WebPortalAuthentication.SignInAsync(context, user).ConfigureAwait(false);
+        return (flow.Destination, 200, null);
     }
 
     private static string RandomSecret()
@@ -185,7 +247,7 @@ public sealed class WebPortalSignIn
         context.Response.Cookies.Append(GithubCookie, browserSecret, cookie);
         string challenge = WebEncoders.Base64UrlEncode(SHA256.HashData(Encoding.ASCII.GetBytes(verifier)));
         GithubService github = services.GetRequiredService<GithubService>();
-        return (StatusCodes.Status200OK, await github.RequestAuthUrlAsync(state, challenge, register: false).ConfigureAwait(false));
+        return (StatusCodes.Status200OK, await github.RequestAuthUrlAsync(state, challenge, register: bindingSession is null).ConfigureAwait(false));
     }
 
     private async Task<string> CompleteGithubBindingAsync(HttpContext context, WebGithubChallenge flow, string? code, string? error)

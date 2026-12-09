@@ -37,10 +37,24 @@ public sealed class RedisWebPortalTests
 
         string state = Guid.NewGuid().ToString("N");
         string browser = Guid.NewGuid().ToString("N");
-        await first.StoreGithubChallengeAsync(state, browser, new() { Verifier = "fixture", Destination = "/account/" });
+        await first.StoreGithubChallengeAsync(state, browser, new()
+        {
+            Destination = "/account/",
+            PasswordLink = new()
+            {
+                Email = "fixture@example.com",
+                RequestId = "fixture-request",
+                CredentialVersion = "fixture-version",
+                Identity = new() { UserId = 1, ProviderId = "fixture-node", DisplayName = "fixture", RefreshToken = string.Empty },
+            },
+        });
+        Assert.Null(await second.ReadGithubChallengeAsync(state, "wrong-browser"));
+        var pending = await second.ReadGithubChallengeAsync(state, browser);
+        Assert.Equal("fixture-node", pending?.PasswordLink?.Identity.ProviderId);
         Assert.Null(await second.ConsumeGithubChallengeAsync(state, "wrong-browser"));
         WebGithubChallenge?[] results = await Task.WhenAll(
             first.ConsumeGithubChallengeAsync(state, browser), second.ConsumeGithubChallengeAsync(state, browser));
         Assert.Equal("/account/", Assert.Single(results.OfType<WebGithubChallenge>()).Destination);
+        Assert.Null(await first.ReadGithubChallengeAsync(state, browser));
     }
 }

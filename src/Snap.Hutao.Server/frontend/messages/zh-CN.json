@@ -29,6 +29,13 @@
     "licenseDetail": "面向维护原神开源项目的开发者。",
     "apply": "申请开发者许可"
   },
+  "registration": {
+    "title": "注册胡桃通行证",
+    "sent": "如果此邮箱可用于注册，你将收到一封含验证码的邮件。",
+    "continueGithub": "继续前往 GitHub",
+    "submit": "注册并登录",
+    "signIn": "已有通行证？登录"
+  },
   "login": {
     "title": "登录胡桃云",
     "email": "邮箱",
@@ -114,7 +121,8 @@
     "turnstile": "Turnstile 验证",
     "adminTools": "维护者工具",
     "licenseStatus": "开发者许可",
-    "developerLicenses": "开发者许可审批"
+    "developerLicenses": "开发者许可审批",
+    "settings": "系统设置"
   },
   "desktopApps": {
     "identity": "识别你的胡桃通行证",
@@ -491,7 +499,7 @@
     "invalidRule": "请检查客户端名称和 SemVer 版本条件。",
     "oauthCancelled": "GitHub 授权已取消，可以重新发起登录。",
     "oauthExpired": "GitHub 授权已过期，请重新发起。",
-    "oauthFailed": "无法通过 GitHub 登录。请确认该 GitHub 账号已与胡桃通行证绑定。",
+    "oauthFailed": "GitHub 登录未完成，请重试或使用通行证登录。",
     "exportDisabled": "网页祈愿记录当前未开放。",
     "exportOwnership": "部分 UID 已不可用，请刷新列表后重新选择。",
     "exportInvalidData": "记录包含无法转换的数据，请联系维护者。",
@@ -515,7 +523,11 @@
     "licenseDeclarationsRequired": "请确认全部三项项目声明。",
     "desktopInvalidRedirect": "请填写 127.0.0.1 或 [::1] 的 HTTP 环回地址，或使用应用自己的协议。回调地址不能带查询参数或片段。",
     "desktopPendingLimit": "你已有五份应用申请待审核。请等待其中一份审核完成后再提交。",
-    "reviewConflict": "此申请的状态已改变。请查看更新后的列表。"
+    "reviewConflict": "此申请的状态已改变。请查看更新后的列表。",
+    "emailRequired": "请在 GitHub 设置可收信且已验证的主邮箱，或使用通行证登录后绑定。",
+    "signInToLink": "请先使用已有登录方式登录，在个人中心管理 GitHub 绑定。",
+    "registrationClosed": "当前未开放 GitHub 网页建号。可以使用邮箱密码注册。",
+    "githubNotConfigured": "请先在部署中配置 GitHub OAuth 的 Client ID 和 Secret。"
   },
   "turnstileSettings": {
     "title": "Turnstile 验证",
@@ -549,5 +561,18 @@
     "emptyProcessed": "暂无已处理申请。",
     "previous": "上一页",
     "next": "下一页"
+  },
+  "sso": {
+    "save": "保存 GitHub 设置",
+    "saved": "GitHub 设置已保存。",
+    "settings": "系统设置",
+    "githubSettings": "GitHub 登录与注册",
+    "allowCreate": "允许通过 GitHub 在网页创建新通行证",
+    "scope": "关闭后仍可登录已绑定账号，也可验证密码后绑定已有通行证。",
+    "notConfigured": "请先在部署中配置 GitHub OAuth 的 Client ID 和 Secret。",
+    "linkTitle": "绑定 GitHub 账号",
+    "linkDetail": "已找到使用 {email} 的通行证。请输入该通行证的密码，将 GitHub 账号 {github} 绑定到它。",
+    "confirm": "验证密码并绑定",
+    "back": "返回登录"
   }
 }

@@ -51,6 +51,11 @@ internal sealed class MemoryWebPortalStore : IWebPortalStore
         return Task.CompletedTask;
     }
 
+    public Task<WebGithubChallenge?> ReadGithubChallengeAsync(string state, string browserSecret)
+    {
+        return Task.FromResult(challenges.GetValueOrDefault((state, browserSecret)));
+    }
+
     public Task<WebGithubChallenge?> ConsumeGithubChallengeAsync(string state, string browserSecret)
     {
         challenges.TryRemove((state, browserSecret), out WebGithubChallenge? challenge);

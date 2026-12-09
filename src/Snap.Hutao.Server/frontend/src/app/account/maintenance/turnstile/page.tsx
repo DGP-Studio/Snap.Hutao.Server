@@ -1,8 +1,8 @@
-import type { Metadata } from 'next';
-import { TurnstileSettingsPanel } from '@/components/turnstile-settings-panel';
+'use client';
 
-export const metadata: Metadata = { robots: { index: false, follow: false } };
+import { useEffect } from 'react';
 
 export default function Page() {
-  return <TurnstileSettingsPanel />;
+  useEffect(() => { window.location.replace('/account/maintenance/settings/#turnstile'); }, []);
+  return null;
 }

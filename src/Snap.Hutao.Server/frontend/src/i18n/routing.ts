@@ -9,6 +9,7 @@ export const accountPaths = {
   gacha: 'account/gacha-export/',
   license: 'account/developer-license/',
   maintenance: 'account/maintenance/user-agent/',
+  settings: 'account/maintenance/settings/',
   turnstile: 'account/maintenance/turnstile/',
   users: 'account/maintenance/users/',
   userActivity: 'account/maintenance/user-activity/',

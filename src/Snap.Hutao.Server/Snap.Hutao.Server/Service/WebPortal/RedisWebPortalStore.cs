@@ -68,6 +68,13 @@ public sealed class RedisWebPortalStore : IWebPortalStore, IDisposable
         await database.StringSetAsync(GithubKey(state, browserSecret), JsonSerializer.Serialize(challenge), TimeSpan.FromMinutes(10)).ConfigureAwait(false);
     }
 
+    public async Task<WebGithubChallenge?> ReadGithubChallengeAsync(string state, string browserSecret)
+    {
+        IDatabase database = await GetDatabaseAsync().ConfigureAwait(false);
+        string? value = await database.StringGetAsync(GithubKey(state, browserSecret)).ConfigureAwait(false);
+        return value is null ? null : JsonSerializer.Deserialize<WebGithubChallenge>(value);
+    }
+
     public async Task<WebGithubChallenge?> ConsumeGithubChallengeAsync(string state, string browserSecret)
     {
         IDatabase database = await GetDatabaseAsync().ConfigureAwait(false);

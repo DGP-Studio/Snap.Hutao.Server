@@ -4,7 +4,7 @@ import Link from 'next/link';
 import Image from 'next/image';
 import { usePathname } from 'next/navigation';
 import { useFormatter, useTranslations } from 'next-intl';
-import { Activity, ArrowUpRight, CloudDownload, FileCheck2, KeyRound, LayoutDashboard, LogOut, Menu, Monitor, ShieldCheck, ShieldHalf, UserRound, UsersRound, X } from 'lucide-react';
+import { Activity, ArrowUpRight, CloudDownload, FileCheck2, KeyRound, LayoutDashboard, LogOut, Menu, Monitor, ShieldCheck, Settings, UserRound, UsersRound, X } from 'lucide-react';
 import { Dialog } from 'radix-ui';
 import { createContext, useContext, useEffect, useState } from 'react';
 import { Button } from '@/components/ui/button';
@@ -24,7 +24,7 @@ const accountLinks = [
 ] as const;
 
 const maintainerLinks = [
-  ['maintenance', ShieldCheck], ['turnstile', ShieldHalf], ['users', UsersRound], ['userActivity', Activity],
+  ['maintenance', ShieldCheck], ['settings', Settings], ['users', UsersRound], ['userActivity', Activity],
   ['developerLicenses', FileCheck2], ['desktopApps', Monitor],
 ] as const;
 

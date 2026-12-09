@@ -10,4 +10,5 @@ public enum WebAccountCodePurpose
     ChangeEmailNew,
     SetPassword,
     ResetPassword,
+    Register,
 }
