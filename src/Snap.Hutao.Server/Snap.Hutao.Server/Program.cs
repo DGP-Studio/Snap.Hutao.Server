@@ -9,6 +9,7 @@ using Microsoft.OpenApi;
 using Quartz;
 using Quartz.AspNetCore;
 using Sentry;
+using Snap.Hutao.Server.Controller;
 using Snap.Hutao.Server.Controller.Filter;
 using Snap.Hutao.Server.Discord;
 using Snap.Hutao.Server.Job;
@@ -225,6 +226,7 @@ public static class Program
 
         services.AddClientUserAgentManagement(appOptions.ClientUserAgentAdmin);
         services.AddWebPortal();
+        DesktopResourcesController.ConfigureExportLimits(services);
         services.AddScoped<DesktopTokenService>();
         services.AddScoped<DesktopApplicationService>();
         services.AddSingleton<DesktopFlowStore>();

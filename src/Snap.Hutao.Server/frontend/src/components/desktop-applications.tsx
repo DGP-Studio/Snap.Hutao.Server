@@ -235,6 +235,7 @@ function ScopeChangeForm({ clientId, currentScope, onSaved }: { clientId: string
     setError(undefined);
     try {
       await portalJson(developerPath + '/' + clientId + '/scope-requests', 'POST', { SubmissionId: submission.current.id, Scope: scope });
+      submission.current = null;
       onSaved();
     } catch (failure) {
       setError(errorKey(failure));

@@ -65,6 +65,20 @@ try
             using (JsonContent body = JsonContent.Create(new { Uids = new[] { args[3] } }))
             using (HttpResponseMessage response = await SendAuthorizedAsync(HttpMethod.Post, "gacha/export", body))
             {
+                if (response.StatusCode == HttpStatusCode.RequestEntityTooLarge)
+                {
+                    Console.Error.WriteLine("Archive exceeds the file export limit. Use read <uid> to download all records in pages.");
+                    return 1;
+                }
+
+                if (response.StatusCode == HttpStatusCode.TooManyRequests)
+                {
+                    Console.Error.WriteLine(response.Headers.RetryAfter?.Delta is TimeSpan delay
+                        ? $"Export is busy. Retry after {delay.TotalSeconds} seconds."
+                        : "Export is busy. Retry later.");
+                    return 1;
+                }
+
                 response.EnsureSuccessStatusCode();
                 Console.WriteLine(await response.Content.ReadAsStringAsync());
             }

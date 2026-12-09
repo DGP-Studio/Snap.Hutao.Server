@@ -890,8 +890,32 @@ async function checkDeveloperPlatform(browser, local, errors) {
     await developer.getByRole('button', { name: '切换到英语' }).click();
     await ownedApp.locator('summary').filter({ hasText: 'Request additional permissions' }).click();
     await ownedApp.getByLabel(/Permanently delete a UID/).check();
-    await ownedApp.getByRole('button', { name: 'Submit for review' }).click();
+    const submitChange = ownedApp.getByRole('button', { name: 'Submit for review' });
+    const changeUrl = local + developerApplications + '/' + developerClientId + '/scope-requests';
+    const submissions = [];
+    developer.on('request', (request) => {
+      if (request.url() === changeUrl) submissions.push(request.postDataJSON().SubmissionId);
+    });
+    const failOnce = (route) => route.fulfill({ status: 503, json: { error: 'unavailable' } });
+    await developer.route(changeUrl, failOnce, { times: 1 });
+    await Promise.all([developer.waitForResponse((r) => r.url() === changeUrl && r.status() === 503), submitChange.click()]);
+    // The POST succeeds on retry but the list refresh fails, leaving the same form mounted.
+    await developer.route(local + developerApplications, failOnce, { times: 1 });
+    await Promise.all([developer.waitForResponse((r) => r.url() === local + developerApplications && r.status() === 503), submitChange.click()]);
+    assert.equal(submissions.length, 2);
+    assert.equal(submissions[0], submissions[1]);
+    await maintainer.getByRole('button', { name: 'Under review', exact: true }).click();
+    await maintainer.getByRole('article').filter({ hasText: 'Request additional permissions' }).getByRole('button', { name: 'Reject' }).click();
+    await maintainer.getByRole('textbox', { name: 'Reason for rejection' }).fill('Please resubmit.');
+    await maintainer.getByRole('dialog').getByRole('button', { name: 'Reject', exact: true }).click();
+    await maintainer.getByText('No applications are awaiting review.').waitFor();
+    await maintainer.getByRole('button', { name: 'Reviewed', exact: true }).click();
+    await refreshApps.click();
+    await developer.getByText('Please resubmit.', { exact: true }).waitFor();
+    await submitChange.click();
     await developer.getByRole('article').filter({ hasText: 'Under review' }).getByText(developerClientId).waitFor();
+    assert.equal(submissions.length, 3);
+    assert.notEqual(submissions[1], submissions[2]);
     await maintainer.getByRole('button', { name: 'Under review', exact: true }).click();
     await maintainer.getByRole('article').filter({ hasText: 'Request additional permissions' }).getByRole('button', { name: 'Approve' }).click();
     await maintainer.getByRole('dialog').getByRole('button', { name: 'Approve', exact: true }).click();

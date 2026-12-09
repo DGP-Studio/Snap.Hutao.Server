@@ -184,7 +184,7 @@
     "identityDetail": "Requires identity. Returns sub, a stable user identifier within this app that can serve as a local account key.",
     "entriesDetail": "Requires gacha.read. Returns the user's saved backups with Uid, ItemCount, and Excluded.",
     "recordsDetail": "Requires gacha.read. Use a UID from the backup list in the path. Omit beforeId on the first request. Items contains up to 1,000 records in descending ID order. Send NextBeforeId unchanged as beforeId for the next page and stop when it is null. Keep record IDs as decimal strings.",
-    "exportDetail": "Download a UIGF v4.1 file for the selected UIDs. Available after expiry.",
+    "exportDetail": "Download a UIGF v4.1 file for the selected UIDs. Available after expiry. For more than 25,000 records, use paginated reads.",
     "uploadStatusDetail": "Check canUpload before offering an upload.",
     "deleteDetail": "Requires active wish cloud benefits. Returns 204 even if no backup exists.",
     "uploadDetail": "Requires gacha.upload and wish backup upload entitlement. Send one Uid and 1 to 5,000 Items per request, up to 2 MiB. The response reports newly saved records as saveCount. Retrying an existing record preserves the saved copy. For the second character event wish, use GachaType 400 and QueryType 301.",

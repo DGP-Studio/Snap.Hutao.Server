@@ -167,7 +167,7 @@ public sealed class GachaWebExportService
         };
     }
 
-    public async Task<UigfExport> ExportAsync(ExportIdentity identity, string[] uids, CancellationToken cancellationToken)
+    public async Task<UigfExport> ExportAsync(ExportIdentity identity, string[] uids, CancellationToken cancellationToken, int? recordLimit = null)
     {
         if (uids.Length is 0 or > 100 || uids.Any(uid => !IsValidUid(uid)))
         {
@@ -175,15 +175,29 @@ public sealed class GachaWebExportService
         }
 
         string[] selected = uids.Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal).ToArray();
-        List<GachaBackupItem> items = await QueryItems(identity)
-            .Where(item => selected.Contains(item.Uid))
-            .OrderBy(item => item.Uid)
-            .ThenBy(item => item.Id)
-            .ToListAsync(cancellationToken)
-            .ConfigureAwait(false);
-        if (items.Select(item => item.Uid).Distinct().Count() != selected.Length)
+        IQueryable<GachaBackupItem> archive = QueryItems(identity).Where(item => selected.Contains(item.Uid));
+        IQueryable<GachaBackupItem> query = archive.OrderBy(item => item.Uid).ThenBy(item => item.Id);
+        if (recordLimit is int limit)
+        {
+            query = query.Take(limit + 1);
+        }
+
+        List<GachaBackupItem> items = await query.ToListAsync(cancellationToken).ConfigureAwait(false);
+        bool tooLarge = recordLimit.HasValue && items.Count > recordLimit.Value;
+        int foundUids = items.Select(item => item.Uid).Distinct().Count();
+        if (tooLarge && foundUids < selected.Length)
+        {
+            foundUids = await archive.Select(item => item.Uid).Distinct().CountAsync(cancellationToken).ConfigureAwait(false);
+        }
+
+        if (foundUids != selected.Length)
         {
             throw new WebExportException(403, ReturnCode.InvalidQueryString, "所选 UID 不属于此账号，或记录已不存在，请刷新列表后重试。");
+        }
+
+        if (tooLarge)
+        {
+            throw new WebExportException(413, ReturnCode.InvalidRequestBody, "记录过多，请减少 UID 或分页读取。");
         }
 
         if (items.Any(item => !CanExportRecord(item.Id, item.ItemId, item.GachaType, item.QueryType)))

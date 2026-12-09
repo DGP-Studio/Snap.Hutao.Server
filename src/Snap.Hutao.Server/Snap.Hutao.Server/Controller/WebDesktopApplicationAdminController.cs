@@ -94,7 +94,7 @@ public sealed class WebDesktopApplicationAdminController : ControllerBase
     [SwaggerOperation(Summary = "停用桌面应用", Description = "指定应用 clientId，使用维护者会话和网页表单令牌确认停用。应用的下一次换码、续期或访问请求将被拒绝。")]
     public async Task<IActionResult> DisableAsync(Guid clientId, CancellationToken cancellationToken)
     {
-        await applications.DisableAsync(clientId, cancellationToken).ConfigureAwait(false);
+        await applications.DisableAsync(clientId, WebPortalAuthentication.CurrentUser(HttpContext).Id, cancellationToken).ConfigureAwait(false);
         return NoContent();
     }
 }

@@ -44,6 +44,7 @@ using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using System.Threading.Channels;
+using System.Threading.RateLimiting;
 using Xunit;
 
 namespace Snap.Hutao.Server.Tests;
@@ -1426,6 +1427,15 @@ public sealed class WebPortalHttpTests
         Assert.False((await expired.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("canUpload").GetBoolean());
         using HttpResponseMessage expiredDelete = await ResourceAsync(elevated.AccessToken, deletePath, method: HttpMethod.Delete);
         Assert.Equal("gacha_delete_unavailable", (await expiredDelete.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("error").GetString());
+        ConcurrencyLimiter exportLimiter = app.Services.GetRequiredKeyedService<ConcurrencyLimiter>(DesktopResourcesController.ExportLimiterKey);
+        using (RateLimitLease busy = exportLimiter.AttemptAcquire(2))
+        {
+            Assert.True(busy.IsAcquired);
+            using HttpResponseMessage throttled = await ResourceAsync(elevated.AccessToken, api + "gacha/export", new { Uids = new[] { upload.Uid } });
+            Assert.Equal(HttpStatusCode.TooManyRequests, throttled.StatusCode);
+            Assert.NotNull(throttled.Headers.RetryAfter);
+        }
+
         using HttpResponseMessage file = await ResourceAsync(elevated.AccessToken, api + "gacha/export", new { Uids = new[] { upload.Uid } });
         file.EnsureSuccessStatusCode();
         Assert.Equal("attachment", file.Content.Headers.ContentDisposition?.DispositionType);
@@ -1436,12 +1446,24 @@ public sealed class WebPortalHttpTests
         Assert.Equal(HttpStatusCode.Forbidden, mixedExport.StatusCode);
         await environment.Context.Users.Where(candidate => candidate.Id == 2)
             .ExecuteUpdateAsync(setters => setters.SetProperty(candidate => candidate.GachaLogExpireAt, DateTimeOffset.UtcNow.AddDays(1).ToUnixTimeSeconds()));
+        // Two accounts hold distinct trusted legacy records under the same UID.
+        await environment.Context.GachaItems.Where(item => item.UserId == 2 && item.Uid == upload.Uid)
+            .ExecuteUpdateAsync(setters => setters.SetProperty(item => item.IsTrusted, true));
+        environment.Context.GachaItems.Add(new()
+        {
+            UserId = 1, Uid = upload.Uid, Id = 42, ItemId = 10000002, IsTrusted = true, Time = storedAt,
+            GachaType = GachaConfigType.ActivityAvatar, QueryType = GachaConfigType.ActivityAvatar,
+        });
+        environment.Context.InvalidGachaUids.Add(new() { Uid = upload.Uid });
+        await environment.Context.SaveChangesAsync();
         using HttpResponseMessage otherUid = await ResourceAsync(elevated.AccessToken, api + "gacha/records/100000001", method: HttpMethod.Delete);
         Assert.Equal(HttpStatusCode.NoContent, otherUid.StatusCode);
         using HttpResponseMessage invalidUid = await ResourceAsync(elevated.AccessToken, api + "gacha/records/invalid", method: HttpMethod.Delete);
         Assert.Equal(HttpStatusCode.BadRequest, invalidUid.StatusCode);
         using HttpResponseMessage deleted = await ResourceAsync(elevated.AccessToken, deletePath, method: HttpMethod.Delete);
         Assert.Equal(HttpStatusCode.NoContent, deleted.StatusCode);
+        Assert.True(await environment.Context.InvalidGachaUids.AnyAsync(item => item.Uid == upload.Uid));
+        Assert.True(await environment.Context.GachaItems.AnyAsync(item => item.Uid == upload.Uid && item.UserId == 1));
         var secondUid = upload with { Uid = "100000004" };
         using HttpResponseMessage otherBackup = await ResourceAsync(elevated.AccessToken, api + "gacha/records", secondUid);
         otherBackup.EnsureSuccessStatusCode();
@@ -1461,6 +1483,24 @@ public sealed class WebPortalHttpTests
         Assert.False(await environment.Context.DesktopGachaItems.AnyAsync(item => item.UserId == 2 && item.Uid == upload.Uid));
         Assert.True(await environment.Context.GachaItems.AnyAsync(item => item.UserId == 1 && item.Uid == "100000001"));
         Assert.True(await environment.Context.DesktopGachaItems.AnyAsync(item => item.UserId == 2 && item.Uid == secondUid.Uid));
+
+        const string largeUid = "100000009";
+        await environment.Context.Database.ExecuteSqlAsync($"""
+            INSERT INTO desktop_gacha_items (UserId, Uid, Id, ItemId, GachaType, QueryType, Time)
+            WITH RECURSIVE digits(n) AS (SELECT 0 UNION ALL SELECT n + 1 FROM digits WHERE n < 249)
+            SELECT 2, {largeUid}, 1 + a.n * 250 + b.n, 10000002, 301, 301, UTC_TIMESTAMP()
+            FROM digits a CROSS JOIN digits b WHERE a.n * 250 + b.n <= {DesktopResourcesController.ExportRecordLimit}
+            """);
+        using HttpResponseMessage tooLarge = await ResourceAsync(elevated.AccessToken, api + "gacha/export", new { Uids = new[] { largeUid } });
+        Assert.Equal(HttpStatusCode.RequestEntityTooLarge, tooLarge.StatusCode);
+        Assert.Equal("export_too_large", (await tooLarge.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("error").GetString());
+        using HttpResponseMessage largeMixed = await ResourceAsync(elevated.AccessToken, api + "gacha/export", new { Uids = new[] { largeUid, "100000001" } });
+        Assert.Equal(HttpStatusCode.Forbidden, largeMixed.StatusCode);
+        await environment.Context.DesktopGachaItems.Where(item => item.Uid == largeUid && item.Id == 1).ExecuteDeleteAsync();
+        using HttpResponseMessage atLimit = await ResourceAsync(elevated.AccessToken, api + "gacha/export", new { Uids = new[] { largeUid } });
+        atLimit.EnsureSuccessStatusCode();
+        Assert.Equal(DesktopResourcesController.ExportRecordLimit,
+            (await atLimit.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("hk4e")[0].GetProperty("list").GetArrayLength());
 
         using HttpResponseMessage scoped = await ExchangeAsync(await ApproveAsync("identity"), verifier);
         scoped.EnsureSuccessStatusCode();
@@ -1752,6 +1792,49 @@ public sealed class WebPortalHttpTests
         using HttpResponseMessage freed = await owner.WriteAsync(HttpMethod.Post, developer, accepted == 0 ? second : first);
         Assert.Equal(HttpStatusCode.Created, freed.StatusCode);
 
+        foreach (bool maintainer in new[] { true, false })
+        {
+            // Approving a registration frees a slot for its expansion.
+            Guid pendingId = await environment.Context.DesktopApplicationRequests.Where(item => item.UserId == 1 && item.Status == ReviewStatus.Pending)
+                .Select(item => item.Id).FirstAsync();
+            using HttpResponseMessage approve = await owner.WriteAsync(HttpMethod.Post, queue + "/" + pendingId + "/review", new { Approve = true });
+            Assert.Equal(HttpStatusCode.NoContent, approve.StatusCode);
+            Guid? clientId = await environment.Context.DesktopApplicationRequests.Where(item => item.Id == pendingId).Select(item => item.ApplicationId).SingleAsync();
+            Assert.NotNull(clientId);
+            string change = developer + "/" + clientId + "/scope-requests";
+            var expansion = new { SubmissionId = Guid.NewGuid(), Scope = "gacha.delete" };
+            using HttpResponseMessage submit = await owner.WriteAsync(HttpMethod.Post, change, expansion);
+            Assert.Equal(HttpStatusCode.Created, submit.StatusCode);
+            string disable = (maintainer ? "/api/web/maintenance/desktop-applications" : developer) + "/" + clientId + "/disable";
+            HttpResponseMessage[] race = await Task.WhenAll(owner.WriteAsync(HttpMethod.Post, disable),
+                ownerTab.WriteAsync(HttpMethod.Post, change, expansion with { SubmissionId = Guid.NewGuid() }));
+            using HttpResponseMessage disabled = race[0];
+            using HttpResponseMessage conflicting = race[1];
+            Assert.Equal(HttpStatusCode.NoContent, disabled.StatusCode);
+            Assert.Equal(HttpStatusCode.Conflict, conflicting.StatusCode);
+            var closed = await environment.Context.DesktopApplicationRequests.AsNoTracking().SingleAsync(item => item.TargetClientId == clientId);
+            Assert.Equal(ReviewStatus.Revoked, closed.Status);
+            Assert.NotNull(closed.ReviewedAt);
+            using HttpResponseMessage reuseSlot = await owner.WriteAsync(HttpMethod.Post, developer, new { SubmissionId = Guid.NewGuid(), Application = details });
+            Assert.Equal(HttpStatusCode.Created, reuseSlot.StatusCode);
+        }
+
+        // With no pre-existing expansion, either submission wins and is closed or disable wins and rejects it.
+        Guid raceId = await environment.Context.DesktopApplicationRequests.Where(item => item.UserId == 1 && item.Status == ReviewStatus.Pending)
+            .Select(item => item.Id).FirstAsync();
+        using HttpResponseMessage raceRegistration = await owner.WriteAsync(HttpMethod.Post, queue + "/" + raceId + "/review", new { Approve = true });
+        Assert.Equal(HttpStatusCode.NoContent, raceRegistration.StatusCode);
+        Guid? raceClientId = await environment.Context.DesktopApplicationRequests.Where(item => item.Id == raceId).Select(item => item.ApplicationId).SingleAsync();
+        Assert.NotNull(raceClientId);
+        HttpResponseMessage[] racing = await Task.WhenAll(
+            ownerTab.WriteAsync(HttpMethod.Post, developer + "/" + raceClientId + "/scope-requests", new { SubmissionId = Guid.NewGuid(), Scope = "gacha.delete" }),
+            owner.WriteAsync(HttpMethod.Post, "/api/web/maintenance/desktop-applications/" + raceClientId + "/disable"));
+        using HttpResponseMessage raceSubmission = racing[0];
+        using HttpResponseMessage raceDisable = racing[1];
+        Assert.Contains(raceSubmission.StatusCode, new[] { HttpStatusCode.Created, HttpStatusCode.Conflict });
+        Assert.Equal(HttpStatusCode.NoContent, raceDisable.StatusCode);
+        Assert.False(await environment.Context.DesktopApplicationRequests.AnyAsync(item => item.TargetClientId == raceClientId && item.Status == ReviewStatus.Pending));
+
         async Task CheckPagesAsync(bool processed, int lastPageSize, string status)
         {
             string filter = queue + (processed ? "?processed=true" : "?processed=false");
@@ -1823,6 +1906,7 @@ public sealed class WebPortalHttpTests
         services.AddIdentityCore<HutaoUser>().AddEntityFrameworkStores<AppDbContext>();
         services.AddAuthentication("Bearer").AddJwtBearer();
         services.AddWebPortal();
+        DesktopResourcesController.ConfigureExportLimits(services);
         services.AddScoped<DesktopTokenService>();
         services.AddScoped<DesktopApplicationService>();
         services.AddSingleton(provider => desktopRedisPrefix is null

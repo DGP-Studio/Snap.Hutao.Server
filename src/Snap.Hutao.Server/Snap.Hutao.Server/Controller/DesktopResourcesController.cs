@@ -13,6 +13,7 @@ using Snap.Hutao.Server.Service.GachaLog;
 using Snap.Hutao.Server.Service.GachaLog.WebExport;
 using Swashbuckle.AspNetCore.Annotations;
 using System.Globalization;
+using System.Threading.RateLimiting;
 
 namespace Snap.Hutao.Server.Controller;
 
@@ -22,6 +23,9 @@ namespace Snap.Hutao.Server.Controller;
 [Route(DesktopProtocol.ApiPath)]
 public sealed class DesktopResourcesController : ControllerBase
 {
+    internal const int ExportRecordLimit = 25000;
+    internal const string ExportLimiterKey = "DesktopGachaExport";
+
     private readonly DesktopTokenService tokens;
     private readonly GachaLogService gacha;
     private readonly GachaWebExportService archive;
@@ -124,8 +128,11 @@ public sealed class DesktopResourcesController : ControllerBase
 
     [HttpPost("gacha/export")]
     [RequestSizeLimit(8192)]
-    [SwaggerOperation(Summary = "下载祈愿备份", Description = "使用 gacha.read 权限，提交 Uids（1 至 100 个当前账号的 UID）。返回完整 UIGF v4.1 JSON 文件。权益到期后仍可导出。")]
-    public async Task<IActionResult> ExportAsync([FromBody] DownloadExportRequest request, CancellationToken cancellationToken)
+    [SwaggerOperation(Summary = "下载祈愿备份", Description = "使用 gacha.read 权限，提交 Uids（1 至 100 个当前账号的 UID）。返回完整 UIGF v4.1 JSON 文件。权益到期后仍可导出。每次最多 25,000 条，超过时返回 413，请分页读取；繁忙时按 Retry-After 重试。")]
+    public async Task<IActionResult> ExportAsync(
+        [FromBody] DownloadExportRequest request,
+        [FromKeyedServices(ExportLimiterKey)] ConcurrencyLimiter limiter,
+        CancellationToken cancellationToken)
     {
         var (grant, error) = await AuthorizeAsync(DesktopScope.GachaRead, cancellationToken).ConfigureAwait(false);
         if (grant is null)
@@ -133,10 +140,20 @@ public sealed class DesktopResourcesController : ControllerBase
             return error!;
         }
 
+        RateLimitLease lease = limiter.AttemptAcquire();
+        if (!lease.IsAcquired)
+        {
+            lease.Dispose();
+            Response.Headers.RetryAfter = "5";
+            return StatusCode(StatusCodes.Status429TooManyRequests, new { error = "slow_down" });
+        }
+
+        // Keep the permit while the response still holds the serialized archive.
+        Response.RegisterForDispose(lease);
         try
         {
             ExportIdentity identity = new(grant.UserId, grant.User.NormalizedUserName ?? string.Empty);
-            UigfExport result = await archive.ExportAsync(identity, request.Uids, cancellationToken).ConfigureAwait(false);
+            UigfExport result = await archive.ExportAsync(identity, request.Uids, cancellationToken, ExportRecordLimit).ConfigureAwait(false);
             return File(JsonSerializer.SerializeToUtf8Bytes(result), "application/json", $"SnapHutao-UIGF-{DateTimeOffset.UtcNow:yyyyMMdd-HHmmss}.json");
         }
         catch (WebExportException exception)
@@ -144,6 +161,7 @@ public sealed class DesktopResourcesController : ControllerBase
             string code = exception.StatusCode switch
             {
                 403 => "export_ownership",
+                413 => "export_too_large",
                 422 => "invalid_records",
                 _ => "invalid_request",
             };
@@ -171,8 +189,14 @@ public sealed class DesktopResourcesController : ControllerBase
             return BadRequest(new { error = "invalid_request" });
         }
 
-        await gacha.DeleteGachaItemsAsync(grant.UserId, uid).ConfigureAwait(false);
+        await gacha.DeleteGachaItemsAsync(grant.UserId, uid, clearStatisticsExclusion: false).ConfigureAwait(false);
         return NoContent();
+    }
+
+    internal static void ConfigureExportLimits(IServiceCollection services)
+    {
+        services.AddKeyedSingleton<ConcurrencyLimiter>(ExportLimiterKey, (_, _) =>
+            new ConcurrencyLimiter(new() { PermitLimit = 2, QueueLimit = 0 }));
     }
 
     private async Task<(DesktopGrant? Grant, IActionResult? Error)> AuthorizeAsync(DesktopScope scope, CancellationToken cancellationToken)

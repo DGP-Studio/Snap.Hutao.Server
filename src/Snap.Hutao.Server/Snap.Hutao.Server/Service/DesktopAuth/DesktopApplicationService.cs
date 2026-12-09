@@ -155,17 +155,25 @@ public sealed class DesktopApplicationService
             return StatusCodes.Status404NotFound;
         }
 
-        await DisableAsync(clientId, cancellationToken).ConfigureAwait(false);
+        await DisableAndCloseRequestsAsync(clientId, userId, cancellationToken).ConfigureAwait(false);
         await transaction.CommitAsync(cancellationToken).ConfigureAwait(false);
         return StatusCodes.Status204NoContent;
     }
 
-    internal Task DisableAsync(Guid clientId, CancellationToken cancellationToken)
+    internal async Task DisableAsync(Guid clientId, int actorId, CancellationToken cancellationToken)
     {
-        DateTime now = DateTime.UtcNow;
-        return database.DesktopApplications
-            .Where(app => app.Id == clientId && app.DisabledAt == null)
-            .ExecuteUpdateAsync(setters => setters.SetProperty(app => app.DisabledAt, now), cancellationToken);
+        // Ownership is fixed at registration. Resolve it before opening the transaction
+        // so subsequent reads use the state committed by the previous owner-lock holder.
+        int? ownerId = await database.DesktopApplicationRequests.Where(item => item.ApplicationId == clientId)
+            .Select(item => (int?)item.UserId).SingleOrDefaultAsync(cancellationToken).ConfigureAwait(false);
+        using var transaction = await database.Database.BeginTransactionAsync(cancellationToken).ConfigureAwait(false);
+        if (ownerId.HasValue)
+        {
+            await passports.LoadAccountForUpdateAsync(ownerId.Value).ConfigureAwait(false);
+        }
+
+        await DisableAndCloseRequestsAsync(clientId, actorId, cancellationToken).ConfigureAwait(false);
+        await transaction.CommitAsync(cancellationToken).ConfigureAwait(false);
     }
 
     private static async Task<object> ReadRequestsAsync(IQueryable<DesktopApplicationRequest> query, bool includeAccount, int? page, CancellationToken cancellationToken)
@@ -241,6 +249,16 @@ public sealed class DesktopApplicationService
             SubjectKey = DesktopProtocol.NewSecret(),
             CreatedAt = DateTime.UtcNow,
         };
+    }
+
+    private async Task DisableAndCloseRequestsAsync(Guid clientId, int actorId, CancellationToken cancellationToken)
+    {
+        DateTime now = DateTime.UtcNow;
+        await database.DesktopApplications.Where(app => app.Id == clientId && app.DisabledAt == null)
+            .ExecuteUpdateAsync(setters => setters.SetProperty(app => app.DisabledAt, now), cancellationToken).ConfigureAwait(false);
+        await database.DesktopApplicationRequests.Where(item => item.TargetClientId == clientId && item.Status == ReviewStatus.Pending)
+            .ExecuteUpdateAsync(setters => setters.SetProperty(item => item.Status, ReviewStatus.Revoked)
+                .SetProperty(item => item.ReviewerId, actorId).SetProperty(item => item.ReviewedAt, now), cancellationToken).ConfigureAwait(false);
     }
 
     private async Task<(int Status, Guid? Id, string? Error)> SaveRequestAsync(
