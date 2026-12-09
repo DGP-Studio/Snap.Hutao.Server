@@ -16,6 +16,7 @@ public sealed class MailService : IGachaExportMailer, IAccountRecoveryMailer, IW
     private readonly IHttpClientFactory httpClientFactory;
     private readonly ILogger<MailService> logger;
     private readonly SmtpOptions smtpOptions;
+    private readonly SmtpOptions? webRegistrationSmtp;
     private readonly string mailerSecret;
 
     public MailService(IHttpClientFactory httpClientFactory, AppOptions appOptions, ILogger<MailService> logger)
@@ -23,6 +24,7 @@ public sealed class MailService : IGachaExportMailer, IAccountRecoveryMailer, IW
         this.httpClientFactory = httpClientFactory;
         this.logger = logger;
         smtpOptions = appOptions.Smtp;
+        webRegistrationSmtp = appOptions.WebRegistrationSmtp;
         mailerSecret = appOptions.MailerSecret;
     }
 
@@ -107,7 +109,7 @@ public sealed class MailService : IGachaExportMailer, IAccountRecoveryMailer, IW
                 <p>This code expires in {WebAccountCodeStore.LifetimeMinutes} minutes. Keep it private. If you did not request it, you can ignore this email.</p>
                 """,
             Footer = chinese ? "该邮件由 DGP Studio 系统自动生成，请勿回复" : "This email was sent automatically by DGP Studio.",
-        }, cancellationToken);
+        }, GetWebAccountSmtp(purpose), cancellationToken);
     }
 
     public Task SendResetPasswordVerifyCodeAsync(string emailAddress, string code, string language = "CHS")
@@ -420,6 +422,23 @@ public sealed class MailService : IGachaExportMailer, IAccountRecoveryMailer, IW
         });
     }
 
+    internal SmtpOptions GetWebAccountSmtp(WebAccountCodePurpose purpose)
+    {
+        if (purpose != WebAccountCodePurpose.Register || webRegistrationSmtp is null)
+        {
+            return smtpOptions;
+        }
+
+        if (string.IsNullOrWhiteSpace(webRegistrationSmtp.Server) ||
+            string.IsNullOrWhiteSpace(webRegistrationSmtp.UserName) ||
+            string.IsNullOrWhiteSpace(webRegistrationSmtp.Password))
+        {
+            throw new InvalidOperationException("WebRegistrationSmtp requires Server, UserName and Password.");
+        }
+
+        return webRegistrationSmtp;
+    }
+
     private static string ComposeMailBody(MailOptions options)
     {
         return $$"""
@@ -551,7 +570,7 @@ public sealed class MailService : IGachaExportMailer, IAccountRecoveryMailer, IW
 
     private Task SendMailAsync(MailOptions options)
     {
-        return SendMimeMailAsync(options);
+        return SendMimeMailAsync(options, smtpOptions);
     }
 
     private async Task SendHttpMailAsync(MailOptions options)
@@ -571,14 +590,14 @@ public sealed class MailService : IGachaExportMailer, IAccountRecoveryMailer, IW
         }
     }
 
-    private async Task SendMimeMailAsync(MailOptions options, CancellationToken cancellationToken = default)
+    private async Task SendMimeMailAsync(MailOptions options, SmtpOptions transport, CancellationToken cancellationToken = default)
     {
         MimeMessage mimeMessage = new()
         {
             Subject = options.Subject,
             From =
             {
-                new MailboxAddress("DGP Studio", smtpOptions.UserName),
+                new MailboxAddress("DGP Studio", transport.UserName),
             },
             To =
             {
@@ -594,8 +613,8 @@ public sealed class MailService : IGachaExportMailer, IAccountRecoveryMailer, IW
         try
         {
             using SmtpClient client = new();
-            await client.ConnectAsync(smtpOptions.Server, cancellationToken: cancellationToken).ConfigureAwait(false);
-            await client.AuthenticateAsync(smtpOptions.UserName, smtpOptions.Password, cancellationToken).ConfigureAwait(false);
+            await client.ConnectAsync(transport.Server, cancellationToken: cancellationToken).ConfigureAwait(false);
+            await client.AuthenticateAsync(transport.UserName, transport.Password, cancellationToken).ConfigureAwait(false);
             await client.SendAsync(mimeMessage, cancellationToken).ConfigureAwait(false);
             accepted = true;
             await client.DisconnectAsync(true, cancellationToken).ConfigureAwait(false);
