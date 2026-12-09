@@ -339,6 +339,18 @@ public sealed class PassportService
     internal async Task<(HutaoUser? User, bool FirstRegistration, IdentityResult Result)> CreateAccountAsync(string email, string? password, OAuthBindIdentity? binding)
     {
         using var transaction = await appDbContext.Database.BeginTransactionAsync().ConfigureAwait(false);
+        var result = await InsertAccountAsync(email, password, binding).ConfigureAwait(false);
+        if (result.User is not null)
+        {
+            await transaction.CommitAsync().ConfigureAwait(false);
+        }
+
+        return result;
+    }
+
+    // The caller owns the transaction for the account, first-registration benefits and binding.
+    internal async Task<(HutaoUser? User, bool FirstRegistration, IdentityResult Result)> InsertAccountAsync(string email, string? password, OAuthBindIdentity? binding)
+    {
         HutaoUser user = new() { UserName = email, Email = email, EmailConfirmed = true };
         IdentityResult result = password is null
             ? await userManager.CreateAsync(user).ConfigureAwait(false)
@@ -365,7 +377,6 @@ public sealed class PassportService
             await appDbContext.OAuthBindIdentities.AddAndSaveAsync(binding).ConfigureAwait(false);
         }
 
-        await transaction.CommitAsync().ConfigureAwait(false);
         return (user, first, result);
     }
 

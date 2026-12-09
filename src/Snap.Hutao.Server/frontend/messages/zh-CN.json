@@ -533,7 +533,7 @@
     "title": "Turnstile 验证",
     "description": "配置网页登录、匿名提交和旧邮箱验证码导出的 Turnstile 人机验证。",
     "enabled": "启用 Turnstile 验证",
-    "enabledHelp": "保存后立即生效。关闭时，这些操作无需人机验证。",
+    "enabledHelp": "保存关闭后，网页密码登录、GitHub 绑定密码确认、注册和找回密码发码、匿名兑换及旧版邮箱导出发码将立即停用人机验证。",
     "siteKey": "公开 Site Key",
     "secretKey": "Secret Key",
     "secretKeep": "已设置。留空可继续使用当前密钥。",

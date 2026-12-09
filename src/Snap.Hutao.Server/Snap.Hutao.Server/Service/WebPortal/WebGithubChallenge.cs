@@ -11,5 +11,7 @@ public sealed class WebGithubChallenge
 
     public WebGithubPasswordLink? PasswordLink { get; init; }
 
+    public string? EmailScopeNodeId { get; init; }
+
     public string? BindingSession { get; init; }
 }

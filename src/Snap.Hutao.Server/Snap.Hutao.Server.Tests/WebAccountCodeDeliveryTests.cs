@@ -1,6 +1,7 @@
 // Copyright (c) DGP Studio. All rights reserved.
 // Licensed under the MIT license.
 
+using Microsoft.AspNetCore.DataProtection;
 using Microsoft.Extensions.Logging.Abstractions;
 using Snap.Hutao.Server.Option;
 using Snap.Hutao.Server.Service.WebPortal;
@@ -18,7 +19,7 @@ public sealed class WebAccountCodeDeliveryTests
     {
         await using WebAccountRedisNamespace cache = new();
         AppOptions options = Options(cache);
-        using RedisWebPortalStore portalStore = new(options);
+        using RedisWebPortalStore portalStore = new(options, new EphemeralDataProtectionProvider());
         WebAccountCodeStore codes = new(portalStore, options, cache.Prefix);
         IDatabase redis = await portalStore.GetDatabaseAsync();
         const string Email = "NEW-PROFILE@EXAMPLE.COM";
@@ -45,7 +46,7 @@ public sealed class WebAccountCodeDeliveryTests
     {
         await using WebAccountRedisNamespace cache = new();
         AppOptions options = Options(cache);
-        using RedisWebPortalStore portalStore = new(options);
+        using RedisWebPortalStore portalStore = new(options, new EphemeralDataProtectionProvider());
         WebAccountCodeStore codes = new(portalStore, options, cache.Prefix);
         using WebAccountCodeDelivery delivery = new(codes, new UnusedMailer(), NullLogger<WebAccountCodeDelivery>.Instance);
         IDatabase redis = await portalStore.GetDatabaseAsync();
@@ -74,6 +75,26 @@ public sealed class WebAccountCodeDeliveryTests
         Assert.False(await redis.KeyExistsAsync(cooldown));
         Assert.Equal(1, (int)await redis.StringGetAsync(cache.Prefix + "recovery:mail:" + Hash(Email)));
         Assert.Equal(1, (int)await redis.StringGetAsync(cache.Prefix + "recovery:send:" + Hash(Ip)));
+    }
+
+    [ExportIntegrationFact("HUTAO_EXPORT_TEST_REDIS")]
+    public async Task RegistrationQueueDoesNotUseRecoverySlots()
+    {
+        await using WebAccountRedisNamespace cache = new();
+        AppOptions options = Options(cache);
+        using RedisWebPortalStore portalStore = new(options, new EphemeralDataProtectionProvider());
+        WebAccountCodeStore codes = new(portalStore, options, cache.Prefix);
+        using WebAccountCodeDelivery delivery = new(codes, new UnusedMailer(), NullLogger<WebAccountCodeDelivery>.Instance);
+        for (int index = 0; index < WebAccountCodeDelivery.RegistrationCapacity; index++)
+        {
+            string email = $"REGISTER-{index}@EXAMPLE.COM";
+            Assert.Equal(0, await delivery.QueueAsync(WebAccountCodePurpose.Register, email, $"ip-{index}", email,
+                "12345678", email, Guid.NewGuid().ToString("N"), false));
+        }
+
+        const string Address = "fixture@example.com";
+        Assert.Null(await delivery.QueueAsync(WebAccountCodePurpose.Register, Address, "ip", Address, "12345678", Address, Guid.NewGuid().ToString("N"), false));
+        Assert.Equal(0, await delivery.QueueAsync(WebAccountCodePurpose.ResetPassword, Address, "ip", Address, "12345678", Address, Guid.NewGuid().ToString("N"), false));
     }
 
     private static AppOptions Options(WebAccountRedisNamespace cache)

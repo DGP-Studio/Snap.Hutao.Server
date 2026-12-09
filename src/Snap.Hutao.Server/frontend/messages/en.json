@@ -533,7 +533,7 @@
     "title": "Turnstile verification",
     "description": "Configure human verification for web sign-in, anonymous submissions, and legacy email-code exports.",
     "enabled": "Require Turnstile verification",
-    "enabledHelp": "Changes apply when saved. Turning this off removes human verification from these actions.",
+    "enabledHelp": "Turning this off immediately removes verification from web password sign-in, GitHub password confirmation, registration and password-reset code requests, anonymous redemption, and legacy email-code export requests.",
     "siteKey": "Public Site Key",
     "secretKey": "Secret Key",
     "secretKeep": "A key is set. Leave this field blank to keep it.",
