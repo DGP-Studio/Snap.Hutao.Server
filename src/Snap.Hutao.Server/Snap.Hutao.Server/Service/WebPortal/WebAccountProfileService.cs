@@ -44,11 +44,26 @@ public sealed class WebAccountProfileService
         return new
         {
             email = user.UserName,
-            emailVerified = user.EmailConfirmed && !string.IsNullOrEmpty(user.Email)
-                && string.Equals(users.NormalizeName(user.Email), user.NormalizedUserName, StringComparison.Ordinal),
+            emailVerified = IsEmailVerified(user),
             hasPassword = user.PasswordHash is not null,
             githubLinked = github is not null,
             githubAccount = github is null ? null : new { bindingId = github.Id.ToString(CultureInfo.InvariantCulture), username = github.DisplayName },
+        };
+    }
+
+    internal async Task<object> ReadDesktopAsync(HutaoUser user, CancellationToken cancellationToken)
+    {
+        string? github = await db.OAuthBindIdentities
+            .Where(binding => binding.UserId == user.Id && binding.ProviderKind == OAuthProviderKind.Github)
+            .Select(binding => binding.DisplayName)
+            .SingleOrDefaultAsync(cancellationToken)
+            .ConfigureAwait(false);
+        return new
+        {
+            email = user.UserName,
+            emailVerified = IsEmailVerified(user),
+            githubLinked = github is not null,
+            githubAccount = github is null ? null : new { username = github },
         };
     }
 
@@ -263,6 +278,13 @@ public sealed class WebAccountProfileService
         return account is null
             ? InvalidCode()
             : await UpdatePasswordAsync(account, request.Password, currentPassword: null).ConfigureAwait(false);
+    }
+
+    private bool IsEmailVerified(HutaoUser user)
+    {
+        return user.EmailConfirmed
+            && !string.IsNullOrEmpty(user.Email)
+            && string.Equals(users.NormalizeName(user.Email), user.NormalizedUserName, StringComparison.Ordinal);
     }
 
     private static WebAccountResult InvalidRequest()

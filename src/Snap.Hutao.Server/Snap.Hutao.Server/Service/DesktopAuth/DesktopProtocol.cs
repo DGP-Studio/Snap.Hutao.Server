@@ -21,6 +21,7 @@ internal static partial class DesktopProtocol
     private static readonly (string Name, DesktopScope Value)[] Scopes =
     [
         ("identity", DesktopScope.Identity),
+        ("profile", DesktopScope.Profile),
         ("gacha.read", DesktopScope.GachaRead),
         ("gacha.upload", DesktopScope.GachaUpload),
         ("gacha.delete", DesktopScope.GachaDelete),

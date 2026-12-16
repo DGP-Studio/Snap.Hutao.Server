@@ -114,6 +114,9 @@ function IntegrationSteps({ origin, clientId, redirectUri, scope }: { origin: st
         <GuideCode>{'Authorization: Bearer ACCESS_TOKEN'}</GuideCode>
         <ul className="divide-y divide-border rounded-lg border border-border">
           <li className="space-y-1 px-3 py-2"><code className="break-all">{'GET ' + api + '/me'}</code><p>{t('identityDetail')}</p></li>
+          {scope.split(' ').includes('profile') && <li className="space-y-1 px-3 py-2">
+            <code className="break-all">{'GET ' + api + '/profile'}</code><p>{t('profileDetail')}</p>
+          </li>}
           <li className="space-y-1 px-3 py-2"><code className="break-all">{'GET ' + api + '/gacha/entries'}</code><p>{t('entriesDetail')}</p></li>
           <li className="space-y-1 px-3 py-2">
             <code className="break-all">{'GET ' + api + '/gacha/records/{uid}'}</code><p>{t('recordsDetail')}</p>

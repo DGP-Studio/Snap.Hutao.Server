@@ -21,6 +21,7 @@ const developerPath = web + '/account/developer-applications';
 
 const permissions = [
   ['identity', 'identity'],
+  ['profile', 'profile'],
   ['gacha.read', 'gachaRead'],
   ['gacha.upload', 'gachaUpload'],
   ['gacha.delete', 'gachaDelete'],

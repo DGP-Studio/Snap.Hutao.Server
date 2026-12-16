@@ -11,6 +11,7 @@ using Snap.Hutao.Server.Model.WebPortal;
 using Snap.Hutao.Server.Service.DesktopAuth;
 using Snap.Hutao.Server.Service.GachaLog;
 using Snap.Hutao.Server.Service.GachaLog.WebExport;
+using Snap.Hutao.Server.Service.WebPortal;
 using Swashbuckle.AspNetCore.Annotations;
 using System.Globalization;
 using System.Threading.RateLimiting;
@@ -29,12 +30,14 @@ public sealed class DesktopResourcesController : ControllerBase
     private readonly DesktopTokenService tokens;
     private readonly GachaLogService gacha;
     private readonly GachaWebExportService archive;
+    private readonly WebAccountProfileService profiles;
 
-    public DesktopResourcesController(DesktopTokenService tokens, GachaLogService gacha, GachaWebExportService archive)
+    public DesktopResourcesController(DesktopTokenService tokens, GachaLogService gacha, GachaWebExportService archive, WebAccountProfileService profiles)
     {
         this.tokens = tokens;
         this.gacha = gacha;
         this.archive = archive;
+        this.profiles = profiles;
     }
 
     [HttpGet("me")]
@@ -43,6 +46,19 @@ public sealed class DesktopResourcesController : ControllerBase
     {
         var (grant, error) = await AuthorizeAsync(DesktopScope.Identity, cancellationToken).ConfigureAwait(false);
         return grant is null ? error! : Ok(new { sub = DesktopTokenService.GetSubject(grant) });
+    }
+
+    [HttpGet("profile")]
+    [SwaggerOperation(
+        Summary = "查询当前用户的通行证资料",
+        Description = """
+        使用桌面应用访问令牌和 profile 权限。
+        返回 email、emailVerified、githubLinked 和 githubAccount。已绑定 GitHub 时 githubAccount.username 为 GitHub 登录名；未绑定时 githubAccount 为 null。
+        """)]
+    public async Task<IActionResult> GetProfileAsync(CancellationToken cancellationToken)
+    {
+        var (grant, error) = await AuthorizeAsync(DesktopScope.Profile, cancellationToken).ConfigureAwait(false);
+        return grant is null ? error! : Ok(await profiles.ReadDesktopAsync(grant.User, cancellationToken).ConfigureAwait(false));
     }
 
     [HttpGet("gacha/entries")]

@@ -13,6 +13,7 @@
 | 权限 | 可调用的功能 |
 | --- | --- |
 | `identity` | 获取当前用户在本应用中的稳定标识 |
+| `profile` | 读取当前用户的邮箱、邮箱验证状态与 GitHub 绑定 |
 | `gacha.read` | 查询当前用户的祈愿备份并分页读取 |
 | `gacha.upload` | 为当前用户上传祈愿记录。服务端同时验证账号权益 |
 | `gacha.delete` | 永久删除指定 UID 的整份云备份，包括胡桃和其他应用上传的记录。需要有效祈愿云权益 |
@@ -33,7 +34,7 @@
 | `response_type` | `code` |
 | `client_id` | 应用审核通过后发放的客户端 ID |
 | `redirect_uri` | 当次带端口的环回 URL，例如 `http://127.0.0.1:49152/hutao/callback`，或已登记的完整自定义协议地址 |
-| `scope` | 空格分隔的所需权限，例如 `identity gacha.read gacha.upload` |
+| `scope` | 空格分隔的所需权限，例如 `identity profile gacha.read gacha.upload` |
 | `state` | 22 至 128 个 Base64URL 字符。示例对 32 个随机字节做 Base64URL 编码 |
 | `code_challenge_method` | `S256` |
 | `code_challenge` | 由当前 verifier 计算的 PKCE challenge |
@@ -47,12 +48,15 @@
 | 请求 | 权限 | 结果 |
 | --- | --- | --- |
 | `GET /me` | `identity` | `sub` 是用户在同一个 `client_id` 下的稳定标识，可用作客户端的账号键 |
+| `GET /profile` | `profile` | 返回 `email`、`emailVerified`、`githubLinked` 和 `githubAccount`。已绑定 GitHub 时 `githubAccount.username` 为登录名，否则 `githubAccount` 为 `null` |
 | `GET /gacha/entries` | `gacha.read` | 当前账号的 `Uid`、`ItemCount` 与 `Excluded` |
 | `GET /gacha/records/{uid}` | `gacha.read` | 最多 1,000 条，按记录 ID 降序。若返回 `NextBeforeId`，作为下一次查询的 `beforeId` |
 | `POST /gacha/records` | `gacha.upload` | 提交一个 UID 和 1 至 5,000 条记录，返回本次新增的 `saveCount` |
 | `GET /gacha/upload-status` | `gacha.upload` | 返回布尔字段 `canUpload`，上传时会再次检查权益 |
 | `POST /gacha/export` | `gacha.read` | 提交 `{"Uids":["100000003"]}`，下载完整 UIGF v4.1 JSON。每次 1 至 100 个 UID、最多 25,000 条合并记录。超出记录上限返回 413 `export_too_large`，可减少 UID 或改用分页读取。每个服务实例最多同时处理两份 OAuth 导出，繁忙时返回 429 并提供 `Retry-After`。混入其他账号或已不存在的 UID 时整批返回 403 |
 | `DELETE /gacha/records/{uid}` | `gacha.delete` | 需要有效祈愿云权益。删除当前账号该 UID 在两种来源中的记录。成功或没有记录均返回 204；不支持批量删除，不更改共享统计的 UID 排除标记 |
+
+`GET /profile` 只返回账号资料所需字段，不包含密码状态或 GitHub 绑定标识。邮箱属于个人信息，应用应仅在需要时申请 `profile` 权限。
 
 云服务到期后，应用仍可读取和导出用户保留的备份。OAuth 导出独立于网页导出开关。上传沿用祈愿云权益、UID 数量及数据校验。同一账号对已保存记录 ID 的重试保留已存记录。第三方上传仅进入当前通行证的备份，独立于旧客户端写入和共享祈愿统计。同一账号、UID 和 ID 有两种来源时，读取优先采用旧客户端记录。分页、比较或保存 ID 时使用十进制字符串或 64 位整数，避免 JavaScript `number` 精度丢失。
 
@@ -83,18 +87,19 @@
 
 ## 运行 Windows 示例
 
-此示例通过 HTTP 环回接收授权码。使用 .NET 11 SDK，并为示例登记 `http://127.0.0.1/hutao/callback`，授予 `identity gacha.read gacha.upload`，并使用隔离测试账号。示例通过 Windows DPAPI 保存凭据，使用真实的临时环回端口和默认浏览器。
+此示例通过 HTTP 环回接收授权码。使用 .NET 11 SDK，并为示例登记 `http://127.0.0.1/hutao/callback`，授予 `identity profile gacha.read gacha.upload`，并使用隔离测试账号。示例通过 Windows DPAPI 保存凭据，使用真实的临时环回端口和默认浏览器。
 
 ```powershell
 $hutaoClientId = '替换为维护者发放的客户端 ID'
 dotnet run --project samples/DesktopAuthorization -- https://hutao.example $hutaoClientId sign-in
 dotnet run --project samples/DesktopAuthorization -- https://hutao.example $hutaoClientId me
+dotnet run --project samples/DesktopAuthorization -- https://hutao.example $hutaoClientId profile
 dotnet run --project samples/DesktopAuthorization -- https://hutao.example $hutaoClientId entries
 dotnet run --project samples/DesktopAuthorization -- https://hutao.example $hutaoClientId read 100000003
 dotnet run --project samples/DesktopAuthorization -- https://hutao.example $hutaoClientId upload wishes.json
 ```
 
-`upload-status` 查询上传资格，`export <uid>` 将 UIGF 文件内容写入标准输出。普通 `sign-in` 不申请删除权限；在应用获批后，使用 `sign-in --allow-delete` 重新授权，再用 `delete <uid>` 删除隔离测试账号指定 UID 的整份备份。请勿用生产档案试运行删除命令。
+`profile` 读取当前通行证的资料，`upload-status` 查询上传资格，`export <uid>` 将 UIGF 文件内容写入标准输出。普通 `sign-in` 不申请删除权限；在应用获批后，使用 `sign-in --allow-delete` 重新授权，再用 `delete <uid>` 删除隔离测试账号指定 UID 的整份备份。请勿用生产档案试运行删除命令。
 
 执行 `read` 会将记录逐条输出为 JSON 行，`upload` 接受上一节的 JSON 结构。示例需要系统信任胡桃云站点的 HTTPS 证书。
 

@@ -1412,7 +1412,7 @@ public sealed class WebPortalHttpTests
         const string developer = "/api/web/account/developer-applications";
         const string api = "/api/desktop-auth/";
         const string redirectUri = "http://127.0.0.1:49152/hutao/callback";
-        const string allScopes = "identity gacha.read gacha.upload";
+        const string allScopes = "identity profile gacha.read gacha.upload";
         var registration = new
         {
             Name = "Wish Fixture", Publisher = "Test Publisher", ProjectUrl = "https://example.com/wish",
@@ -1586,6 +1586,24 @@ public sealed class WebPortalHttpTests
         JsonElement subject = await account.Content.ReadFromJsonAsync<JsonElement>();
         Assert.NotEmpty(subject.GetProperty("sub").GetString()!);
         Assert.Single(subject.EnumerateObject());
+        using HttpResponseMessage profile = await ResourceAsync(first.AccessToken, api + "profile");
+        profile.EnsureSuccessStatusCode();
+        JsonElement accountProfile = await profile.Content.ReadFromJsonAsync<JsonElement>();
+        Assert.Equal("other@example.com", accountProfile.GetProperty("email").GetString());
+        Assert.False(accountProfile.GetProperty("emailVerified").GetBoolean());
+        Assert.False(accountProfile.GetProperty("githubLinked").GetBoolean());
+        Assert.Equal(JsonValueKind.Null, accountProfile.GetProperty("githubAccount").ValueKind);
+        Assert.False(accountProfile.TryGetProperty("hasPassword", out _));
+        environment.Context.OAuthBindIdentities.Add(new()
+        {
+            UserId = 2, ProviderKind = OAuthProviderKind.Github, ProviderId = "desktop-profile", DisplayName = "octocat", RefreshToken = string.Empty,
+        });
+        await environment.Context.SaveChangesAsync();
+        using HttpResponseMessage linkedProfile = await ResourceAsync(first.AccessToken, api + "profile");
+        linkedProfile.EnsureSuccessStatusCode();
+        JsonElement linked = await linkedProfile.Content.ReadFromJsonAsync<JsonElement>();
+        Assert.True(linked.GetProperty("githubLinked").GetBoolean());
+        Assert.Equal("octocat", linked.GetProperty("githubAccount").GetProperty("username").GetString());
         using HttpResponseMessage legacy = await ResourceAsync(first.AccessToken, "/GachaLog/Entries");
         Assert.Equal((int)ReturnCode.LoginFail, (await legacy.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("retcode").GetInt32());
         using HttpResponseMessage crossAccount = await ResourceAsync(first.AccessToken, api + "gacha/records/100000001");
@@ -1750,6 +1768,8 @@ public sealed class WebPortalHttpTests
         var limited = (await scoped.Content.ReadFromJsonAsync<DesktopTokenResponse>())!;
         using HttpResponseMessage scopeDenied = await ResourceAsync(limited.AccessToken, api + "gacha/records", upload);
         Assert.Equal(HttpStatusCode.Forbidden, scopeDenied.StatusCode);
+        using HttpResponseMessage profileDenied = await ResourceAsync(limited.AccessToken, api + "profile");
+        Assert.Equal(HttpStatusCode.Forbidden, profileDenied.StatusCode);
         using HttpResponseMessage listed = await user.SendAsync(HttpMethod.Get, grants);
         Assert.Equal(clientId, Assert.Single((await listed.Content.ReadFromJsonAsync<JsonElement>()).EnumerateArray()).GetProperty("clientId").GetString());
         string pending = await ApproveAsync(allScopes);
