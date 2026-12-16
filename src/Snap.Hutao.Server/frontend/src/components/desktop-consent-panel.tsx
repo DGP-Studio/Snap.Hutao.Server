@@ -8,7 +8,7 @@ import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { desktopConsentPath, isDesktopConsentRequest, loginPath } from '@/i18n/routing';
 import { errorKey, PortalError, portalJson, web } from '@/lib/portal';
-import { DesktopPermissions } from './desktop-applications';
+import { DesktopPermissions, displayedScope } from './desktop-applications';
 import { ActionProgress, PortalErrorNotice } from './portal-feedback';
 
 type Consent = {
@@ -69,6 +69,7 @@ export function DesktopConsentPanel() {
       const { callback, openApp } = await portalJson<{ callback: string; openApp?: boolean }>(endpoint, 'POST', {
         UserId: consent.userId,
         Approve: approved,
+        DisplayedScope: approved ? displayedScope(consent.scope) : undefined,
       });
       if (openApp) setCompleted({ request, callback, approved });
       else window.location.replace(callback);

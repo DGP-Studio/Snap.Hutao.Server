@@ -1464,7 +1464,11 @@ public sealed class WebPortalHttpTests
         using HttpResponseMessage unavailable = await user.SendAsync(HttpMethod.Get, AuthorizePath("identity", redirectUri));
         Assert.Equal(HttpStatusCode.BadRequest, unavailable.StatusCode);
         string reviewPath = management + "/requests/" + requestId + "/review";
-        using HttpResponseMessage approvedApp = await admin.WriteAsync(HttpMethod.Post, reviewPath, new { Approve = true });
+        using HttpResponseMessage legacyReview = await admin.WriteAsync(HttpMethod.Post, reviewPath, new { Approve = true, ReviewedScope = allScopes });
+        Assert.Equal(HttpStatusCode.Conflict, legacyReview.StatusCode);
+        using HttpResponseMessage partialReview = await admin.WriteAsync(HttpMethod.Post, reviewPath, new { Approve = true, DisplayedScope = "identity gacha.read gacha.upload" });
+        Assert.Equal(HttpStatusCode.Conflict, partialReview.StatusCode);
+        using HttpResponseMessage approvedApp = await admin.WriteAsync(HttpMethod.Post, reviewPath, new { Approve = true, DisplayedScope = allScopes });
         Assert.Equal(HttpStatusCode.NoContent, approvedApp.StatusCode);
         using HttpResponseMessage staleReview = await admin.WriteAsync(HttpMethod.Post, reviewPath, new { Approve = false, Reason = "Outdated" });
         Assert.Equal(HttpStatusCode.Conflict, staleReview.StatusCode);
@@ -1506,7 +1510,9 @@ public sealed class WebPortalHttpTests
             Uri page = new(new Uri("https://localhost"), Assert.IsType<Uri>(start.Headers.Location, exactMatch: false));
             Assert.Equal(page.PathAndQuery, WebPortalRoutes.GetDestination(page.PathAndQuery));
             string handle = QueryHelpers.ParseQuery(page.Query)["request"].ToString();
-            Assert.Equal(scope.Contains("gacha.delete", StringComparison.Ordinal) ? 46 : 43, handle.Length);
+            string prefix = scope.Contains("profile", StringComparison.Ordinal) ? "v3_" : scope.Contains("gacha.delete", StringComparison.Ordinal) ? "v2_" : string.Empty;
+            Assert.StartsWith(prefix, handle);
+            Assert.Equal(43 + prefix.Length, handle.Length);
             return "/api/web/desktop-authorization/" + handle;
         }
 
@@ -1522,7 +1528,7 @@ public sealed class WebPortalHttpTests
             Assert.Equal(scope, details.GetProperty("scope").GetString());
             using HttpResponseMessage changed = await user.WriteAsync(HttpMethod.Post, path, new { UserId = 1, Approve = true });
             Assert.Equal(HttpStatusCode.Conflict, changed.StatusCode);
-            using HttpResponseMessage approved = await user.WriteAsync(HttpMethod.Post, path, new { UserId = 2, Approve = true });
+            using HttpResponseMessage approved = await user.WriteAsync(HttpMethod.Post, path, new { UserId = 2, Approve = true, DisplayedScope = scope });
             approved.EnsureSuccessStatusCode();
             JsonElement result = await approved.Content.ReadFromJsonAsync<JsonElement>();
             Assert.False(result.GetProperty("openApp").GetBoolean());
@@ -1567,6 +1573,15 @@ public sealed class WebPortalHttpTests
         Assert.Equal(HttpStatusCode.BadRequest, externalRedirect.StatusCode);
         Assert.Null(externalRedirect.Headers.Location);
 
+        string missingPath = await StartConsentAsync(allScopes);
+        using HttpResponseMessage missingScope = await user.WriteAsync(HttpMethod.Post, missingPath, new { UserId = 2, Approve = true });
+        Assert.Equal(HttpStatusCode.Conflict, missingScope.StatusCode);
+        string partialPath = await StartConsentAsync(allScopes);
+        using HttpResponseMessage partialScope = await user.WriteAsync(HttpMethod.Post, partialPath, new { UserId = 2, Approve = true, DisplayedScope = "identity gacha.read gacha.upload" });
+        Assert.Equal(HttpStatusCode.Conflict, partialScope.StatusCode);
+        using HttpResponseMessage spent = await user.SendAsync(HttpMethod.Get, partialPath);
+        Assert.Equal(HttpStatusCode.NotFound, spent.StatusCode);
+
         string cancelledPath = await StartConsentAsync(allScopes);
         using HttpResponseMessage cancelled = await user.WriteAsync(HttpMethod.Post, cancelledPath, new { UserId = 2, Approve = false });
         Uri cancelledCallback = new((await cancelled.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("callback").GetString()!);
@@ -1603,6 +1618,8 @@ public sealed class WebPortalHttpTests
         linkedProfile.EnsureSuccessStatusCode();
         JsonElement linked = await linkedProfile.Content.ReadFromJsonAsync<JsonElement>();
         Assert.True(linked.GetProperty("githubLinked").GetBoolean());
+        Assert.Equal(4, linked.EnumerateObject().Count());
+        Assert.Single(linked.GetProperty("githubAccount").EnumerateObject());
         Assert.Equal("octocat", linked.GetProperty("githubAccount").GetProperty("username").GetString());
         using HttpResponseMessage legacy = await ResourceAsync(first.AccessToken, "/GachaLog/Entries");
         Assert.Equal((int)ReturnCode.LoginFail, (await legacy.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("retcode").GetInt32());

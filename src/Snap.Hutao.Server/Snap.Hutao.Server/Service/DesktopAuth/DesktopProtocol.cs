@@ -105,7 +105,8 @@ internal static partial class DesktopProtocol
 
     internal static bool IsConsentRequestId(string value)
     {
-        return IsHandle(value) || (value.StartsWith("v2_", StringComparison.Ordinal) && IsHandle(value[3..]));
+        return IsHandle(value)
+            || ((value.StartsWith("v2_", StringComparison.Ordinal) || value.StartsWith("v3_", StringComparison.Ordinal)) && IsHandle(value[3..]));
     }
 
     internal static bool IsHandle(string? value)

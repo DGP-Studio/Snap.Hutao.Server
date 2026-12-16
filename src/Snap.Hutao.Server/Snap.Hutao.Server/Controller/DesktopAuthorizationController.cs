@@ -63,8 +63,9 @@ public sealed class DesktopAuthorizationController : ControllerBase
             return BadRequest(new { error = "invalid_scope" });
         }
 
-        // An older consent UI or server cannot display the delete permission and must reject its request.
-        string requestId = (scopes.HasFlag(DesktopScope.GachaDelete) ? "v2_" : string.Empty) + DesktopProtocol.NewSecret();
+        // Older pages and servers must reject requests for permissions they cannot display.
+        string prefix = scopes.HasFlag(DesktopScope.Profile) ? "v3_" : scopes.HasFlag(DesktopScope.GachaDelete) ? "v2_" : string.Empty;
+        string requestId = prefix + DesktopProtocol.NewSecret();
         string browserSecret = DesktopProtocol.NewSecret();
         await flow.StoreAsync(requestId, browserSecret, new()
         {

@@ -126,7 +126,7 @@
   },
   "desktopApps": {
     "identity": "识别你的胡桃通行证",
-    "profile": "读取你的胡桃通行证邮箱与 GitHub 绑定",
+    "profile": "读取你的胡桃通行证邮箱、邮箱验证状态及已绑定的 GitHub 用户名",
     "gachaRead": "读取云端祈愿记录",
     "gachaDelete": "无需再次确认即可永久删除指定 UID 的整份云备份，包括胡桃和其他应用上传的记录。",
     "scopeChange": "申请新增权限",

@@ -126,7 +126,7 @@
   },
   "desktopApps": {
     "identity": "Identify your Hutao Passport",
-    "profile": "Read your Hutao Passport email and GitHub binding",
+    "profile": "Read your Hutao Passport email, its verification status, and your linked GitHub username, if any",
     "gachaRead": "Read cloud wish records",
     "gachaDelete": "Permanently delete a UID’s entire cloud backup, including uploads from Snap Hutao and other apps, without further confirmation.",
     "scopeChange": "Request additional permissions",

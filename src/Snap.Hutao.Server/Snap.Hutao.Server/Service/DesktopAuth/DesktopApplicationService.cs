@@ -103,8 +103,11 @@ public sealed class DesktopApplicationService
         request.ReviewerId = actorId;
         if (decision.Approve is true)
         {
-            if ((request.TargetClientId.HasValue || request.Scopes.HasFlag(DesktopScope.GachaDelete))
-                && (!DesktopProtocol.TryParseScope(decision.ReviewedScope, out DesktopScope reviewed) || reviewed != request.Scopes))
+            // Older consoles echoed ReviewedScope even for permissions they did not render.
+            bool profile = request.Scopes.HasFlag(DesktopScope.Profile);
+            string? displayed = decision.DisplayedScope ?? (profile ? null : decision.ReviewedScope);
+            if ((profile || request.TargetClientId.HasValue || request.Scopes.HasFlag(DesktopScope.GachaDelete) || displayed is not null)
+                && (!DesktopProtocol.TryParseScope(displayed, out DesktopScope reviewed) || reviewed != request.Scopes))
             {
                 return StatusCodes.Status409Conflict;
             }

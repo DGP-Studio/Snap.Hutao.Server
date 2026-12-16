@@ -13,7 +13,7 @@
 | 权限 | 可调用的功能 |
 | --- | --- |
 | `identity` | 获取当前用户在本应用中的稳定标识 |
-| `profile` | 读取当前用户的邮箱、邮箱验证状态与 GitHub 绑定 |
+| `profile` | 读取通行证邮箱、邮箱验证状态、GitHub 绑定状态及已绑定的 GitHub 用户名 |
 | `gacha.read` | 查询当前用户的祈愿备份并分页读取 |
 | `gacha.upload` | 为当前用户上传祈愿记录。服务端同时验证账号权益 |
 | `gacha.delete` | 永久删除指定 UID 的整份云备份，包括胡桃和其他应用上传的记录。需要有效祈愿云权益 |
@@ -34,14 +34,16 @@
 | `response_type` | `code` |
 | `client_id` | 应用审核通过后发放的客户端 ID |
 | `redirect_uri` | 当次带端口的环回 URL，例如 `http://127.0.0.1:49152/hutao/callback`，或已登记的完整自定义协议地址 |
-| `scope` | 空格分隔的所需权限，例如 `identity profile gacha.read gacha.upload` |
+| `scope` | 空格分隔的所需权限，例如 `identity gacha.read gacha.upload` |
 | `state` | 22 至 128 个 Base64URL 字符。示例对 32 个随机字节做 Base64URL 编码 |
 | `code_challenge_method` | `S256` |
 | `code_challenge` | 由当前 verifier 计算的 PKCE challenge |
 
 [原生应用的自定义协议回调](https://www.rfc-editor.org/rfc/rfc8252.html#section-7.1) · [HTTP 环回回调](https://www.rfc-editor.org/rfc/rfc8252.html#section-7.3)
 
-## 同步祈愿记录
+## 读取账号资料与同步祈愿记录
+
+回调和换码响应都不包含用户资料。仅需识别账号时，申请 `identity` 并用 `GET /me` 返回的 `sub` 关联本地账号。还需要展示邮箱或 GitHub 用户名时，同时申请 `profile` 并调用 `GET /profile`。两项权限彼此独立，邮箱和用户名可能变化。
 
 将访问凭据放在 `Authorization: Bearer <access_token>`。第三方资源接口位于 `/api/desktop-auth` 下。
 
@@ -87,19 +89,25 @@
 
 ## 运行 Windows 示例
 
-此示例通过 HTTP 环回接收授权码。使用 .NET 11 SDK，并为示例登记 `http://127.0.0.1/hutao/callback`，授予 `identity profile gacha.read gacha.upload`，并使用隔离测试账号。示例通过 Windows DPAPI 保存凭据，使用真实的临时环回端口和默认浏览器。
+此示例通过 HTTP 环回接收授权码。使用 .NET 11 SDK，并为示例登记 `http://127.0.0.1/hutao/callback`，授予 `identity gacha.read gacha.upload`，并使用隔离测试账号。示例通过 Windows DPAPI 保存凭据，使用真实的临时环回端口和默认浏览器。
 
 ```powershell
 $hutaoClientId = '替换为维护者发放的客户端 ID'
 dotnet run --project samples/DesktopAuthorization -- https://hutao.example $hutaoClientId sign-in
 dotnet run --project samples/DesktopAuthorization -- https://hutao.example $hutaoClientId me
-dotnet run --project samples/DesktopAuthorization -- https://hutao.example $hutaoClientId profile
 dotnet run --project samples/DesktopAuthorization -- https://hutao.example $hutaoClientId entries
 dotnet run --project samples/DesktopAuthorization -- https://hutao.example $hutaoClientId read 100000003
 dotnet run --project samples/DesktopAuthorization -- https://hutao.example $hutaoClientId upload wishes.json
 ```
 
-`profile` 读取当前通行证的资料，`upload-status` 查询上传资格，`export <uid>` 将 UIGF 文件内容写入标准输出。普通 `sign-in` 不申请删除权限；在应用获批后，使用 `sign-in --allow-delete` 重新授权，再用 `delete <uid>` 删除隔离测试账号指定 UID 的整份备份。请勿用生产档案试运行删除命令。
+普通 `sign-in` 不申请资料权限。需要资料的已有应用先在「我的应用」申请新增 `profile` 权限，审批通过后再重新授权。可同时传入 `--profile` 和 `--allow-delete`，前提是两项权限均已获批。
+
+```powershell
+dotnet run --project samples/DesktopAuthorization -- https://hutao.example $hutaoClientId sign-in --profile
+dotnet run --project samples/DesktopAuthorization -- https://hutao.example $hutaoClientId profile
+```
+
+`upload-status` 查询上传资格，`export <uid>` 将 UIGF 文件内容写入标准输出。普通 `sign-in` 不申请删除权限；在应用获批后，使用 `sign-in --allow-delete` 重新授权，再用 `delete <uid>` 删除隔离测试账号指定 UID 的整份备份。请勿用生产档案试运行删除命令。
 
 执行 `read` 会将记录逐条输出为 JSON 行，`upload` 接受上一节的 JSON 结构。示例需要系统信任胡桃云站点的 HTTPS 证书。
 
@@ -109,7 +117,13 @@ dotnet run --project samples/DesktopAuthorization -- https://hutao.example $huta
 
 升级时先应用 `AddDesktopScopeRequests`，历史申请继续作为新应用登记记录。混合版本期间，在入口暂停扩权提交（`POST /api/web/account/developer-applications/{clientId}/scope-requests`）及新权限的申请和审批；全部实例升级后再开放，避免旧版审核程序将扩权申请批准为新应用。
 
+全部实例和网页升级后再开放 `profile` 申请、登记、审批和授权。含 `profile` 的授权请求使用 `v3_` 前缀，旧页面或旧服务端会拒绝。新页面在批准时提交实际显示的权限，旧页面无法批准含 `profile` 的请求或申请。
+
 ### 回滚
+
+**回滚到不支持 `profile` 的版本时**，先关闭桌面应用申请、扩权、登记和 `GET /api/desktop-auth/authorize`，等待在途请求结束。由新版处理完或拒绝所有含 `profile` 的待审登记和扩权申请，再暂停审批并等在途审批完成。确认队列已清空这些申请后，才可恢复旧版审批。若需保留待审申请，审批入口须继续由新版处理或返回 HTTP 503。
+
+将 `GET/POST /api/web/desktop-authorization/{requestId}` 留在新版处理，直到待确认请求全部完成或过期（停止发起后最多 10 分钟）。也可以先在入口拒绝这些请求并等在途确认结束，再切换旧版。切换后用户可从应用重新发起授权。回滚不会撤销已有授权，若需永久收回访问权，先撤销授权或停用应用。
 
 回滚本次扩权功能前，关闭扩权申请、桌面应用登记及审批入口，等待在途请求结束。保留迁移时，不要让旧版审核程序接手含扩权申请的队列。
 

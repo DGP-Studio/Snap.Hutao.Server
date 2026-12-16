@@ -20,8 +20,8 @@ const developerApplications = account + '/developer-applications';
 const developerClientId = '4fa55465-4cf3-4d4e-a1d0-23f32a2fe2e1';
 const desktopGrants = account + '/desktop-applications';
 const desktopRequest = 'p'.repeat(43);
-const desktopApprovalRequest = 'v2_' + 'q'.repeat(43);
-const desktopCustomApprovalRequest = 'r'.repeat(43);
+const desktopApprovalRequest = 'v3_' + 'q'.repeat(43);
+const desktopCustomApprovalRequest = 'v2_' + 'r'.repeat(43);
 const desktopCustomDenialRequest = 's'.repeat(43);
 const desktopCustomUri = 'teyvatguide://oauth/hutao/callback';
 const desktopPage = '/desktop-authorize/?request=' + desktopRequest;
@@ -641,6 +641,9 @@ async function checkDesktopAuthorization(browser, local, localCallback, callback
     await administrator.getByLabel('Publisher').fill('Test Publisher');
     await administrator.getByLabel('Project website').fill('https://example.com/wish');
     await administrator.getByLabel('Callback URL').fill('http://127.0.0.1/hutao/callback');
+    const profilePermission = administrator.getByLabel(/linked GitHub username/);
+    assert.equal(await profilePermission.isChecked(), false);
+    await profilePermission.check();
     await administrator.getByLabel('Read cloud wish records', { exact: true }).check();
     await administrator.getByLabel('Upload wish records', { exact: true }).check();
     const deletePermission = administrator.getByLabel(/Permanently delete a UID/);
@@ -658,6 +661,7 @@ async function checkDesktopAuthorization(browser, local, localCallback, callback
     await user.getByText('Test Publisher', { exact: true }).waitFor();
     await user.getByText('Upload wish records', { exact: true }).waitFor();
     assert.equal(await user.getByText(/Permanently delete a UID/).count(), 0);
+    assert.equal(await user.getByText(/linked GitHub username/).count(), 0);
     await user.getByRole('button', { name: 'Switch language to 简体中文' }).click();
     await user.getByText('当前登录账号', { exact: true }).waitFor();
     await user.getByRole('button', { name: '切换到英语' }).click();
@@ -672,6 +676,10 @@ async function checkDesktopAuthorization(browser, local, localCallback, callback
     await user.getByRole('alert').getByText(/This authorization request has expired/).waitFor();
     assert.equal(await user.getByRole('button', { name: 'Authorize', exact: true }).count(), 0);
     await user.goto(local + desktopApprovalPage);
+    await user.getByText(/email, its verification status, and your linked GitHub username/).waitFor();
+    await user.getByRole('button', { name: 'Switch language to 简体中文' }).click();
+    await user.getByText(/邮箱验证状态及已绑定的 GitHub 用户名/).waitFor();
+    await user.getByRole('button', { name: '切换到英语' }).click();
     await user.getByText(/Permanently delete a UID/).waitFor();
     await user.getByRole('button', { name: 'Authorize', exact: true }).click();
     await user.waitForURL(localCallback + '?code=fixture-code&state=fixture-state');
@@ -847,6 +855,7 @@ async function checkDeveloperPlatform(browser, local, errors) {
     assert.equal(authorization.searchParams.get('client_id'), developerClientId);
     assert.equal(authorization.searchParams.get('redirect_uri'), desktopCustomUri);
     assert.equal(authorization.searchParams.get('scope'), 'identity');
+    assert.equal(await guide.getByText('GET /api/desktop-auth/profile', { exact: true }).count(), 0);
     assert.equal(authorization.searchParams.get('code_challenge_method'), 'S256');
     assert.ok(examples.some((example) => example.startsWith(desktopCustomUri + '?code=AUTHORIZATION_CODE&state=STATE') && example.includes(desktopCustomUri + '?error=access_denied&state=STATE')));
     const tokenExamples = examples.filter((example) => example.startsWith('POST /api/desktop-auth/token'));
@@ -889,6 +898,7 @@ async function checkDeveloperPlatform(browser, local, errors) {
     await chineseGuide.waitFor({ state: 'hidden' });
     await developer.getByRole('button', { name: '切换到英语' }).click();
     await ownedApp.locator('summary').filter({ hasText: 'Request additional permissions' }).click();
+    await ownedApp.getByLabel(/linked GitHub username/).check();
     await ownedApp.getByLabel(/Permanently delete a UID/).check();
     const submitChange = ownedApp.getByRole('button', { name: 'Submit for review' });
     const changeUrl = local + developerApplications + '/' + developerClientId + '/scope-requests';
@@ -922,6 +932,7 @@ async function checkDeveloperPlatform(browser, local, errors) {
     await maintainer.getByText('No applications are awaiting review.').waitFor();
     await refreshApps.click();
     await guideButton.click();
+    await guide.getByText('GET /api/desktop-auth/profile', { exact: true }).waitFor();
     await guide.getByText('DELETE /api/desktop-auth/gacha/records/{uid}', { exact: true }).waitFor();
     await guide.getByRole('button', { name: 'Close integration guide' }).click();
     await disableButton.click();
@@ -1122,7 +1133,7 @@ async function main() {
         const body = await readBody(request);
         assert.deepEqual(body, {
           Name: 'Wish Fixture', Publisher: 'Test Publisher', ProjectUrl: 'https://example.com/wish',
-          RedirectUri: 'http://127.0.0.1/hutao/callback', Scope: 'identity gacha.read gacha.upload gacha.delete',
+          RedirectUri: 'http://127.0.0.1/hutao/callback', Scope: 'identity profile gacha.read gacha.upload gacha.delete',
         });
         desktopApp = {
           clientId: desktopClientId, name: body.Name, publisher: body.Publisher, projectUrl: body.ProjectUrl,
@@ -1142,10 +1153,13 @@ async function main() {
         if (!signedIn) return json(response, 401);
         const authorizationId = route.slice(desktopConsent.length);
         if (!desktopRequests.has(authorizationId)) return json(response, 404, { error: 'desktopRequestExpired' });
-        if (request.method === 'GET') return json(response, 200, { ...desktopApp, scope: authorizationId === desktopRequest ? 'identity gacha.read gacha.upload' : desktopApp.scope, userId: actorId, userName: 'fixture@example.com' });
+        const scope = authorizationId === desktopApprovalRequest ? desktopApp.scope
+          : authorizationId === desktopCustomApprovalRequest ? 'identity gacha.delete' : 'identity gacha.read gacha.upload';
+        if (request.method === 'GET') return json(response, 200, { ...desktopApp, scope, userId: actorId, userName: 'fixture@example.com' });
         assert.equal(request.headers['x-hutao-csrf'], 'fixture-csrf');
         const body = await readBody(request);
         assert.equal(body.UserId, actorId);
+        assert.equal(body.DisplayedScope, body.Approve ? scope : undefined);
         desktopRequests.delete(authorizationId);
         const openApp = authorizationId === desktopCustomApprovalRequest || authorizationId === desktopCustomDenialRequest;
         if (!openApp) desktopGrant = body.Approve;
@@ -1244,7 +1258,7 @@ async function main() {
         if (route.endsWith('/scope-requests')) {
           const original = appRequests.find((app) => app.clientId === developerClientId && app.userId === actorId);
           const { SubmissionId, Scope } = await readBody(request);
-          assert.equal(Scope, 'gacha.delete');
+          assert.equal(Scope, 'profile gacha.delete');
           appRequests.push({ ...original, id: SubmissionId, kind: 'scopeChange', scope: Scope, status: 'pending' });
           return json(response, 201, { id: SubmissionId });
         }
@@ -1273,7 +1287,8 @@ async function main() {
         assert.equal(request.headers['x-hutao-csrf'], 'fixture-csrf');
         const item = appRequests.find((app) => route === desktopManagement + '/requests/' + app.id + '/review');
         assert.equal(item.status, 'pending');
-        const { Approve, Reason, ReviewedScope } = await readBody(request);
+        const { Approve, Reason, ReviewedScope, DisplayedScope } = await readBody(request);
+        assert.equal(DisplayedScope, Approve ? item.scope : undefined);
         item.status = Approve ? 'approved' : 'rejected';
         if (Approve && item.kind === 'scopeChange') {
           assert.equal(ReviewedScope, item.scope);

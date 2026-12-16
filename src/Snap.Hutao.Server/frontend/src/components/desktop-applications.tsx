@@ -36,11 +36,19 @@ type ApplicationRequest = AppDetails & {
   rejectionReason?: string | null;
 };
 
+function visiblePermissions(scope: string) {
+  const values = new Set(scope.split(' '));
+  return permissions.filter(([value]) => values.has(value));
+}
+
+export function displayedScope(scope: string) {
+  return visiblePermissions(scope).map(([value]) => value).join(' ');
+}
+
 export function DesktopPermissions({ scope }: { scope: string }) {
   const t = useTranslations('desktopApps');
-  const values = new Set(scope.split(' '));
   return <ul className="list-disc space-y-1 pl-5 text-sm">
-    {permissions.filter(([value]) => values.has(value)).map(([value, label]) => <li key={value}>{t(label)}</li>)}
+    {visiblePermissions(scope).map(([value, label]) => <li key={value}>{t(label)}</li>)}
   </ul>;
 }
 
@@ -170,7 +178,7 @@ export function DesktopApplicationAdminPanel() {
       restoreFocus={() => (focusTarget.current?.isConnected ? focusTarget.current : registeredHeading.current)?.focus()}
       onSuccess={() => { focusTarget.current = registeredHeading.current; setSelected(undefined); registered.reload(); requests.reload(); }} />}
     {decision && <ReviewDecisionDialog path={maintenancePath + '/requests/' + decision.request.id + '/review'}
-      name={decision.request.name} reviewedScope={decision.request.scope} approve={decision.approve} onClose={() => setDecision(undefined)} onReviewed={reviewed}
+      name={decision.request.name} reviewedScope={displayedScope(decision.request.scope)} approve={decision.approve} onClose={() => setDecision(undefined)} onReviewed={reviewed}
       restoreFocus={() => (focusTarget.current?.isConnected ? focusTarget.current : reviewHeading.current)?.focus()} />}
   </>;
 }

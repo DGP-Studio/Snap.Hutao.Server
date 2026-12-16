@@ -8,4 +8,7 @@ public sealed class DesktopConsent
     public bool Approve { get; set; }
 
     public int UserId { get; set; }
+
+    [StringLength(100)]
+    public string? DisplayedScope { get; init; }
 }

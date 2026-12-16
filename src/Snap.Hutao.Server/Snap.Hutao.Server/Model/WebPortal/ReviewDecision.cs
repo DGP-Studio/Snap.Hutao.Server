@@ -11,6 +11,9 @@ public sealed class ReviewDecision : IValidatableObject
     [StringLength(100)]
     public string? ReviewedScope { get; init; }
 
+    [StringLength(100)]
+    public string? DisplayedScope { get; init; }
+
     [StringLength(500)]
     public string? Reason { get; init; }
 

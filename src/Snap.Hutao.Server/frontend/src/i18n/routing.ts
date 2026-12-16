@@ -20,7 +20,7 @@ export const accountPaths = {
 export const desktopConsentPath = '/desktop-authorize/';
 
 export function isDesktopConsentRequest(value: string) {
-  return /^(?:v2_)?[A-Za-z0-9_-]{43}$/.test(value);
+  return /^(?:v[23]_)?[A-Za-z0-9_-]{43}$/.test(value);
 }
 
 export function localPath(page = '') {
