@@ -33,7 +33,7 @@ public sealed class DesktopApplicationService
     internal Task<object> ListReviewRequestsAsync(bool processed, int page, CancellationToken cancellationToken)
     {
         var query = database.DesktopApplicationRequests.AsNoTracking()
-            .Where(item => (item.Status != ReviewStatus.Pending) == processed);
+            .Where(item => (item.Status != ReviewStatus.Pending && item.Status != ReviewStatus.PendingProfileRegistration) == processed);
         return ReadRequestsAsync(query, includeAccount: true, page, cancellationToken);
     }
 
@@ -94,7 +94,7 @@ public sealed class DesktopApplicationService
             return StatusCodes.Status404NotFound;
         }
 
-        if (!owner.IsLicensedDeveloper || request.Status != ReviewStatus.Pending)
+        if (!owner.IsLicensedDeveloper || request.Status is not (ReviewStatus.Pending or ReviewStatus.PendingProfileRegistration))
         {
             return StatusCodes.Status409Conflict;
         }
@@ -204,7 +204,8 @@ public sealed class DesktopApplicationService
             kind = item.TargetClientId.HasValue ? "scopeChange" : "registration",
             currentScope = item.CurrentScopes.HasValue ? DesktopProtocol.FormatScope(item.CurrentScopes.Value) : null,
             scope = DesktopProtocol.FormatScope(item.Scopes),
-            status = item.DisabledAt.HasValue ? "disabled" : item.Status.ToString().ToLowerInvariant(),
+            status = item.DisabledAt.HasValue ? "disabled"
+                : item.Status == ReviewStatus.PendingProfileRegistration ? "pending" : item.Status.ToString().ToLowerInvariant(),
             createdAt = item.CreatedAt,
             reviewedAt = item.ReviewedAt,
             reviewerId = item.ReviewerId,
@@ -308,11 +309,17 @@ public sealed class DesktopApplicationService
 
         // Keep the count and insertion under the same owner lock as approval and revocation.
         int pending = await database.DesktopApplicationRequests
-            .Where(item => item.UserId == userId && item.Status == ReviewStatus.Pending)
+            .Where(item => item.UserId == userId && (item.Status == ReviewStatus.Pending || item.Status == ReviewStatus.PendingProfileRegistration))
             .Take(MaxPendingRequests).CountAsync(cancellationToken).ConfigureAwait(false);
         if (pending == MaxPendingRequests)
         {
             return (StatusCodes.Status409Conflict, null, "desktopPendingLimit");
+        }
+
+        // Scope changes already require an exact scope match on older servers. Registrations did not.
+        if (!target.HasValue && details.Scopes.HasFlag(DesktopScope.Profile))
+        {
+            details.Status = ReviewStatus.PendingProfileRegistration;
         }
 
         details.Id = Guid.NewGuid();

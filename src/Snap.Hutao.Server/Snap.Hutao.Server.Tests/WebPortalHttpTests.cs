@@ -1441,6 +1441,8 @@ public sealed class WebPortalHttpTests
         JsonElement draft = Assert.Single((await pendingApps.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("items").EnumerateArray());
         Assert.Equal("pending", draft.GetProperty("status").GetString());
         Assert.False(draft.TryGetProperty("clientId", out _));
+        // The old approval handler accepts only ReviewStatus.Pending.
+        Assert.False(await environment.Context.DesktopApplicationRequests.AnyAsync(item => item.Id == Guid.Parse(requestId) && item.Status == ReviewStatus.Pending));
         Assert.Equal(1, await environment.Context.DesktopApplications.CountAsync());
         string clientId = requestId;
 
@@ -1587,7 +1589,15 @@ public sealed class WebPortalHttpTests
         Uri cancelledCallback = new((await cancelled.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("callback").GetString()!);
         Assert.Equal("access_denied", QueryHelpers.ParseQuery(cancelledCallback.Query)["error"].ToString());
 
+        // An older server looks up plain SHA-256 digests and must not consume profile credentials.
+        static string LegacyHash(string credential)
+        {
+            return Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(credential)));
+        }
+
         string code = await ApproveAsync(allScopes);
+        string legacyCodeHash = LegacyHash(code);
+        Assert.False(await environment.Context.DesktopGrants.AnyAsync(grant => grant.CodeHash == legacyCodeHash));
         using HttpResponseMessage wrongVerifier = await ExchangeAsync(code, new string('A', 43));
         Assert.Equal(HttpStatusCode.BadRequest, wrongVerifier.StatusCode);
         HttpResponseMessage[] exchanges = await Task.WhenAll(ExchangeAsync(code, verifier), ExchangeAsync(code, verifier));
@@ -1596,6 +1606,8 @@ public sealed class WebPortalHttpTests
         var first = (await issued.Content.ReadFromJsonAsync<DesktopTokenResponse>())!;
         Assert.True(issued.Headers.CacheControl?.NoStore);
         Assert.Equal(allScopes, first.Scope);
+        string legacyRefreshHash = LegacyHash(first.RefreshToken);
+        Assert.False(await environment.Context.DesktopTokens.AnyAsync(token => token.Hash == legacyRefreshHash));
 
         using HttpResponseMessage account = await ResourceAsync(first.AccessToken, api + "me");
         JsonElement subject = await account.Content.ReadFromJsonAsync<JsonElement>();
@@ -1685,6 +1697,8 @@ public sealed class WebPortalHttpTests
         var refreshed = (await rotated.Content.ReadFromJsonAsync<DesktopTokenResponse>())!;
         Assert.NotEqual(first.RefreshToken, refreshed.RefreshToken);
         Assert.Equal(allScopes, refreshed.Scope);
+        string legacyRotatedHash = LegacyHash(refreshed.RefreshToken);
+        Assert.False(await environment.Context.DesktopTokens.AnyAsync(token => token.Hash == legacyRotatedHash));
         using HttpResponseMessage oldRefresh = await ResourceAsync(refreshed.AccessToken, deletePath, method: HttpMethod.Delete);
         Assert.Equal(HttpStatusCode.Forbidden, oldRefresh.StatusCode);
         using HttpResponseMessage refreshedAccount = await ResourceAsync(refreshed.AccessToken, api + "me");
@@ -1780,9 +1794,23 @@ public sealed class WebPortalHttpTests
         Assert.Equal(DesktopResourcesController.ExportRecordLimit,
             (await atLimit.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("hk4e")[0].GetProperty("list").GetArrayLength());
 
-        using HttpResponseMessage scoped = await ExchangeAsync(await ApproveAsync("identity"), verifier);
+        using HttpResponseMessage profileOnly = await ExchangeAsync(await ApproveAsync("profile"), verifier);
+        profileOnly.EnsureSuccessStatusCode();
+        var profileTokens = (await profileOnly.Content.ReadFromJsonAsync<DesktopTokenResponse>())!;
+        using HttpResponseMessage identityDenied = await ResourceAsync(profileTokens.AccessToken, api + "me");
+        Assert.Equal(HttpStatusCode.Forbidden, identityDenied.StatusCode);
+        using HttpResponseMessage renewedProfile = await RefreshAsync(profileTokens.RefreshToken);
+        renewedProfile.EnsureSuccessStatusCode();
+        Assert.Equal("profile", (await renewedProfile.Content.ReadFromJsonAsync<DesktopTokenResponse>())!.Scope);
+
+        string identityCode = await ApproveAsync("identity");
+        string identityCodeHash = LegacyHash(identityCode);
+        Assert.True(await environment.Context.DesktopGrants.AnyAsync(grant => grant.CodeHash == identityCodeHash));
+        using HttpResponseMessage scoped = await ExchangeAsync(identityCode, verifier);
         scoped.EnsureSuccessStatusCode();
         var limited = (await scoped.Content.ReadFromJsonAsync<DesktopTokenResponse>())!;
+        string identityRefreshHash = LegacyHash(limited.RefreshToken);
+        Assert.True(await environment.Context.DesktopTokens.AnyAsync(token => token.Hash == identityRefreshHash));
         using HttpResponseMessage scopeDenied = await ResourceAsync(limited.AccessToken, api + "gacha/records", upload);
         Assert.Equal(HttpStatusCode.Forbidden, scopeDenied.StatusCode);
         using HttpResponseMessage profileDenied = await ResourceAsync(limited.AccessToken, api + "profile");
@@ -2037,6 +2065,8 @@ public sealed class WebPortalHttpTests
         }
 
         DesktopApplicationRequest[] ownPending = Enumerable.Range(0, 4).Select(_ => MakeRequest(1, ReviewStatus.Pending)).ToArray();
+        ownPending[0].Status = ReviewStatus.PendingProfileRegistration;
+        ownPending[0].Scopes |= DesktopScope.Profile;
         environment.Context.DesktopApplicationRequests.AddRange(ownPending);
         environment.Context.DesktopApplicationRequests.AddRange(Enumerable.Range(0, 22).Select(_ => MakeRequest(2, ReviewStatus.Pending)));
         environment.Context.DesktopApplicationRequests.AddRange(Enumerable.Range(0, 26).Select(_ => MakeRequest(1, ReviewStatus.Rejected)));

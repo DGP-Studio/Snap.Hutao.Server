@@ -129,7 +129,8 @@ public sealed class AccountManagementService
         IQueryable<LicenseApplicationRecord> licenseRequests = db.Licenses.Where(application => application.UserId == userId
             && (application.Status == ReviewStatus.Pending || (!enabled && application.Status == ReviewStatus.Approved)));
         IQueryable<DesktopApplicationRequest> pendingApps = db.DesktopApplicationRequests
-            .Where(application => application.UserId == userId && application.Status == ReviewStatus.Pending);
+            .Where(application => application.UserId == userId
+                && (application.Status == ReviewStatus.Pending || application.Status == ReviewStatus.PendingProfileRegistration));
 
         if (!string.Equals(user.ConcurrencyStamp, update.Revision, StringComparison.Ordinal))
         {
