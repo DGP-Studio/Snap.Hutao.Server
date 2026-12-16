@@ -10,4 +10,5 @@ public enum DesktopScope
     GachaRead = 2,
     GachaUpload = 4,
     GachaDelete = 8,
+    Profile = 16,
 }

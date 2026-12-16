@@ -39,8 +39,9 @@ public sealed class DesktopTokenService
         }
 
         string hash = DesktopProtocol.Hash(request.Code!);
+        string profileHash = HashProfileCredential(request.Code!);
         Guid? grantId = await database.DesktopGrants
-            .Where(grant => grant.CodeHash == hash && grant.ApplicationId == request.ClientId)
+            .Where(grant => (grant.CodeHash == hash || grant.CodeHash == profileHash) && grant.ApplicationId == request.ClientId)
             .Select(grant => (Guid?)grant.Id)
             .SingleOrDefaultAsync(cancellationToken).ConfigureAwait(false);
 
@@ -54,7 +55,7 @@ public sealed class DesktopTokenService
 
         DateTime now = DateTime.UtcNow;
         DesktopGrant? grant = await ActiveGrants(now).SingleOrDefaultAsync(item => item.Id == id, cancellationToken).ConfigureAwait(false);
-        if (grant is null || grant.CodeHash != hash || grant.CodeExpiresAt <= now
+        if (grant is null || grant.CodeHash != (grant.Scopes.HasFlag(DesktopScope.Profile) ? profileHash : hash) || grant.CodeExpiresAt <= now
             || !string.Equals(grant.RedirectUri, request.RedirectUri, StringComparison.Ordinal)
             || !DesktopProtocol.VerifyChallenge(request.CodeVerifier!, grant.Challenge))
         {
@@ -75,27 +76,28 @@ public sealed class DesktopTokenService
             return null;
         }
 
-        Guid? grantId = await database.DesktopTokens
-            .Where(token => token.Hash == hash && token.IsRefresh && token.Grant.ApplicationId == request.ClientId)
-            .Select(token => (Guid?)token.GrantId)
+        string profileHash = HashProfileCredential(request.RefreshToken!);
+        var match = await database.DesktopTokens
+            .Where(token => (token.Hash == hash || token.Hash == profileHash) && token.IsRefresh && token.Grant.ApplicationId == request.ClientId)
+            .Select(token => new { token.GrantId, token.Hash })
             .SingleOrDefaultAsync(cancellationToken).ConfigureAwait(false);
 
-        if (grantId is not Guid id)
+        if (match is null)
         {
             return null;
         }
 
         using IDbContextTransaction transaction = await database.Database.BeginTransactionAsync(cancellationToken).ConfigureAwait(false);
-        await LockGrantAsync(id, cancellationToken).ConfigureAwait(false);
+        await LockGrantAsync(match.GrantId, cancellationToken).ConfigureAwait(false);
 
         DateTime now = DateTime.UtcNow;
-        DesktopGrant? grant = await ActiveGrants(now).SingleOrDefaultAsync(item => item.Id == id, cancellationToken).ConfigureAwait(false);
-        if (grant is null)
+        DesktopGrant? grant = await ActiveGrants(now).SingleOrDefaultAsync(item => item.Id == match.GrantId, cancellationToken).ConfigureAwait(false);
+        if (grant is null || match.Hash != (grant.Scopes.HasFlag(DesktopScope.Profile) ? profileHash : hash))
         {
             return null;
         }
 
-        DesktopToken token = await database.DesktopTokens.SingleAsync(token => token.Hash == hash, cancellationToken).ConfigureAwait(false);
+        DesktopToken token = await database.DesktopTokens.SingleAsync(token => token.Hash == match.Hash, cancellationToken).ConfigureAwait(false);
         if (token.ConsumedAt is not null)
         {
             grant.RevokedAt = now;
@@ -148,7 +150,7 @@ public sealed class DesktopTokenService
             Scopes = challenge.Scopes,
             RedirectUri = challenge.RedirectUri,
             Challenge = challenge.CodeChallenge,
-            CodeHash = DesktopProtocol.Hash(code),
+            CodeHash = challenge.Scopes.HasFlag(DesktopScope.Profile) ? HashProfileCredential(code) : DesktopProtocol.Hash(code),
             CodeExpiresAt = now.Add(CodeLifetime),
             CreatedAt = now,
             ExpiresAt = now.Add(AuthorizationLifetime),
@@ -161,6 +163,13 @@ public sealed class DesktopTokenService
     {
         return database.DesktopGrants.Where(grant => grant.RevokedAt == null && grant.ExpiresAt > now
             && grant.Application.DisabledAt == null && grant.SecurityStamp == (grant.User.SecurityStamp ?? string.Empty));
+    }
+
+    // Keep the wire format stable while preventing older servers from consuming a code or
+    // rotating a refresh token when they cannot report the full scope. ':' is outside Base64URL.
+    private static string HashProfileCredential(string value)
+    {
+        return DesktopProtocol.Hash("profile:" + value);
     }
 
     private static bool TryHashToken(string? token, string prefix, [NotNullWhen(true)] out string? hash)
@@ -192,7 +201,7 @@ public sealed class DesktopTokenService
             new DesktopToken { Hash = DesktopProtocol.Hash(access), GrantId = grant.Id, ExpiresAt = now.AddSeconds(accessSeconds) },
             new DesktopToken
             {
-                Hash = DesktopProtocol.Hash(refresh),
+                Hash = grant.Scopes.HasFlag(DesktopScope.Profile) ? HashProfileCredential(refresh) : DesktopProtocol.Hash(refresh),
                 GrantId = grant.Id,
                 IsRefresh = true,
                 ExpiresAt = refreshExpiry < grant.ExpiresAt ? refreshExpiry : grant.ExpiresAt,

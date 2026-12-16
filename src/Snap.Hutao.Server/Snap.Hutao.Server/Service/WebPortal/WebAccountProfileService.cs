@@ -4,6 +4,7 @@
 using MySqlConnector;
 using Snap.Hutao.Server.Core;
 using Snap.Hutao.Server.Model.Context;
+using Snap.Hutao.Server.Model.DesktopAuth;
 using Snap.Hutao.Server.Model.Entity.Passport;
 using Snap.Hutao.Server.Model.WebPortal;
 using Snap.Hutao.Server.Option;
@@ -44,11 +45,25 @@ public sealed class WebAccountProfileService
         return new
         {
             email = user.UserName,
-            emailVerified = user.EmailConfirmed && !string.IsNullOrEmpty(user.Email)
-                && string.Equals(users.NormalizeName(user.Email), user.NormalizedUserName, StringComparison.Ordinal),
+            emailVerified = IsEmailVerified(user),
             hasPassword = user.PasswordHash is not null,
             githubLinked = github is not null,
             githubAccount = github is null ? null : new { bindingId = github.Id.ToString(CultureInfo.InvariantCulture), username = github.DisplayName },
+        };
+    }
+
+    internal async Task<DesktopProfileResponse> ReadDesktopAsync(HutaoUser user, CancellationToken cancellationToken)
+    {
+        string? github = await db.OAuthBindIdentities
+            .Where(binding => binding.UserId == user.Id && binding.ProviderKind == OAuthProviderKind.Github)
+            .Select(binding => binding.DisplayName)
+            .SingleOrDefaultAsync(cancellationToken)
+            .ConfigureAwait(false);
+        return new()
+        {
+            Email = user.UserName,
+            EmailVerified = IsEmailVerified(user),
+            GithubAccount = github is null ? null : new() { Username = github },
         };
     }
 
@@ -288,6 +303,13 @@ public sealed class WebAccountProfileService
     private static string Scope(WebAccountCodePurpose purpose, HutaoUser? user, string normalizedEmail)
     {
         return JsonSerializer.Serialize(new { purpose, id = user?.Id, name = user?.NormalizedUserName, stamp = user?.SecurityStamp, normalizedEmail });
+    }
+
+    private bool IsEmailVerified(HutaoUser user)
+    {
+        return user.EmailConfirmed
+            && !string.IsNullOrEmpty(user.Email)
+            && string.Equals(users.NormalizeName(user.Email), user.NormalizedUserName, StringComparison.Ordinal);
     }
 
     private Task<HutaoUser?> FindByEmailAsync(string normalizedEmail)

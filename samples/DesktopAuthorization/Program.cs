@@ -16,11 +16,16 @@ if (!OperatingSystem.IsWindows())
     return 1;
 }
 
-if (args.Length is < 3 or > 4 || !Uri.TryCreate(args[0], UriKind.Absolute, out Uri? origin)
+bool signIn = args.Length >= 3 && args[2] == "sign-in";
+bool includeProfile = signIn && args.Contains("--profile");
+bool allowDelete = signIn && args.Contains("--allow-delete");
+int signInLength = 3 + (includeProfile ? 1 : 0) + (allowDelete ? 1 : 0);
+if (args.Length < 3 || (signIn ? args.Length != signInLength : args.Length > 4)
+    || !Uri.TryCreate(args[0], UriKind.Absolute, out Uri? origin)
     || origin.Scheme != Uri.UriSchemeHttps || origin.AbsolutePath != "/" || origin.Query.Length != 0
     || origin.Fragment.Length != 0 || origin.UserInfo.Length != 0 || !Guid.TryParse(args[1], out Guid applicationId))
 {
-    Console.Error.WriteLine("Usage: DesktopAuthorization https://hutao.example <client-id> sign-in [--allow-delete]|me|entries|read <uid>|upload <file>|upload-status|export <uid>|delete <uid>");
+    Console.Error.WriteLine("Usage: DesktopAuthorization https://hutao.example <client-id> sign-in [--profile] [--allow-delete]|me|profile|entries|read <uid>|upload <file>|upload-status|export <uid>|delete <uid>");
     return 1;
 }
 
@@ -40,7 +45,7 @@ try
 {
     // Keep one process from rotating the same stored refresh token while another is using it.
     using FileStream sessionLock = new(sessionPath + ".lock", FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
-    if (args[2] == "sign-in" && (args.Length == 3 || args[3] == "--allow-delete"))
+    if (signIn)
     {
         StoreSession(await SignInAsync());
         Console.WriteLine("Authorization complete. Try 'me' or 'entries'.");
@@ -51,6 +56,9 @@ try
     {
         case "me":
             await PrintAsync("me");
+            break;
+        case "profile":
+            await PrintAsync("profile");
             break;
         case "entries":
             await PrintAsync("gacha/entries");
@@ -160,7 +168,9 @@ async Task<TokenReply> SignInAsync()
         ["response_type"] = "code",
         ["client_id"] = clientId,
         ["redirect_uri"] = redirectUri,
-        ["scope"] = args.Length == 4 ? "identity gacha.read gacha.upload gacha.delete" : "identity gacha.read gacha.upload",
+        ["scope"] = "identity gacha.read gacha.upload"
+            + (includeProfile ? " profile" : string.Empty)
+            + (allowDelete ? " gacha.delete" : string.Empty),
         ["state"] = state,
         ["code_challenge"] = challenge,
         ["code_challenge_method"] = "S256",

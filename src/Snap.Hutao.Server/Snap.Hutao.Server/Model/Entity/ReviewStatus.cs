@@ -9,4 +9,7 @@ public enum ReviewStatus
     Approved,
     Rejected,
     Revoked,
+
+    // Older reviewers must not approve desktop registrations whose profile permission they cannot display.
+    PendingProfileRegistration,
 }

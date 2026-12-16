@@ -32,7 +32,13 @@ export function ReviewDecisionDialog({ path, name, approve, reviewedScope, onClo
     setBusy(true);
     setError(undefined);
     try {
-      await portalJson(path, 'POST', { Approve: approve, ReviewedScope: approve ? reviewedScope : undefined, Reason: approve ? undefined : reason });
+      const scope = approve ? reviewedScope : undefined;
+      await portalJson(path, 'POST', {
+        Approve: approve,
+        DisplayedScope: scope,
+        ReviewedScope: scope, // Older servers require this field for scope changes and deletion.
+        Reason: approve ? undefined : reason,
+      });
       onReviewed();
     } catch (failure) {
       const code = errorKey(failure);

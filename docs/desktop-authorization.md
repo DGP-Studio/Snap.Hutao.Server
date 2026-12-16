@@ -13,6 +13,7 @@
 | 权限 | 可调用的功能 |
 | --- | --- |
 | `identity` | 获取当前用户在本应用中的稳定标识 |
+| `profile` | 读取通行证邮箱、邮箱验证状态、GitHub 绑定状态及已绑定的 GitHub 用户名 |
 | `gacha.read` | 查询当前用户的祈愿备份并分页读取 |
 | `gacha.upload` | 为当前用户上传祈愿记录。服务端同时验证账号权益 |
 | `gacha.delete` | 永久删除指定 UID 的整份云备份，包括胡桃和其他应用上传的记录。需要有效祈愿云权益 |
@@ -40,19 +41,24 @@
 
 [原生应用的自定义协议回调](https://www.rfc-editor.org/rfc/rfc8252.html#section-7.1) · [HTTP 环回回调](https://www.rfc-editor.org/rfc/rfc8252.html#section-7.3)
 
-## 同步祈愿记录
+## 读取账号资料与同步祈愿记录
+
+回调和换码响应都不包含用户资料。仅需识别账号时，申请 `identity` 并用 `GET /me` 返回的 `sub` 关联本地账号。还需要展示邮箱或 GitHub 用户名时，同时申请 `profile` 并调用 `GET /profile`。两项权限彼此独立，邮箱和用户名可能变化。
 
 将访问凭据放在 `Authorization: Bearer <access_token>`。第三方资源接口位于 `/api/desktop-auth` 下。
 
 | 请求 | 权限 | 结果 |
 | --- | --- | --- |
 | `GET /me` | `identity` | `sub` 是用户在同一个 `client_id` 下的稳定标识，可用作客户端的账号键 |
+| `GET /profile` | `profile` | 返回 `email`、`emailVerified`、`githubLinked` 和 `githubAccount`。已绑定 GitHub 时 `githubAccount.username` 为登录名，否则 `githubAccount` 为 `null` |
 | `GET /gacha/entries` | `gacha.read` | 当前账号的 `Uid`、`ItemCount` 与 `Excluded` |
 | `GET /gacha/records/{uid}` | `gacha.read` | 最多 1,000 条，按记录 ID 降序。若返回 `NextBeforeId`，作为下一次查询的 `beforeId` |
 | `POST /gacha/records` | `gacha.upload` | 提交一个 UID 和 1 至 5,000 条记录，返回本次新增的 `saveCount` |
 | `GET /gacha/upload-status` | `gacha.upload` | 返回布尔字段 `canUpload`，上传时会再次检查权益 |
 | `POST /gacha/export` | `gacha.read` | 提交 `{"Uids":["100000003"]}`，下载完整 UIGF v4.1 JSON。每次 1 至 100 个 UID、最多 25,000 条合并记录。超出记录上限返回 413 `export_too_large`，可减少 UID 或改用分页读取。每个服务实例最多同时处理两份 OAuth 导出，繁忙时返回 429 并提供 `Retry-After`。混入其他账号或已不存在的 UID 时整批返回 403 |
 | `DELETE /gacha/records/{uid}` | `gacha.delete` | 需要有效祈愿云权益。删除当前账号该 UID 在两种来源中的记录。成功或没有记录均返回 204；不支持批量删除，不更改共享统计的 UID 排除标记 |
+
+`GET /profile` 只返回账号资料所需字段，不包含密码状态或 GitHub 绑定标识。邮箱属于个人信息，应用应仅在需要时申请 `profile` 权限。
 
 云服务到期后，应用仍可读取和导出用户保留的备份。OAuth 导出独立于网页导出开关。上传沿用祈愿云权益、UID 数量及数据校验。同一账号对已保存记录 ID 的重试保留已存记录。第三方上传仅进入当前通行证的备份，独立于旧客户端写入和共享祈愿统计。同一账号、UID 和 ID 有两种来源时，读取优先采用旧客户端记录。分页、比较或保存 ID 时使用十进制字符串或 64 位整数，避免 JavaScript `number` 精度丢失。
 
@@ -94,6 +100,13 @@ dotnet run --project samples/DesktopAuthorization -- https://hutao.example $huta
 dotnet run --project samples/DesktopAuthorization -- https://hutao.example $hutaoClientId upload wishes.json
 ```
 
+普通 `sign-in` 不申请资料权限。需要资料的已有应用先在「我的应用」申请新增 `profile` 权限，审批通过后再重新授权。可同时传入 `--profile` 和 `--allow-delete`，前提是两项权限均已获批。
+
+```powershell
+dotnet run --project samples/DesktopAuthorization -- https://hutao.example $hutaoClientId sign-in --profile
+dotnet run --project samples/DesktopAuthorization -- https://hutao.example $hutaoClientId profile
+```
+
 `upload-status` 查询上传资格，`export <uid>` 将 UIGF 文件内容写入标准输出。普通 `sign-in` 不申请删除权限；在应用获批后，使用 `sign-in --allow-delete` 重新授权，再用 `delete <uid>` 删除隔离测试账号指定 UID 的整份备份。请勿用生产档案试运行删除命令。
 
 执行 `read` 会将记录逐条输出为 JSON 行，`upload` 接受上一节的 JSON 结构。示例需要系统信任胡桃云站点的 HTTPS 证书。
@@ -104,7 +117,15 @@ dotnet run --project samples/DesktopAuthorization -- https://hutao.example $huta
 
 升级时先应用 `AddDesktopScopeRequests`，历史申请继续作为新应用登记记录。混合版本期间，在入口暂停扩权提交（`POST /api/web/account/developer-applications/{clientId}/scope-requests`）及新权限的申请和审批；全部实例升级后再开放，避免旧版审核程序将扩权申请批准为新应用。
 
+全部实例和网页升级后再开放 `profile` 申请、登记、审批和授权。含 `profile` 的授权请求使用 `v3_` 前缀，旧页面或旧服务端会拒绝。新页面在批准时提交实际显示的权限，旧页面无法批准含 `profile` 的请求或申请。
+
 ### 回滚
+
+**回滚到不支持 `profile` 的版本时**，先关闭桌面应用申请、扩权、登记和 `GET /api/desktop-auth/authorize`，等待在途请求结束。由新版处理完或拒绝所有含 `profile` 的待审登记和扩权申请，再暂停审批并等在途审批完成。确认队列中不再有这些申请后，才可恢复旧版审批。含 `profile` 的新应用登记使用独立待审状态，旧版无法批准，也无法正确列出、计数或在撤销开发者身份时关闭它们。若需保留待审申请，申请列表、提交、审批和开发者身份变更须继续由新版处理或返回 HTTP 503。
+
+将 `GET/POST /api/web/desktop-authorization/{requestId}` 留在新版处理，直到待确认请求全部完成或过期（停止发起后最多 10 分钟）。也可以先在入口拒绝这些请求并等在途确认结束，再切换旧版。切换后用户可从应用重新发起授权。
+
+需要保持换码和续期可用时，将 `POST /api/desktop-auth/token` 留在支持 `profile` 的实例上。无法保留新版时，旧版对含 `profile` 的授权码和刷新令牌返回 `invalid_grant`，不会消费凭据或签发权限不完整的响应。可以在入口暂返 HTTP 503，避免客户端误判授权已失效。回滚不会撤销已有授权，重新升级后仍有效的凭据可继续使用。若需永久收回访问权，先撤销授权或停用应用。
 
 回滚本次扩权功能前，关闭扩权申请、桌面应用登记及审批入口，等待在途请求结束。保留迁移时，不要让旧版审核程序接手含扩权申请的队列。
 
