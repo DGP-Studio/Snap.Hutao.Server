@@ -34,10 +34,14 @@ export function DesktopConsentPanel() {
   const [completed, setCompleted] = useState<{ request: string; callback: string; approved: boolean }>();
   const returnToApp = completed?.request === request ? completed : undefined;
   const returnLink = useRef<HTMLAnchorElement>(null);
+  const openedRequest = useRef<string>();
 
   useEffect(() => {
-    if (returnToApp) returnLink.current?.focus();
-  }, [returnToApp]);
+    if (!returnToApp || openedRequest.current === request) return;
+    openedRequest.current = request;
+    returnLink.current?.focus();
+    window.location.replace(returnToApp.callback);
+  }, [request, returnToApp]);
 
   useEffect(() => {
     if (!valid) return;

@@ -195,6 +195,7 @@ export default function WishPreviewPage() {
       <strong>虚拟 UID · 804215736</strong>
     </header>
     <WishViews records={data.records} metadata={data.metadata} metadataLoading={false}
-      layoutPrefix="hutao-wish-preview-layout-" confirmedFiveStarCounts={data.confirmedFiveStarCounts} />
+      layoutPrefix="hutao-wish-preview-layout-" confirmedFiveStarCounts={data.confirmedFiveStarCounts}
+      capturingRadiance={{ availability: 'IncompleteHistory', counter: 3, guaranteed: false, nextFiveStarFeaturedPercent: 100 }} />
   </main>;
 }
