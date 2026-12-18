@@ -1425,7 +1425,8 @@ public sealed partial class WebPortalHttpTests
         Assert.Equal(HttpStatusCode.Forbidden, denied.StatusCode);
         using HttpResponseMessage missingCsrf = await admin.SendAsync(HttpMethod.Post, management, registration);
         Assert.Equal(HttpStatusCode.BadRequest, missingCsrf.StatusCode);
-        using HttpResponseMessage registered = await admin.WriteAsync(HttpMethod.Post, management, registration);
+        const string legacyScopes = "identity gacha.read gacha.upload gacha.delete";
+        using HttpResponseMessage registered = await admin.WriteAsync(HttpMethod.Post, management, registration with { Scope = legacyScopes });
         Assert.Equal(HttpStatusCode.Created, registered.StatusCode);
         string registeredId = (await registered.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("clientId").GetString()!;
         using HttpResponseMessage ownerless = await admin.WriteAsync(HttpMethod.Post, developer + "/" + registeredId + "/disable");
@@ -1868,6 +1869,40 @@ public sealed partial class WebPortalHttpTests
         Assert.Equal(HttpStatusCode.Unauthorized, disabledAccess.StatusCode);
         Assert.Equal(HttpStatusCode.BadRequest, disabledRefresh.StatusCode);
         Assert.Equal(HttpStatusCode.BadRequest, disabledStart.StatusCode);
+
+        // A directly registered application already has users and all permissions predating profile.
+        clientId = registeredId;
+        using HttpResponseMessage original = await ExchangeAsync(await ApproveAsync(legacyScopes), verifier);
+        original.EnsureSuccessStatusCode();
+        var existing = (await original.Content.ReadFromJsonAsync<DesktopTokenResponse>())!;
+        using HttpResponseMessage oldIdentity = await ResourceAsync(existing.AccessToken, api + "me");
+        string? originalSubject = (await oldIdentity.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("sub").GetString();
+        using HttpResponseMessage assignedOwner = await admin.WriteAsync(HttpMethod.Put, $"{management}/{clientId}/owner", new { UserId = 1, UserName = Owner });
+        Assert.Equal(HttpStatusCode.NoContent, assignedOwner.StatusCode);
+        using HttpResponseMessage extension = await admin.WriteAsync(HttpMethod.Post, $"{developer}/{clientId}/scope-requests",
+            new { SubmissionId = Guid.NewGuid(), Scope = "profile" });
+        Assert.Equal(HttpStatusCode.Created, extension.StatusCode);
+        string extensionId = (await extension.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("id").GetString()!;
+        string approveProfile = $"{management}/requests/{extensionId}/review";
+        using HttpResponseMessage oldReview = await admin.WriteAsync(HttpMethod.Post, approveProfile, new { Approve = true, ReviewedScope = "profile" });
+        Assert.Equal(HttpStatusCode.Conflict, oldReview.StatusCode);
+        using HttpResponseMessage approvedProfile = await admin.WriteAsync(HttpMethod.Post, approveProfile, new { Approve = true, DisplayedScope = "profile" });
+        Assert.Equal(HttpStatusCode.NoContent, approvedProfile.StatusCode);
+        using HttpResponseMessage beforeConsent = await ResourceAsync(existing.AccessToken, api + "profile");
+        Assert.Equal(HttpStatusCode.Forbidden, beforeConsent.StatusCode);
+        using HttpResponseMessage renewed = await RefreshAsync(existing.RefreshToken);
+        renewed.EnsureSuccessStatusCode();
+        var unchanged = (await renewed.Content.ReadFromJsonAsync<DesktopTokenResponse>())!;
+        Assert.Equal(legacyScopes, unchanged.Scope);
+        using HttpResponseMessage stillDenied = await ResourceAsync(unchanged.AccessToken, api + "profile");
+        Assert.Equal(HttpStatusCode.Forbidden, stillDenied.StatusCode);
+        using HttpResponseMessage consent = await ExchangeAsync(await ApproveAsync(allScopes + " gacha.delete"), verifier);
+        consent.EnsureSuccessStatusCode();
+        var consented = (await consent.Content.ReadFromJsonAsync<DesktopTokenResponse>())!;
+        using HttpResponseMessage newIdentity = await ResourceAsync(consented.AccessToken, api + "me");
+        Assert.Equal(originalSubject, (await newIdentity.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("sub").GetString());
+        using HttpResponseMessage accessible = await ResourceAsync(consented.AccessToken, api + "profile");
+        Assert.Equal(HttpStatusCode.OK, accessible.StatusCode);
     }
 
     [ExportIntegrationFact("HUTAO_EXPORT_TEST_MYSQL", "HUTAO_EXPORT_TEST_REDIS")]

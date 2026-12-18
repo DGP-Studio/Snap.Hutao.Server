@@ -39,7 +39,7 @@ public sealed class WebDesktopApplicationAdminController : ControllerBase
             {
                 app.Id, app.Name, app.Publisher, app.ProjectUrl, app.RedirectUri, app.Scopes, app.CreatedAt, app.DisabledAt,
                 Owner = database.DesktopApplicationRequests.Where(request => request.ApplicationId == app.Id)
-                    .Select(request => request.User.UserName).FirstOrDefault(),
+                    .Select(request => new { request.UserId, request.User.UserName }).FirstOrDefault(),
             })
             .ToListAsync(cancellationToken).ConfigureAwait(false);
 
@@ -53,7 +53,8 @@ public sealed class WebDesktopApplicationAdminController : ControllerBase
             scope = DesktopProtocol.FormatScope(app.Scopes),
             createdAt = app.CreatedAt,
             disabledAt = app.DisabledAt,
-            owner = app.Owner,
+            ownerId = app.Owner?.UserId,
+            owner = app.Owner?.UserName,
         }));
     }
 
@@ -88,6 +89,19 @@ public sealed class WebDesktopApplicationAdminController : ControllerBase
         return clientId.HasValue
             ? StatusCode(StatusCodes.Status201Created, new { clientId })
             : BadRequest(new { error });
+    }
+
+    [HttpPut("{clientId:guid}/owner")]
+    [RequestSizeLimit(4096)]
+    [SwaggerOperation(Summary = "关联桌面应用所有者", Description = """
+        使用维护者网页会话和 X-Hutao-CSRF。核实项目归属后，提交持证开发者的 UserId 和确认时显示的 UserName。
+        仅可关联启用且没有所有者的应用。关联后开发者可申请新增权限、查看接入指南及停用应用。
+        同一账号重复关联返回 204。收到 409 时刷新应用并重新核对目标账号。
+        """)]
+    public async Task<IActionResult> AssignOwnerAsync(Guid clientId, AssignDesktopApplicationOwner request, CancellationToken cancellationToken)
+    {
+        int status = await applications.AssignOwnerAsync(clientId, WebPortalAuthentication.CurrentUser(HttpContext).Id, request, cancellationToken).ConfigureAwait(false);
+        return status == StatusCodes.Status409Conflict ? Conflict(new { error = "desktopOwnerConflict" }) : StatusCode(status);
     }
 
     [HttpPost("{clientId:guid}/disable")]
