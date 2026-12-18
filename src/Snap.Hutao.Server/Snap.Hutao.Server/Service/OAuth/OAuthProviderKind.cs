@@ -5,5 +5,6 @@ namespace Snap.Hutao.Server.Service.OAuth;
 
 public enum OAuthProviderKind
 {
-    Github,
+    Github = 0,
+    Discord = 1,
 }

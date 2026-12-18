@@ -62,7 +62,7 @@
 ## 胡桃云网站与会话
 
 - 前端位于 `src/Snap.Hutao.Server/frontend`，使用 Next.js 静态导出与 shadcn/ui。浏览器首选语言以 `zh-` 开头（包括 `zh-TW`）时使用当前简体中文目录，否则使用英语；用户手动切换语言后优先使用并保存 `hutao-locale` 浏览器偏好，没有手动偏好时跟随浏览器语言变化。不使用语言前缀 URI。旧语言前缀路径兼容跳转到无前缀页面，旧 HTML 书签由 ASP.NET 跳转。Docker 构建复制完整 `out`，包括客户端导航数据。
-- `/api/web` 使用同源浏览器 Cookie 与 Redis 会话，支持胡桃通行证密码和已绑定的 GitHub 登录。GitHub 复用既有回调，网页状态包含一次性校验、PKCE 和浏览器关联 Cookie。桌面应用继续使用 Bearer。
+- `/api/web` 使用同源浏览器 Cookie 与 Redis 会话，支持胡桃通行证密码、GitHub 和 Discord 登录。GitHub 复用既有回调，网页状态包含一次性校验、PKCE 和浏览器关联 Cookie。桌面应用继续使用 Bearer。
 - 写操作验证 `X-Hutao-CSRF`，登录后重新获取表单令牌。账号由服务端会话确定。Cookie 会话有效期 8 小时，退出后立即撤销。UA 维护权限在每次请求时重新检查。
 - 新增界面文案时保持 `messages/zh-CN.json` 与 `messages/en.json` 的键与 ICU 参数一致。运行翻译校验、lint、类型检查、静态构建与 `browser/portal.cjs`。HTTPS 和 Redis 配置见 README。
 
@@ -81,7 +81,7 @@
 
 ## 第三方桌面授权
 
-- `/api/desktop-auth` 提供系统浏览器授权、PKCE S256 换码、刷新和限权资源访问。登记支持 HTTP 环回和应用自定义协议。HTTP 环回保存时省略端口，发起授权时须提供当次端口并匹配环回 IP 和路径。自定义协议保存完整 URI，授权和换码须逐字匹配。确认或取消后，浏览器提供「返回应用」链接交由系统打开。授权页复用密码和已绑定 GitHub 网页登录。浏览器凭据和授权码均短期有效，访问与刷新令牌通过 HTTPS 兑换。
+- `/api/desktop-auth` 提供系统浏览器授权、PKCE S256 换码、刷新和限权资源访问。登记支持 HTTP 环回和应用自定义协议。HTTP 环回保存时省略端口，发起授权时须提供当次端口并匹配环回 IP 和路径。自定义协议保存完整 URI，授权和换码须逐字匹配。确认或取消后，浏览器提供「返回应用」链接交由系统打开。授权页复用密码、GitHub 和 Discord 网页登录。浏览器凭据和授权码均短期有效，访问与刷新令牌通过 HTTPS 兑换。
 - 维护者在 `/account/maintenance/desktop-applications/` 登记和停用应用。个人中心可撤销当前账号的应用授权。第三方凭据使用独立授权记录，每次访问检查账号凭据状态、授权状态和应用状态。撤销后拒绝后续换码、续期和访问。相关日志和 Sentry 不得包含凭据及祈愿正文。
 - 回滚应用版本并保留第三方祈愿备份时，让能访问两处备份的实例处理 `GET /GachaLog/Delete` 和 `POST /GachaLog/Upload`，否则在入口对这两个接口返回 HTTP 503。若要回滚数据库迁移后再从快照恢复，在拍摄快照前停止相关写入并等待在途请求结束，恢复完成后才放开写入。细节见 [接入文档](docs/desktop-authorization.md#回滚)。
 - 原 Client ID 的扩权申请在登记申请表用 `TargetClientId` 标识，`ApplicationId` 仅用于原登记与所有权关联。停用应用与关闭其待审扩权申请在同一事务内完成。OAuth 删除保留共享统计排除标记。OAuth 文件导出限制为每次 25,000 条、每实例并发两份，超限可分页读取。批准只增加应用可申请的权限，用户须重新授权。混合版本期间不要开放扩权审批。保留扩权申请回滚时，开发者与维护者的停用入口均须留在能关闭待审申请的实例上，否则暂返 503。若还要降级扩权迁移，先暂停这两个入口并等在途停用请求结束，降级成功后再切到旧版恢复。恢复步骤见接入文档。
@@ -122,7 +122,7 @@
 - 网页密码登录及原维护者登录入口使用 `web_login` Turnstile action。网页 GitHub OAuth 发起不要求 Turnstile，仍执行 IP 限流并绑定一次性状态、PKCE 和浏览器 Cookie。旧匿名兑换和验证码导出继续验证各自的 action。
 - 维护者通过各语言后台的 `/account/maintenance/settings/` 设置验证开关、Site Key、Secret Key 和允许域名。设置保存在 MySQL，写入需要 CSRF 与当前修订号。密钥须来自同一 Cloudflare Widget，Secret Key 使用 Data Protection 加密保存，读取接口仅显示是否已配置。允许域名需精确匹配浏览器访问域名。
 - `AddTurnstileSettings` 初始化为继承部署配置。首次保存后台策略前，`App:Turnstile:Enabled` 默认开启，可显式设置为 false 启动尚未配置 Widget 的网站。后台策略保存后立即生效。Widget 字段优先使用整组 `App:Turnstile`，整组未配置时兼容 `App:GachaWebExport`。Secret Key 留空时保留当前有效值。保留并备份持久化 Data Protection 密钥。
-- Turnstile 使用 `appearance: interaction-only`，只有 Cloudflare 要求交互验证时才占用可见页面空间；页面容器仍保留 65px 高度，避免交互验证出现时内容突跳。
+- Turnstile 使用 `appearance: interaction-only`。启用时保留至少 65px 高度，交互时让出状态行给组件，容器不足 300px 时切换为紧凑模式。超时由 SDK 自动刷新，重新交互时清除旧错误。失败时在同一行提供重试，密码登录等待有效令牌，第三方登录仍可用。用 `node portal.cjs --login` 单独验证布局、超时与重试。
 - `GET /Turnstile/Config` 无需登录，返回 `Required`、组件可用状态 `Enabled` 和公开 `SiteKey`。只有明确关闭时 `Required` 为 false；缺失或无法读取配置时保持要求验证。`/GachaLog/WebExport/Config` 的 `Enabled` 表示导出服务可用，`CaptchaRequired` 表示是否需要人机验证。
 - 验证开启时，服务端检查成功状态、域名及操作对应的 `web_login`、`redeem` 或 `gacha_export`。GitHub OAuth 发起不参与人机验证。超时、网络故障和缺失配置均拒绝通过。不要缓存或代理 Cloudflare 的 `api.js`。验证令牌只能使用一次，密码登录失败后刷新令牌。
 - 匿名 `/Redeem/Use` 提供 username 和 code，人机验证开启时也需提供 Token。已登录桌面客户端省略 username 并携带有效 Bearer 凭证。邮箱验证码导出的 Turnstile 字段也随开关启用。修改 Turnstile 设置不会使已经发送的邮箱验证码失效。
@@ -159,6 +159,12 @@
 - 登录入口与 `/register/` 共用站内目标白名单，第三方授权请求在注册后仍须用户确认。邮箱密码注册、统一 GitHub 登录的接口及部署要求见 README 的「网页注册」。
 - 注册发码使用独立用途、限额及 `web_register` Turnstile action。密码与 GitHub 建号共享通行证事务，网页仅建立 Cookie 会话。未绑定的 GitHub 身份使用已验证主邮箱建号或进入同邮箱通行证密码确认。已有绑定按身份登录。网页 GitHub 建号在同一事务中对 MySQL 设置行持共享锁并提交账号，不改变桌面注册行为。注册发码使用独立队列和投递工作线程。经典 OAuth 的邮箱权限仅在确认身份未绑定后追加，二次授权须匹配首次身份。
 - 使用隔离的 MySQL、Redis 运行 `WebRegistrationVerifiesMailboxCreatesSessionAndPreservesConsent`，在浏览器测试目录运行 `node portal.cjs --registration` 验证两种语言与第三方授权衔接。
+
+## 网页 Discord OAuth
+
+- 配置、验收和回滚见 [Discord 网页登录与注册](README.md#discord-网页登录与注册)。`App:DiscordOAuth` 与机器人配置分开。回调 `/OAuth/Callback/Discord` 仅支持网页，校验 `iss=https://discord.com`。每次登录、注册和主动绑定均须获取有效邮箱及明确的 `verified=true`。仅持久化身份和用户名，不持久化 Discord OAuth 令牌。
+- `WebPortalSignIn` 和 `WebOAuthAccounts` 处理共用流程。保持 GitHub 旧挑战格式，Discord 独立使用 `discord.web.` 状态前缀、Cookie、Redis 键、限流和密码确认保护用途。每个提供方每 IP 每分钟允许发起 30 次。Discord 密码确认的 IP 和账号限流使用 `discord-link`，GitHub 密码确认和普通密码登录保留 `password`。每个范围每 IP 每分钟 30 次、每账号每 15 分钟 15 次。登录按提供方和 ID 查询，禁止同邮箱自动合并。主动绑定可使用不同的已验证邮箱，解绑须有通行证密码。保留原生桌面 GitHub 限制和第三方 `profile` 契约。
+- `AddWebDiscordSettings` 独立管理网页建号，默认关闭，建号在账户事务中对策略行持共享锁。MySQL 建表或删表后中断可重试原迁移，重新升级已有表时须保留开关和修订号。C# 接口迁移见 README 的「C# 调用方迁移」。隔离 MySQL、Redis 测试覆盖见 `WebPortalHttpTests.Discord.cs` 和 `RedisWebPortalTests`。`node portal.cjs --registration` 验证两种 SSO 的同邮箱确认与桌面授权衔接，完整套件另测个人中心和维护者开关。
 
 ## 桌面 GitHub OAuth 注册
 

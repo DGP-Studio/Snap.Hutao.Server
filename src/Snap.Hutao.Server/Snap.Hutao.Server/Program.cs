@@ -51,7 +51,7 @@ public static class Program
     {
         WebApplicationBuilder appBuilder = WebApplication.CreateBuilder(args);
 
-        // Request-start diagnostics include the GitHub OAuth callback query string.
+        // Request-start diagnostics include OAuth callback query strings.
         appBuilder.Logging.AddFilter("Microsoft.AspNetCore.Hosting.Diagnostics", LogLevel.Warning);
 
         appBuilder.WebHost.UseSentry(options =>

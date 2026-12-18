@@ -10,9 +10,13 @@ namespace Snap.Hutao.Server.Tests;
 internal sealed class MemoryWebPortalStore : IWebPortalStore
 {
     private readonly ConcurrentDictionary<string, AuthenticationTicket> tickets = new();
-    private readonly ConcurrentDictionary<(string State, string Browser), WebGithubChallenge> challenges = new();
+    private readonly ConcurrentDictionary<(string State, string Browser), WebOAuthChallenge> challenges = new();
 
     public bool IpRateLimited { get; set; }
+
+    public string? LimitedIpScope { get; set; }
+
+    public string? LimitedAccountScope { get; set; }
 
     public int AccountAttempts { get; private set; }
 
@@ -34,31 +38,31 @@ internal sealed class MemoryWebPortalStore : IWebPortalStore
         return Task.CompletedTask;
     }
 
-    public Task<bool> IsIpRateLimitedAsync(string ip, bool github)
+    public Task<bool> IsIpRateLimitedAsync(string ip, string scope)
     {
-        return Task.FromResult(IpRateLimited);
+        return Task.FromResult(IpRateLimited || scope == LimitedIpScope);
     }
 
-    public Task<bool> IsAccountRateLimitedAsync(string normalizedUserName)
+    public Task<bool> IsAccountRateLimitedAsync(string normalizedUserName, string scope)
     {
         AccountAttempts++;
-        return Task.FromResult(false);
+        return Task.FromResult(scope == LimitedAccountScope);
     }
 
-    public Task StoreGithubChallengeAsync(string state, string browserSecret, WebGithubChallenge challenge)
+    public Task StoreOAuthChallengeAsync(string state, string browserSecret, WebOAuthChallenge challenge)
     {
         challenges[(state, browserSecret)] = challenge;
         return Task.CompletedTask;
     }
 
-    public Task<WebGithubChallenge?> ReadGithubChallengeAsync(string state, string browserSecret)
+    public Task<WebOAuthChallenge?> ReadOAuthChallengeAsync(string state, string browserSecret)
     {
         return Task.FromResult(challenges.GetValueOrDefault((state, browserSecret)));
     }
 
-    public Task<WebGithubChallenge?> ConsumeGithubChallengeAsync(string state, string browserSecret)
+    public Task<WebOAuthChallenge?> ConsumeOAuthChallengeAsync(string state, string browserSecret)
     {
-        challenges.TryRemove((state, browserSecret), out WebGithubChallenge? challenge);
+        challenges.TryRemove((state, browserSecret), out WebOAuthChallenge? challenge);
         return Task.FromResult(challenge);
     }
 }

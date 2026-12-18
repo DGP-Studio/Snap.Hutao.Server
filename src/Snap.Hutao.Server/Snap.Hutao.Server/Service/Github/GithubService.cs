@@ -114,7 +114,7 @@ public class GithubService : IOAuthProvider
         return await BindAsync(state.UserId, state.CredentialVersion, userResponse, accessTokenResponse, identities).ConfigureAwait(false);
     }
 
-    public async Task<(HutaoUser? User, WebGithubPasswordLink? Link, string? Error, string? RequestEmailFor)> AuthenticateWebAsync(string code, string verifier, string? expectedNodeId)
+    public async Task<(HutaoUser? User, WebOAuthPasswordLink? Link, string? Error, string? RequestEmailFor)> AuthenticateWebAsync(string code, string verifier, string? expectedNodeId)
     {
         GithubAccessTokenResponse? token = await githubApiService.GetAccessTokenByCodeAsync(code, verifier).ConfigureAwait(false);
         if (string.IsNullOrEmpty(token?.AccessToken))
@@ -129,15 +129,11 @@ public class GithubService : IOAuthProvider
             return (null, null, "failed", null);
         }
 
-        var bindings = GetGithubBindings(remote.NodeId);
-        int? owner = await bindings.Select(binding => (int?)binding.UserId).SingleOrDefaultAsync().ConfigureAwait(false);
-        if (owner.HasValue)
+        var accounts = serviceProvider.GetRequiredService<WebOAuthAccounts>();
+        var signIn = await accounts.FindOwnerAsync(OAuthProviderKind.Github, remote.NodeId, remote.Login).ConfigureAwait(false);
+        if (signIn.Found)
         {
-            using var transaction = await appDbContext.Database.BeginTransactionAsync().ConfigureAwait(false);
-            await appDbContext.LockAccountAsync(owner.Value).ConfigureAwait(false);
-            var user = await bindings.Where(binding => binding.UserId == owner.Value).Select(binding => binding.User).SingleOrDefaultAsync().ConfigureAwait(false);
-            await transaction.CommitAsync().ConfigureAwait(false);
-            return (user, null, user is null ? "failed" : null, null);
+            return (signIn.User, null, signIn.User is null ? "failed" : null, null);
         }
 
         if (githubOptions.RequestEmailScope && expectedNodeId is null)
@@ -152,76 +148,8 @@ public class GithubService : IOAuthProvider
             return (null, null, "emailRequired", null);
         }
 
-        OAuthBindIdentity identity = CreateBinding(remote, token);
-        if (await userManager.FindByNameAsync(email).ConfigureAwait(false) is { } existing)
-        {
-            if (existing.PasswordHash is null || await appDbContext.OAuthBindIdentities.AnyAsync(binding =>
-                binding.UserId == existing.Id && binding.ProviderKind == OAuthProviderKind.Github).ConfigureAwait(false))
-            {
-                return (null, null, "signInToLink", null);
-            }
-
-            identity.UserId = existing.Id;
-            return (null, new()
-            {
-                Email = existing.UserName!,
-                CredentialVersion = PassportService.HashCredentialStamp(existing.SecurityStamp ?? string.Empty),
-                Identity = identity,
-                RequestId = Guid.NewGuid().ToString("N"),
-            }, null, null);
-        }
-
-        using var creation = await appDbContext.Database.BeginTransactionAsync().ConfigureAwait(false);
-
-        // Lock only the settings row. Other account lookups need no range locks.
-        var policy = appDbContext.Database.IsMySql()
-            ? (await appDbContext.WebGithubSettings.FromSqlRaw("SELECT * FROM web_github_settings WHERE Id = 1 FOR SHARE")
-                .AsNoTracking().ToListAsync().ConfigureAwait(false)).Single()
-            : await appDbContext.WebGithubSettings.AsNoTracking().SingleAsync(row => row.Id == 1).ConfigureAwait(false);
-        bool? enabled = policy.Enabled;
-        if (!(enabled ?? githubOptions.RegistrationEnabled))
-        {
-            return (null, null, "registrationClosed", null);
-        }
-
-        try
-        {
-            var created = await passportService.InsertAccountAsync(email, null, identity).ConfigureAwait(false);
-            if (created.User is not null)
-            {
-                await creation.CommitAsync().ConfigureAwait(false);
-            }
-
-            return (created.User, null, created.User is null ? "failed" : null, null);
-        }
-        catch (DbUpdateException exception) when (exception.InnerException is MySqlConnector.MySqlException { Number: 1062 })
-        {
-            // A concurrent registration must never implicitly link or sign in to its winner.
-            return (null, null, "failed", null);
-        }
-    }
-
-    public async Task<HutaoUser?> CompletePasswordLinkAsync(WebGithubPasswordLink link)
-    {
-        using var transaction = await appDbContext.Database.BeginTransactionAsync().ConfigureAwait(false);
-        HutaoUser? user = await passportService.LoadAccountForUpdateAsync(link.Identity.UserId).ConfigureAwait(false);
-        if (user is null || user.UserName != link.Email || PassportService.HashCredentialStamp(user.SecurityStamp ?? string.Empty) != link.CredentialVersion
-            || await appDbContext.OAuthBindIdentities.AnyAsync(binding => binding.ProviderKind == OAuthProviderKind.Github
-                && (binding.ProviderId == link.Identity.ProviderId || binding.UserId == user.Id)).ConfigureAwait(false))
-        {
-            return null;
-        }
-
-        try
-        {
-            await appDbContext.OAuthBindIdentities.AddAndSaveAsync(link.Identity).ConfigureAwait(false);
-            await transaction.CommitAsync().ConfigureAwait(false);
-            return user;
-        }
-        catch (DbUpdateException exception) when (exception.InnerException is MySqlConnector.MySqlException { Number: 1062 })
-        {
-            return null;
-        }
+        var result = await accounts.RegisterOrLinkAsync(CreateBinding(remote, token), email).ConfigureAwait(false);
+        return (result.User, result.Link, result.Error, null);
     }
 
     public async Task<bool> BindWebAsync(string code, string verifier, HutaoUser user)

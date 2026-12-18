@@ -21,11 +21,13 @@ public sealed class RedisWebPortalStore : IWebPortalStore, IDisposable
 
     private readonly Lazy<Task<ConnectionMultiplexer>> connection;
 
-    private readonly IDataProtector linkProtector;
+    private readonly IDataProtector githubLinkProtector;
+    private readonly IDataProtector discordLinkProtector;
 
     public RedisWebPortalStore(AppOptions options, IDataProtectionProvider protection)
     {
-        linkProtector = protection.CreateProtector("Snap.Hutao.Web.GithubPasswordLink.v1");
+        discordLinkProtector = protection.CreateProtector("Snap.Hutao.Web.DiscordPasswordLink.v1");
+        githubLinkProtector = protection.CreateProtector("Snap.Hutao.Web.GithubPasswordLink.v1");
         connection = new(() =>
         {
             ConfigurationOptions redis = ConfigurationOptions.Parse(options.RedisAddress);
@@ -55,44 +57,43 @@ public sealed class RedisWebPortalStore : IWebPortalStore, IDisposable
         await database.KeyDeleteAsync(key).ConfigureAwait(false);
     }
 
-    public async Task<bool> IsIpRateLimitedAsync(string ip, bool github)
+    public async Task<bool> IsIpRateLimitedAsync(string ip, string scope)
     {
-        string scope = github ? "github" : "password";
         return await CountAsync(scope + ":ip:" + Hash(ip), 60).ConfigureAwait(false) > 30;
     }
 
-    public async Task<bool> IsAccountRateLimitedAsync(string normalizedUserName)
+    public async Task<bool> IsAccountRateLimitedAsync(string normalizedUserName, string scope)
     {
-        return await CountAsync("password:account:" + Hash(normalizedUserName), 900).ConfigureAwait(false) > 15;
+        return await CountAsync(scope + ":account:" + Hash(normalizedUserName), 900).ConfigureAwait(false) > 15;
     }
 
-    public async Task StoreGithubChallengeAsync(string state, string browserSecret, WebGithubChallenge challenge)
+    public async Task StoreOAuthChallengeAsync(string state, string browserSecret, WebOAuthChallenge challenge)
     {
         IDatabase database = await GetDatabaseAsync().ConfigureAwait(false);
-        string key = GithubKey(state, browserSecret);
+        string key = ChallengeKey(state, browserSecret);
         string value = JsonSerializer.Serialize(challenge);
-        if (state == WebPortalSignIn.LinkState)
+        if (state is WebPortalSignIn.GithubLinkState or WebPortalSignIn.DiscordLinkState)
         {
-            value = linkProtector.CreateProtector(key).Protect(value);
+            value = (state == WebPortalSignIn.GithubLinkState ? githubLinkProtector : discordLinkProtector).CreateProtector(key).Protect(value);
         }
 
         await database.StringSetAsync(key, value, TimeSpan.FromMinutes(10)).ConfigureAwait(false);
     }
 
-    public async Task<WebGithubChallenge?> ReadGithubChallengeAsync(string state, string browserSecret)
+    public async Task<WebOAuthChallenge?> ReadOAuthChallengeAsync(string state, string browserSecret)
     {
         IDatabase database = await GetDatabaseAsync().ConfigureAwait(false);
-        string key = GithubKey(state, browserSecret);
+        string key = ChallengeKey(state, browserSecret);
         string? value = await database.StringGetAsync(key).ConfigureAwait(false);
-        return DeserializeGithubChallenge(state, key, value);
+        return DeserializeOAuthChallenge(state, key, value);
     }
 
-    public async Task<WebGithubChallenge?> ConsumeGithubChallengeAsync(string state, string browserSecret)
+    public async Task<WebOAuthChallenge?> ConsumeOAuthChallengeAsync(string state, string browserSecret)
     {
         IDatabase database = await GetDatabaseAsync().ConfigureAwait(false);
-        string key = GithubKey(state, browserSecret);
+        string key = ChallengeKey(state, browserSecret);
         string? value = await database.StringGetDeleteAsync(key).ConfigureAwait(false);
-        return DeserializeGithubChallenge(state, key, value);
+        return DeserializeOAuthChallenge(state, key, value);
     }
 
     public void Dispose()
@@ -119,9 +120,9 @@ public sealed class RedisWebPortalStore : IWebPortalStore, IDisposable
         return redis.GetDatabase(15);
     }
 
-    private static string GithubKey(string state, string browserSecret)
+    private static string ChallengeKey(string state, string browserSecret)
     {
-        return Prefix + "github:" + Hash(state + "/" + browserSecret);
+        return Prefix + (state.StartsWith("discord.", StringComparison.Ordinal) ? "discord:" : "github:") + Hash(state + "/" + browserSecret);
     }
 
     private static string Hash(string value)
@@ -136,18 +137,18 @@ public sealed class RedisWebPortalStore : IWebPortalStore, IDisposable
             : TimeSpan.FromSeconds(1);
     }
 
-    private WebGithubChallenge? DeserializeGithubChallenge(string state, string key, string? value)
+    private WebOAuthChallenge? DeserializeOAuthChallenge(string state, string key, string? value)
     {
         if (value is null)
         {
             return null;
         }
 
-        if (state == WebPortalSignIn.LinkState)
+        if (state is WebPortalSignIn.GithubLinkState or WebPortalSignIn.DiscordLinkState)
         {
             try
             {
-                value = linkProtector.CreateProtector(key).Unprotect(value);
+                value = (state == WebPortalSignIn.GithubLinkState ? githubLinkProtector : discordLinkProtector).CreateProtector(key).Unprotect(value);
             }
             catch (CryptographicException)
             {
@@ -155,7 +156,7 @@ public sealed class RedisWebPortalStore : IWebPortalStore, IDisposable
             }
         }
 
-        return JsonSerializer.Deserialize<WebGithubChallenge>(value);
+        return JsonSerializer.Deserialize<WebOAuthChallenge>(value);
     }
 
     private async Task<long> CountAsync(string key, int seconds)

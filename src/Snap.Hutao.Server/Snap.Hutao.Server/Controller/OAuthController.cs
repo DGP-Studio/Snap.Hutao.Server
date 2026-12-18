@@ -10,6 +10,7 @@ using Snap.Hutao.Server.Model.Passport;
 using Snap.Hutao.Server.Model.Response;
 using Snap.Hutao.Server.Option;
 using Snap.Hutao.Server.Service.Authorization;
+using Snap.Hutao.Server.Service.Discord;
 using Snap.Hutao.Server.Service.Github;
 using Snap.Hutao.Server.Service.OAuth;
 using Snap.Hutao.Server.Service.WebPortal;
@@ -111,6 +112,11 @@ public class OAuthController : ControllerBase
     [SwaggerOperation(Summary = "解除当前账号的第三方登录绑定", Description = "传入查询参数 provider 指定登录提供方，并使用当前账号的有效 Bearer 凭证。即使客户端未通过 UA 校验，也可解除自己的登录绑定。仅通过 GitHub 登录的账号须先通过邮箱验证设置密码。")]
     public async Task<IActionResult> UnbindAsync([FromQuery(Name = "provider")] OAuthProviderKind kind)
     {
+        if (kind != OAuthProviderKind.Github)
+        {
+            return BadRequest("不支持该登录提供方 | Unsupported sign-in provider");
+        }
+
         int userId = this.GetUserId();
         if (!await appDbContext.TryRemoveOAuthBindingAsync(userId, kind).ConfigureAwait(false))
         {
@@ -125,6 +131,11 @@ public class OAuthController : ControllerBase
     [SwaggerOperation(Summary = "查询当前账号的第三方登录绑定", Description = "传入查询参数 provider 指定登录提供方，并使用当前账号的有效 Bearer 凭证。即使客户端未通过 UA 校验，也可查询自己的绑定状态。")]
     public async Task<IActionResult> GetBindStatusAsync([FromQuery(Name = "provider")] OAuthProviderKind kind)
     {
+        if (kind != OAuthProviderKind.Github)
+        {
+            return BadRequest("不支持该登录提供方 | Unsupported sign-in provider");
+        }
+
         int userId = this.GetUserId();
         OAuthBindIdentity? bindIdentity = await this.appDbContext.OAuthBindIdentities
             .Where(b => b.UserId == userId && b.ProviderKind == kind)
@@ -132,6 +143,20 @@ public class OAuthController : ControllerBase
             .ConfigureAwait(false);
 
         return Response<OAuthBindStatus>.Success("获取成功", bindIdentity is null ? OAuthBindStatus.NotBinded() : OAuthBindStatus.Binded(bindIdentity));
+    }
+
+    [HttpGet("Callback/Discord")]
+    [SwaggerOperation(Summary = "完成 Discord 网页授权", Description = "由 Discord 携带 state、iss 及 code 或 error 返回。请使用发起授权的浏览器，并在 Discord 验证邮箱。")]
+    public async Task<IActionResult> DiscordCallbackAsync([FromQuery] string? state, [FromQuery] string? code, [FromQuery] string? error, [FromQuery] string? iss)
+    {
+        var web = serviceProvider.GetRequiredService<WebPortalSignIn>();
+        if (iss != DiscordOAuthService.Issuer || Request.Query["iss"].Count != 1 || Request.Query["state"].Count != 1 || Request.Query["code"].Count > 1
+            || Request.Query["error"].Count > 1 || (Request.Query.ContainsKey("error") && Request.Query.ContainsKey("code")))
+        {
+            error = "invalidResponse";
+        }
+
+        return Redirect(await web.CompleteOAuthAsync(HttpContext, OAuthProviderKind.Discord, state ?? string.Empty, code, error).ConfigureAwait(false));
     }
 
     [HttpGet("Callback/GitHub")]
@@ -144,10 +169,10 @@ public class OAuthController : ControllerBase
         HttpContext.Response.Headers.CacheControl = "no-store";
         HttpContext.Response.Headers["Referrer-Policy"] = "no-referrer";
 
-        if (WebPortalSignIn.IsWebState(state))
+        if (WebPortalSignIn.IsGithubWebState(state))
         {
             WebPortalSignIn web = serviceProvider.GetRequiredService<WebPortalSignIn>();
-            return Redirect(await web.CompleteGithubAsync(HttpContext, state!, code, error).ConfigureAwait(false));
+            return Redirect(await web.CompleteOAuthAsync(HttpContext, OAuthProviderKind.Github, state!, code, error).ConfigureAwait(false));
         }
 
         if (string.IsNullOrEmpty(code) || string.IsNullOrEmpty(state))

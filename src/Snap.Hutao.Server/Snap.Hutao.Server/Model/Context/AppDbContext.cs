@@ -32,6 +32,8 @@ public sealed class AppDbContext : IdentityDbContext<HutaoUser, IdentityRole<int
 
     public DbSet<WebGithubSettings> WebGithubSettings { get; set; } = default!;
 
+    public DbSet<WebDiscordSettings> WebDiscordSettings { get; set; } = default!;
+
     public DbSet<TurnstileSettings> TurnstileConfigurations { get; set; } = default!;
 
     public DbSet<LicenseApplicationRecord> Licenses { get; set; } = default!;
@@ -162,6 +164,8 @@ public sealed class AppDbContext : IdentityDbContext<HutaoUser, IdentityRole<int
         });
 
         modelBuilder.Entity<WebGithubSettings>().HasData(new WebGithubSettings { Id = 1, Revision = Guid.Empty });
+
+        modelBuilder.Entity<WebDiscordSettings>().HasData(new WebDiscordSettings { Id = 1, Revision = Guid.Empty });
 
         modelBuilder.Entity<TurnstileSettings>().HasData(new TurnstileSettings
         {

@@ -49,7 +49,7 @@ using Xunit;
 
 namespace Snap.Hutao.Server.Tests;
 
-public sealed class WebPortalHttpTests
+public sealed partial class WebPortalHttpTests
 {
     private const string Auth = "/api/web/auth";
     private const string Export = "/api/web/account/gacha-export";
@@ -1216,6 +1216,9 @@ public sealed class WebPortalHttpTests
         using HttpResponseMessage noCsrf = await browser.SendAsync(HttpMethod.Post, linkPath, confirmation);
         Assert.Equal(HttpStatusCode.BadRequest, noCsrf.StatusCode);
         environment.Handler.Payload = LoginCaptcha;
+        var limits = Assert.IsType<MemoryWebPortalStore>(app.Services.GetRequiredService<IWebPortalStore>());
+        limits.LimitedIpScope = "discord-link";
+        limits.LimitedAccountScope = "discord-link";
         using HttpResponseMessage wrong = await browser.WriteAsync(HttpMethod.Post, linkPath, new { RequestId = requestId, Password = "wrong", TurnstileToken });
         Assert.Equal(HttpStatusCode.Unauthorized, wrong.StatusCode);
         Assert.False(await environment.Context.OAuthBindIdentities.AnyAsync(binding => binding.ProviderId == github.NodeId));
@@ -2205,7 +2208,7 @@ public sealed class WebPortalHttpTests
 
     private static async Task<WebApplication> CreateServerAsync(ExportTestEnvironment environment, GithubHandler? github = null,
         IAccountRecoveryMailer? recoveryMailer = null, (ProfileMailer Mailer, WebAccountRedisNamespace Redis)? profile = null,
-        string? desktopRedisPrefix = null, IInterceptor? interceptor = null)
+        string? desktopRedisPrefix = null, IInterceptor? interceptor = null, DiscordHandler? discord = null)
     {
         WebApplicationBuilder builder = WebApplication.CreateBuilder();
         builder.WebHost.UseTestServer();
@@ -2233,6 +2236,12 @@ public sealed class WebPortalHttpTests
         services.AddIdentityCore<HutaoUser>().AddEntityFrameworkStores<AppDbContext>();
         services.AddAuthentication("Bearer").AddJwtBearer();
         services.AddWebPortal();
+        if (discord is not null)
+        {
+            environment.Options.DiscordOAuth = new() { ClientId = "fixture", ClientSecret = "fixture", RedirectUri = DiscordRedirect };
+            services.AddHttpClient<Service.Discord.DiscordOAuthService>().ConfigurePrimaryHttpMessageHandler(() => discord);
+        }
+
         DesktopResourcesController.ConfigureExportLimits(services);
         services.AddScoped<DesktopTokenService>();
         services.AddScoped<DesktopApplicationService>();
@@ -2311,6 +2320,8 @@ public sealed class WebPortalHttpTests
     {
         public TaskCompletionSource Inserting { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
+        public TaskCompletionSource SecondInsert { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
         public TaskCompletionSource Resume { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
         public override async ValueTask<InterceptionResult<int>> SavingChangesAsync(DbContextEventData eventData, InterceptionResult<int> result,
@@ -2318,7 +2329,11 @@ public sealed class WebPortalHttpTests
         {
             if (eventData.Context!.ChangeTracker.Entries<HutaoUser>().Any(entry => entry.State == EntityState.Added))
             {
-                Inserting.TrySetResult();
+                if (!Inserting.TrySetResult())
+                {
+                    SecondInsert.TrySetResult();
+                }
+
                 await Resume.Task.WaitAsync(TimeSpan.FromSeconds(20), cancellationToken);
             }
 

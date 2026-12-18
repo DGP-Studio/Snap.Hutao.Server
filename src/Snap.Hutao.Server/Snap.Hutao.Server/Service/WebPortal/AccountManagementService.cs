@@ -86,6 +86,7 @@ public sealed class AccountManagementService
                 gachaLogExpireAt = user.GachaLogExpireAt,
                 cdnExpireAt = user.CdnExpireAt,
                 revision = user.ConcurrencyStamp,
+                discordLinked = db.OAuthBindIdentities.Any(binding => binding.UserId == user.Id && binding.ProviderKind == OAuthProviderKind.Discord),
                 githubLinked = db.OAuthBindIdentities.Any(binding => binding.UserId == user.Id && binding.ProviderKind == OAuthProviderKind.Github),
             })
             .SingleOrDefaultAsync(cancellationToken).ConfigureAwait(false);

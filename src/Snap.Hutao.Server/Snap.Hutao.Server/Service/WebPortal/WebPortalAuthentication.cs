@@ -10,6 +10,7 @@ using Snap.Hutao.Server.Model.Entity.Passport;
 using Snap.Hutao.Server.Option;
 using Snap.Hutao.Server.Service.ClientUserAgent;
 using Snap.Hutao.Server.Service.DesktopAuth;
+using Snap.Hutao.Server.Service.Discord;
 using System.Net;
 using System.Security.Claims;
 using System.Security.Cryptography;
@@ -36,6 +37,14 @@ public static class WebPortalAuthentication
         services.AddSingleton<RedisWebPortalStore>();
         services.AddSingleton<IWebPortalStore>(provider => provider.GetRequiredService<RedisWebPortalStore>());
         services.AddScoped<WebPortalSignIn>();
+        services.AddScoped<WebOAuthAccounts>();
+        services.AddHttpClient<DiscordOAuthService>(client =>
+        {
+            client.Timeout = TimeSpan.FromSeconds(15);
+            client.DefaultRequestHeaders.UserAgent.ParseAdd("DiscordBot (https://github.com/DGP-Studio/Snap.Hutao.Server, 1.0)");
+        })
+            .ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler { AllowAutoRedirect = false, UseCookies = false })
+            .RemoveAllLoggers();
         services.AddAuthentication().AddCookie(Scheme, options =>
         {
             options.Cookie.Name = SessionCookie;
@@ -121,8 +130,9 @@ public static class WebPortalAuthentication
                 && !path.StartsWithSegments(DesktopProtocol.ApiPath, StringComparison.OrdinalIgnoreCase)
                 && !path.Equals(DesktopProtocol.PagePath, StringComparison.OrdinalIgnoreCase)
                 && !path.StartsWithSegments(ClientUserAgentAdminAuthentication.ApiPath, StringComparison.OrdinalIgnoreCase)
+                && !path.StartsWithSegments("/OAuth/Callback/Discord", StringComparison.OrdinalIgnoreCase)
                 && !(path.Equals("/OAuth/Callback/GitHub", StringComparison.OrdinalIgnoreCase)
-                    && WebPortalSignIn.IsWebState(context.Request.Query["state"])))
+                    && WebPortalSignIn.IsGithubWebState(context.Request.Query["state"])))
             {
                 await next(context).ConfigureAwait(false);
                 return;

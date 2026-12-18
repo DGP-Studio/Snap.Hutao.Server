@@ -1,7 +1,7 @@
 'use client';
 
 import { BadgeCheck, KeyRound, Mail, ShieldCheck } from 'lucide-react';
-import Image from 'next/image';
+import { ProviderIcon, providerLabels, providers, useProviders, type Provider } from './oauth-providers';
 import { useLocale, useTranslations } from 'next-intl';
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { AlertDialog, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle, AlertDialogTrigger } from '@/components/ui/alert-dialog';
@@ -24,6 +24,8 @@ type Profile = {
   email: string;
   emailVerified: boolean;
   hasPassword: boolean;
+  discordLinked: boolean;
+  discordAccount?: { bindingId: string; username: string };
   githubLinked: boolean;
   githubAccount?: { bindingId: string; username: string };
 };
@@ -35,70 +37,18 @@ export function AccountProfilePanel() {
   const [error, setError] = useState<string>();
   const [attempt, setAttempt] = useState(0);
   const [verified, setVerified] = useState(false);
-  const [githubResult, setGithubResult] = useState<string>();
-  const [githubError, setGithubError] = useState<string>();
-  const [githubPending, setGithubPending] = useState(false);
-  const [unlinkOpen, setUnlinkOpen] = useState(false);
-  const githubBusy = useRef(false);
-  const linkButton = useRef<HTMLButtonElement>(null);
-  const githubAccount = profile?.githubAccount;
-  const githubProfileUrl = githubAccount && /^[A-Za-z0-9_-]{1,39}$/.test(githubAccount.username)
-    ? `https://github.com/${encodeURIComponent(githubAccount.username)}` : undefined;
-
+  const available = useProviders();
   useEffect(() => {
     let current = true;
     void portalJson<Profile>(endpoint).then(
       (data) => {
         if (!current) return;
         setProfile(data);
-        const url = new URL(window.location.href);
-        const result = url.searchParams.get('github');
-        if (result) {
-          setGithubResult(result);
-          url.searchParams.delete('github');
-          window.history.replaceState(window.history.state, '', url);
-        }
       },
       (failure) => { if (current) setError(errorKey(failure)); },
     );
     return () => { current = false; };
   }, [attempt]);
-
-  async function linkGithub() {
-    if (githubBusy.current) return;
-    githubBusy.current = true;
-    setGithubPending(true);
-    setGithubError(undefined);
-    setGithubResult(undefined);
-    try {
-      const { url } = await portalJson<{ url: string }>(web + '/auth/github/bind', 'POST');
-      window.location.assign(url);
-    } catch (failure) {
-      setGithubError(errorKey(failure));
-      setGithubPending(false);
-      githubBusy.current = false;
-    }
-  }
-
-  async function unlinkGithub() {
-    if (!githubAccount || githubBusy.current) return;
-    githubBusy.current = true;
-    setGithubPending(true);
-    setGithubError(undefined);
-    setGithubResult(undefined);
-    try {
-      const data = await portalJson<Profile>(`${endpoint}/github/${encodeURIComponent(githubAccount.bindingId)}`, 'DELETE');
-      setProfile(data);
-      setUnlinkOpen(false);
-      if (data.githubLinked) setGithubError('conflict');
-      else setGithubResult('unlinked');
-    } catch (failure) {
-      setGithubError(errorKey(failure));
-    } finally {
-      setGithubPending(false);
-      githubBusy.current = false;
-    }
-  }
 
   return <>
     <PageHeading title={t('profile')} />
@@ -118,56 +68,10 @@ export function AccountProfilePanel() {
               </Badge>
             </dd></div>
             <div><dt>{t('password')}</dt><dd>{t(profile.hasPassword ? 'passwordSet' : 'passwordUnset')}</dd></div>
-            <div><dt>GitHub</dt><dd className="flex min-w-0 flex-wrap items-center justify-end gap-2">
-              {githubProfileUrl && githubAccount ? (
-                <a className="inline-flex items-center gap-2 hover:underline" href={githubProfileUrl} target="_blank" rel="noopener noreferrer"
-                  aria-label={t('githubProfile', { username: githubAccount.username })}>
-                  <Image className="github-mark" src="/github-mark.svg" alt="" width={16} height={16} />
-                  @{githubAccount.username}
-                </a>
-              ) : <span>{t(profile.githubLinked ? 'githubLinked' : 'githubUnlinked')}</span>}
-              {profile.githubLinked && githubAccount && <>
-                <AlertDialog open={unlinkOpen} onOpenChange={(open) => {
-                  if (githubPending) return;
-                  setGithubError(undefined);
-                  setUnlinkOpen(open);
-                }}>
-                  <AlertDialogTrigger asChild>
-                    <Button type="button" variant="outline" size="sm" disabled={!profile.hasPassword || githubPending}>{t('unlinkGithub')}</Button>
-                  </AlertDialogTrigger>
-                  <AlertDialogContent onCloseAutoFocus={(event) => {
-                    if (!linkButton.current) return;
-                    event.preventDefault();
-                    linkButton.current.focus();
-                  }}>
-                    <AlertDialogHeader>
-                      <AlertDialogTitle>{t('unlinkGithub')}</AlertDialogTitle>
-                      <AlertDialogDescription>{t('githubUnlinkConfirm')}</AlertDialogDescription>
-                    </AlertDialogHeader>
-                    <PortalErrorNotice code={githubError} persistent toast={false} />
-                    <AlertDialogFooter>
-                      <AlertDialogCancel disabled={githubPending}>{common('cancel')}</AlertDialogCancel>
-                      <Button type="button" variant="destructive" disabled={githubPending} onClick={() => void unlinkGithub()}>
-                        {githubPending && <ActionProgress />}{t('unlinkGithub')}
-                      </Button>
-                    </AlertDialogFooter>
-                  </AlertDialogContent>
-                </AlertDialog>
-                {!profile.hasPassword && <span className="form-help basis-full">{t('githubUnlinkPasswordHelp')}</span>}
-              </>}
-              {!profile.githubLinked && <Button ref={linkButton} type="button" variant="outline" size="sm" disabled={githubPending} onClick={() => void linkGithub()}>
-                {githubPending ? <ActionProgress /> : <Image className="github-mark" src="/github-mark.svg" alt="" width={16} height={16} />}
-                {t('linkGithub')}
-              </Button>}
-            </dd></div>
+            {providers.map(provider => (available[provider] || profile[provider === 'github' ? 'githubLinked' : 'discordLinked']) && (
+              <BindingRow key={provider} provider={provider} profile={profile} setProfile={setProfile} />
+            ))}
           </dl>
-          {githubResult === 'linked' && profile.githubLinked && <SuccessNotice>{t('githubLinkSuccess')}</SuccessNotice>}
-          {githubResult === 'unlinked' && !profile.githubLinked && <SuccessNotice>{t('githubUnlinkSuccess')}</SuccessNotice>}
-          {githubResult === 'cancelled' && <p role="status" className="form-help">{t('githubLinkCancelled')}</p>}
-          {(githubResult === 'failed' || githubResult === 'expired') && <p role="alert" className="persistent-error">
-            {t(githubResult === 'expired' ? 'githubLinkExpired' : 'githubLinkFailed')}
-          </p>}
-          {!unlinkOpen && <PortalErrorNotice code={githubError} persistent />}
           {!profile.emailVerified && <VerifyEmailForm onVerified={() => {
             setProfile((current) => current && { ...current, emailVerified: true });
             setVerified(true);
@@ -181,6 +85,124 @@ export function AccountProfilePanel() {
       <DesktopGrantPanel />
     </>}
   </>;
+}
+
+function BindingRow({ provider, profile, setProfile }: { provider: Provider; profile: Profile; setProfile: (next: Profile) => void }) {
+  const t = useTranslations('credentials');
+  const common = useTranslations('common');
+  const name = providerLabels[provider];
+  const linkedKey = provider === 'github' ? 'githubLinked' : 'discordLinked';
+  const linked = profile[linkedKey];
+  const account = provider === 'github' ? profile.githubAccount : profile.discordAccount;
+  const githubProfileUrl = provider === 'github' && account && /^[A-Za-z0-9_-]{1,39}$/.test(account.username)
+    ? `https://github.com/${encodeURIComponent(account.username)}` : undefined;
+  const [result, setResult] = useState(() => new URL(window.location.href).searchParams.get(provider));
+
+  useEffect(() => {
+    const url = new URL(window.location.href);
+    if (url.searchParams.has(provider)) {
+      url.searchParams.delete(provider);
+      window.history.replaceState(window.history.state, '', url);
+    }
+  }, [provider]);
+
+  const [error, setError] = useState<string>();
+  const [pending, setPending] = useState(false);
+  const [unlinkOpen, setUnlinkOpen] = useState(false);
+  const busy = useRef(false);
+  const linkButton = useRef<HTMLButtonElement>(null);
+
+  async function linkProvider() {
+    if (busy.current) return;
+    busy.current = true;
+    setPending(true);
+    setError(undefined);
+    setResult(null);
+    try {
+      const { url } = await portalJson<{ url: string }>(web + '/auth/' + provider + '/bind', 'POST');
+      window.location.assign(url);
+    } catch (failure) {
+      setError(errorKey(failure));
+      setPending(false);
+      busy.current = false;
+    }
+  }
+
+  async function unlinkProvider() {
+    if (!account || busy.current) return;
+    busy.current = true;
+    setPending(true);
+    setError(undefined);
+    setResult(null);
+    try {
+      const data = await portalJson<Profile>(`${endpoint}/${provider}/${encodeURIComponent(account.bindingId)}`, 'DELETE');
+      setProfile(data);
+      setUnlinkOpen(false);
+      if (data[linkedKey]) setError('conflict');
+      else setResult('unlinked');
+    } catch (failure) {
+      setError(errorKey(failure));
+    } finally {
+      setPending(false);
+      busy.current = false;
+    }
+  }
+
+  return (
+    <div><dt>{name}</dt><dd className="flex min-w-0 flex-wrap items-center justify-end gap-2">
+      {githubProfileUrl && account ? (
+        <a className="inline-flex items-center gap-2 hover:underline" href={githubProfileUrl} target="_blank" rel="noopener noreferrer"
+          aria-label={t('githubProfile', { username: account.username })}>
+          <ProviderIcon provider={provider} />
+          @{account.username}
+        </a>
+      ) : provider === 'discord' && account ? (
+        <span className="inline-flex min-w-0 items-center gap-2 break-all"><ProviderIcon provider={provider} />@{account.username}</span>
+      ) : <span>{t(linked ? 'linked' : 'unlinked')}</span>}
+      {linked && account && <>
+        <AlertDialog open={unlinkOpen} onOpenChange={(open) => {
+          if (pending) return;
+          setError(undefined);
+          setUnlinkOpen(open);
+        }}>
+          <AlertDialogTrigger asChild>
+            <Button type="button" variant="outline" size="sm" disabled={!profile.hasPassword || pending}>{t('unlinkProvider', { provider: name })}</Button>
+          </AlertDialogTrigger>
+          <AlertDialogContent onCloseAutoFocus={(event) => {
+            if (!linkButton.current) return;
+            event.preventDefault();
+            linkButton.current.focus();
+          }}>
+            <AlertDialogHeader>
+              <AlertDialogTitle>{t('unlinkProvider', { provider: name })}</AlertDialogTitle>
+              <AlertDialogDescription>{t('unlinkConfirm', { provider: name })}</AlertDialogDescription>
+            </AlertDialogHeader>
+            <PortalErrorNotice code={error} persistent toast={false} />
+            <AlertDialogFooter>
+              <AlertDialogCancel disabled={pending}>{common('cancel')}</AlertDialogCancel>
+              <Button type="button" variant="destructive" disabled={pending} onClick={() => void unlinkProvider()}>
+                {pending && <ActionProgress />}{t('unlinkProvider', { provider: name })}
+              </Button>
+            </AlertDialogFooter>
+          </AlertDialogContent>
+        </AlertDialog>
+        {!profile.hasPassword && <span className="form-help basis-full">{t('unlinkPasswordHelp', { provider: name })}</span>}
+      </>}
+      {!linked && <Button ref={linkButton} type="button" variant="outline" size="sm" disabled={pending} onClick={() => void linkProvider()}>
+        {pending ? <ActionProgress /> : <ProviderIcon provider={provider} />}
+        {t('linkProvider', { provider: name })}
+      </Button>}
+      {result === 'linked' && linked && <SuccessNotice>{t('linkSuccess', { provider: name })}</SuccessNotice>}
+      {result === 'unlinked' && !linked && <SuccessNotice>{t('unlinkSuccess', { provider: name })}</SuccessNotice>}
+      {result === 'cancelled' && <p role="status" className="form-help">{t('linkCancelled', { provider: name })}</p>}
+      {(result === 'failed' || result === 'expired') && <p role="alert" className="persistent-error">
+        {t(result === 'expired' ? 'linkExpired' : 'linkFailed', { provider: name })}
+      </p>}
+      {!unlinkOpen && <PortalErrorNotice code={error} persistent />}
+      {result === 'emailRequired' && <PortalErrorNotice code="discordEmailRequired" persistent />}
+      {result === 'conflict' && <PortalErrorNotice code="discordConflict" persistent />}
+    </dd></div>
+  );
 }
 
 function VerifyEmailForm({ onVerified }: { onVerified: () => void }) {

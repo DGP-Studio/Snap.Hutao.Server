@@ -39,6 +39,7 @@ public sealed class MySqlExportTests
             const string previous = "20261206080000_AddTurnstileSettings";
             await context.GetService<IMigrator>().MigrateAsync(previous);
             await context.Database.MigrateAsync();
+            Assert.Null((await context.WebDiscordSettings.AsNoTracking().SingleAsync()).Enabled);
             Assert.Null((await context.WebGithubSettings.AsNoTracking().SingleAsync()).Enabled);
             Assert.Empty(await context.AccountManagementAudits.ToListAsync());
             Assert.Empty(await context.AccountEmailRecoveries.ToListAsync());
@@ -59,6 +60,7 @@ public sealed class MySqlExportTests
                 "20261207163608_AddDesktopApplicationAuthorization", "20261207172740_AddDesktopGachaBackups",
                 "20261207190149_AddDeveloperPlatform", "20261209000000_AddDesktopScopeRequests",
                 "20261210000000_AddWebGithubSettings",
+                "20261217000000_AddWebDiscordSettings",
             ],
                 await context.Database.GetPendingMigrationsAsync());
             await context.Database.MigrateAsync();
@@ -91,6 +93,56 @@ public sealed class MySqlExportTests
             TurnstilePolicy saved = Assert.IsType<TurnstilePolicy>(await readback.ReadAsync(default));
             Assert.False(saved.Required);
             Assert.Equal("replacement-secret", saved.Widget.SecretKey);
+        }
+        finally
+        {
+            await context.Database.EnsureDeletedAsync();
+        }
+    }
+
+    [ExportIntegrationFact("HUTAO_EXPORT_TEST_MYSQL")]
+    public async Task DiscordSettingsMigrationResumesAfterInterruptedUpgradeAndDowngrade()
+    {
+        const string previous = "20261210000000_AddWebGithubSettings";
+        const string discord = "20261217000000_AddWebDiscordSettings";
+        string connection = Environment.GetEnvironmentVariable("HUTAO_EXPORT_TEST_MYSQL")!;
+        MySqlConnector.MySqlConnectionStringBuilder connectionBuilder = new(connection)
+        {
+            Database = "hutao_export_test_" + Guid.NewGuid().ToString("N")[..16],
+        };
+        DbContextOptions<AppDbContext> options = new DbContextOptionsBuilder<AppDbContext>()
+            .UseMySql(connectionBuilder.ConnectionString, new MySqlServerVersion(new Version(8, 4, 0)))
+            .Options;
+        using AppDbContext context = new(options);
+        try
+        {
+            await context.Database.MigrateAsync(discord);
+
+            // The table was created, but neither its initial row nor the history entry was committed.
+            await context.WebDiscordSettings.ExecuteDeleteAsync();
+            await context.Database.ExecuteSqlAsync($"DELETE FROM __EFMigrationsHistory WHERE MigrationId = {discord}");
+            await context.Database.MigrateAsync(discord);
+            var initial = await context.WebDiscordSettings.AsNoTracking().SingleAsync();
+            Assert.Equal(1, initial.Id);
+            Assert.Null(initial.Enabled);
+            Assert.Equal(Guid.Empty, initial.Revision);
+
+            // Replaying a missing history entry must preserve an existing policy.
+            Guid revision = Guid.NewGuid();
+            await context.WebDiscordSettings.Where(row => row.Id == 1)
+                .ExecuteUpdateAsync(set => set.SetProperty(row => row.Enabled, true).SetProperty(row => row.Revision, revision));
+            await context.Database.ExecuteSqlAsync($"DELETE FROM __EFMigrationsHistory WHERE MigrationId = {discord}");
+            await context.Database.MigrateAsync(discord);
+            var saved = await context.WebDiscordSettings.AsNoTracking().SingleAsync();
+            Assert.True(saved.Enabled);
+            Assert.Equal(revision, saved.Revision);
+
+            // MySQL committed DROP TABLE before the migration history could be updated.
+            await context.Database.ExecuteSqlRawAsync("DROP TABLE web_discord_settings");
+            await context.Database.MigrateAsync(previous);
+            Assert.DoesNotContain(discord, await context.Database.GetAppliedMigrationsAsync());
+            await context.Database.MigrateAsync(discord);
+            Assert.Null((await context.WebDiscordSettings.AsNoTracking().SingleAsync()).Enabled);
         }
         finally
         {

@@ -40,7 +40,7 @@ public sealed class WebAccountManagementController : ControllerBase
     }
 
     [HttpGet("{userId:int:min(1)}")]
-    [SwaggerOperation(Summary = "查看通行证详情", Description = "使用维护者网页会话。返回用户身份、权益、GitHub 绑定、当前邮箱恢复状态和最近操作记录。")]
+    [SwaggerOperation(Summary = "查看通行证详情", Description = "使用维护者网页会话。返回用户身份、权益、GitHub 和 Discord 绑定、当前邮箱恢复状态和最近操作记录。")]
     public async Task<IActionResult> GetAsync(int userId, CancellationToken cancellationToken)
     {
         object? result = await accounts.GetAsync(userId, cancellationToken).ConfigureAwait(false);

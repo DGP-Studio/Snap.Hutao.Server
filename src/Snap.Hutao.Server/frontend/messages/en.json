@@ -34,7 +34,8 @@
     "sent": "If this email is available for registration, you’ll receive a verification code.",
     "continueGithub": "Continue to GitHub",
     "submit": "Create account and sign in",
-    "signIn": "Already have a Passport? Sign in"
+    "signIn": "Already have a Passport? Sign in",
+    "continueDiscord": "Continue to Discord"
   },
   "login": {
     "title": "Sign in to Hutao Cloud",
@@ -45,8 +46,12 @@
     "or": "or",
     "openAccount": "Open account",
     "captcha": "Human verification",
+    "showPassword": "Show password",
+    "hidePassword": "Hide password",
+    "captchaVerified": "Verification complete",
     "captchaLoading": "Loading human verification…",
-    "captchaPending": "Waiting for human verification…"
+    "captchaPending": "Waiting for human verification…",
+    "discord": "Continue with Discord"
   },
   "credentials": {
     "profile": "Profile",
@@ -57,18 +62,7 @@
     "password": "Password",
     "passwordSet": "Set",
     "passwordUnset": "Not set",
-    "githubLinked": "Linked",
-    "githubUnlinked": "Not linked",
-    "linkGithub": "Link GitHub",
     "githubProfile": "GitHub profile for {username} (opens in a new tab)",
-    "unlinkGithub": "Unlink GitHub",
-    "githubUnlinkConfirm": "After unlinking, sign in to this Passport with your email and password.",
-    "githubUnlinkPasswordHelp": "Set a Passport password before unlinking GitHub.",
-    "githubUnlinkSuccess": "GitHub account unlinked.",
-    "githubLinkSuccess": "GitHub account linked.",
-    "githubLinkCancelled": "GitHub authorization was cancelled.",
-    "githubLinkExpired": "GitHub authorization expired. Start again from this page.",
-    "githubLinkFailed": "Could not link GitHub. Check whether this GitHub account is already linked to another Passport, then try again.",
     "emailVerified": "Your email is verified.",
     "verifyEmail": "Verify email",
     "changeEmail": "Change email",
@@ -94,7 +88,18 @@
     "resendCountdown": "Resend in {seconds}s",
     "verificationCode": "Verification code",
     "emailChanged": "Your email changed. Sign in with your new address.",
-    "passwordChanged": "Your password changed. Sign in with your new password."
+    "passwordChanged": "Your password changed. Sign in with your new password.",
+    "linked": "Linked",
+    "unlinked": "Not linked",
+    "linkProvider": "Link {provider}",
+    "unlinkProvider": "Unlink {provider}",
+    "unlinkConfirm": "You will no longer be able to sign in to this Passport with this {provider} account.",
+    "unlinkPasswordHelp": "Set a Passport password before unlinking {provider}.",
+    "unlinkSuccess": "{provider} account unlinked.",
+    "linkSuccess": "{provider} account linked.",
+    "linkCancelled": "{provider} authorization was cancelled.",
+    "linkExpired": "{provider} authorization expired. Start again from this page.",
+    "linkFailed": "Could not link {provider}. Check your linked accounts and try again."
   },
   "account": {
     "desktopApps": "Desktop applications",
@@ -472,7 +477,8 @@
     "code": "Verification code",
     "confirm": "Confirm email change",
     "confirmSuccess": "Your sign-in email has changed. You can sign in with the new address.",
-    "signIn": "Sign in"
+    "signIn": "Sign in",
+    "discord": "Discord linked"
   },
   "errors": {
     "desktopRequestExpired": "This authorization request has expired or the application is unavailable. Start again from the desktop application.",
@@ -516,7 +522,7 @@
     "alreadyLicensed": "This account already has a developer license.",
     "licensePending": "This account already has an application under review.",
     "captchaFailed": "Human verification failed. Complete a new check and try again.",
-    "captchaUnavailable": "Human verification is unavailable. Try again.",
+    "captchaUnavailable": "Verification unavailable",
     "unavailable": "This service is temporarily unavailable. Try again later.",
     "network": "Could not reach the server. Check your connection and try again.",
     "unexpected": "The action could not be completed. Try again.",
@@ -529,13 +535,22 @@
     "emailRequired": "Set a verified primary email on GitHub, or sign in to your Passport and link GitHub in your profile.",
     "signInToLink": "Sign in using your existing sign-in method and manage GitHub in your profile.",
     "registrationClosed": "Creating Passports with GitHub is currently disabled. You can register with an email and password.",
-    "githubNotConfigured": "Configure the GitHub OAuth client ID and secret in the deployment to enable registration."
+    "githubNotConfigured": "Configure the GitHub OAuth client ID and secret in the deployment to enable registration.",
+    "discordOauthCancelled": "Discord authorization was cancelled. You can start again.",
+    "discordOauthExpired": "Discord authorization expired. Start again.",
+    "discordOauthFailed": "Discord sign-in did not finish. Try again or sign in with your Passport.",
+    "discordSignInToLink": "Sign in another way, then manage Discord in your profile. You can reset your password if needed.",
+    "discordRegistrationClosed": "Creating Passports with Discord is currently disabled. You can register with an email and password.",
+    "discordUnlinkPasswordRequired": "Set a Passport password before unlinking Discord.",
+    "discordEmailRequired": "Verify your email in Discord, then authorize access to it and try again.",
+    "discordConflict": "This Discord account or Passport is already linked. Unlink the existing connection first.",
+    "discordNotConfigured": "Configure the Discord OAuth client ID, secret, and HTTPS redirect URI first."
   },
   "turnstileSettings": {
     "title": "Turnstile verification",
     "description": "Configure human verification for web sign-in, anonymous submissions, and legacy email-code exports.",
     "enabled": "Require Turnstile verification",
-    "enabledHelp": "Turning this off immediately removes verification from web password sign-in, GitHub password confirmation, registration and password-reset code requests, anonymous redemption, and legacy email-code export requests.",
+    "enabledHelp": "Turning this off immediately removes verification from web password sign-in, third-party account linking by password, registration and password-reset code requests, anonymous redemption, and legacy email-code export requests.",
     "siteKey": "Public Site Key",
     "secretKey": "Secret Key",
     "secretKeep": "A key is set. Leave this field blank to keep it.",
@@ -565,16 +580,17 @@
     "next": "Next page"
   },
   "sso": {
-    "save": "Save GitHub settings",
-    "saved": "GitHub settings saved.",
+    "save": "Save {provider} settings",
+    "saved": "{provider} settings saved.",
     "settings": "System settings",
-    "githubSettings": "GitHub sign-in and registration",
-    "allowCreate": "Allow GitHub to create new Passports on the web",
+    "allowCreate": "Allow {provider} to create new Passports on the web",
     "scope": "Turning this off still allows sign-in and password-confirmed linking to existing Passports.",
     "notConfigured": "Configure the GitHub OAuth client ID and secret in the deployment to enable registration.",
-    "linkTitle": "Link your GitHub account",
-    "linkDetail": "A Passport already uses {email}. Enter its password to link GitHub account {github}.",
+    "linkTitle": "Link your {provider} account",
+    "linkDetail": "A Passport already uses {email}. Enter its password to link {provider} account {username}.",
     "confirm": "Verify password and link",
-    "back": "Return to sign-in"
+    "back": "Return to sign-in",
+    "providerSettings": "{provider} sign-in and registration",
+    "discordNotConfigured": "Configure the Discord OAuth client ID, secret, and HTTPS redirect URI first."
   }
 }

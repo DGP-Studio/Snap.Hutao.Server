@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from 'react';
 import { useTranslations } from 'next-intl';
+import { providerLabels, providers, type Provider } from './oauth-providers';
 import { PageHeading } from './account-frame';
 import { PortalErrorNotice, SuccessNotice } from './portal-feedback';
 import { TurnstileSettingsPanel } from './turnstile-settings-panel';
@@ -12,10 +13,20 @@ import { Switch } from '@/components/ui/switch';
 import { errorKey, portalJson, web } from '@/lib/portal';
 
 type Settings = { enabled: boolean; configured: boolean; revision: string };
-const endpoint = web + '/maintenance/settings/github';
 
 export function SystemSettingsPanel() {
   const t = useTranslations('sso');
+  return <>
+    <PageHeading title={t('settings')} />
+    <TurnstileSettingsPanel />
+    {providers.map(provider => <ProviderSettings key={provider} provider={provider} />)}
+  </>;
+}
+
+function ProviderSettings({ provider }: { provider: Provider }) {
+  const t = useTranslations('sso');
+  const endpoint = web + '/maintenance/settings/' + provider;
+  const name = providerLabels[provider];
   const common = useTranslations('common');
   const [settings, setSettings] = useState<Settings>();
   const [attempt, setAttempt] = useState(0);
@@ -31,7 +42,7 @@ export function SystemSettingsPanel() {
       setEnabled(value.enabled);
     }, failure => { if (!abort.signal.aborted) setError(errorKey(failure)); });
     return () => abort.abort();
-  }, [attempt]);
+  }, [attempt, endpoint]);
 
   async function save() {
     if (!settings || busy) return;
@@ -51,22 +62,20 @@ export function SystemSettingsPanel() {
   }
 
   return <>
-    <PageHeading title={t('settings')} />
-    <TurnstileSettingsPanel />
-    <h2 className="text-xl font-semibold">{t('githubSettings')}</h2>
+    <h2 className="text-xl font-semibold">{t('providerSettings', { provider: name })}</h2>
     <Card className="form-card"><CardContent className="stack">
       {settings && <>
         <div className="setting-row">
-          <div><Label htmlFor="github-create">{t('allowCreate')}</Label><p>{t('scope')}</p></div>
-          <Switch id="github-create" checked={enabled} disabled={busy || (!settings.configured && !enabled)}
+          <div><Label htmlFor={provider + '-create'}>{t('allowCreate', { provider: name })}</Label><p>{t('scope')}</p></div>
+          <Switch id={provider + '-create'} checked={enabled} disabled={busy || (!settings.configured && !enabled)}
             onCheckedChange={value => { setEnabled(value); setSaved(false); }} />
         </div>
-        {!settings.configured && <p className="form-help">{t('notConfigured')}</p>}
-        <Button className="self-start" disabled={busy || enabled === settings.enabled} onClick={save}>{t('save')}</Button>
+        {!settings.configured && <p className="form-help">{t(provider === 'github' ? 'notConfigured' : 'discordNotConfigured')}</p>}
+        <Button className="self-start" disabled={busy || enabled === settings.enabled} onClick={save}>{t('save', { provider: name })}</Button>
       </>}
       <PortalErrorNotice code={error} persistent />
       {!settings && error && <Button variant="outline" onClick={() => { setError(undefined); setAttempt(value => value + 1); }}>{common('retry')}</Button>}
-      {saved && <SuccessNotice>{t('saved')}</SuccessNotice>}
+      {saved && <SuccessNotice>{t('saved', { provider: name })}</SuccessNotice>}
     </CardContent></Card>
   </>;
 }
