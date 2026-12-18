@@ -127,6 +127,7 @@ public class PassportV2Controller : ControllerBase
         注意事项：
         - 注销操作不可逆，请在客户端做好二次确认。
         - 验证码必须由当前登录用户申请，以避免误操作风险。
+        - 仅 retcode 为 0 时才表示注销成功。注销未完成时，请重新获取验证码后再试。
         """)]
     [HttpPost("Cancel")]
     [ValidateClientUserAgent]

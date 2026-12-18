@@ -31,6 +31,7 @@ public static class ServerKeys
     public const string ServerPassportServiceEmailHasNotRegistered = "ServerPassportServiceEmailHasNotRegistered";
     public const string ServerPassportServiceEmailHasRegistered = "ServerPassportServiceEmailHasRegistered";
     public const string ServerPassportServiceInternalException = "ServerPassportServiceInternalException";
+    public const string ServerPassportServiceUnregisterFailed = "ServerPassportServiceUnregisterFailed";
     public const string ServerPassportServiceUnregisterPasswordIncorrect = "ServerPassportServiceUnregisterPasswordIncorrect";
     public const string ServerPassportServiceUnregisterUserNotFound = "ServerPassportServiceUnregisterUserNotFound";
     public const string ServerPassportTokenRevokeFailed = "ServerPassportTokenRevokeFailed";

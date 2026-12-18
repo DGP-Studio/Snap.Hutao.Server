@@ -166,7 +166,12 @@ public sealed class PassportService
         {
             if (await userManager.CheckPasswordAsync(user, passport.Password).ConfigureAwait(false))
             {
-                await userManager.DeleteAsync(user).ConfigureAwait(false);
+                IdentityResult deletion = await userManager.DeleteAsync(user).ConfigureAwait(false);
+                if (!deletion.Succeeded)
+                {
+                    return new(false, "注销未完成，请重新获取验证码后重试", ServerKeys.ServerPassportServiceUnregisterFailed);
+                }
+
                 return new(true, "用户注销成功", ServerKeys.ServerPassportUnregisterSucceed);
             }
 
