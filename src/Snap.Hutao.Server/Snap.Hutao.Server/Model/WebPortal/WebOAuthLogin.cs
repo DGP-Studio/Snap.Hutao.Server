@@ -3,7 +3,7 @@
 
 namespace Snap.Hutao.Server.Model.WebPortal;
 
-public sealed class WebGithubLogin
+public sealed class WebOAuthLogin
 {
     [StringLength(12)]
     public string? Locale { get; init; }

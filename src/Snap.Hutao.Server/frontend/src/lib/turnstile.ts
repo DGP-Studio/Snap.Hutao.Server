@@ -4,6 +4,11 @@ type WidgetOptions = {
   sitekey: string;
   action: TurnstileAction;
   appearance: 'interaction-only';
+  size: 'flexible' | 'compact';
+  'refresh-timeout': 'auto';
+  'refresh-expired': 'manual';
+  'before-interactive-callback': () => void;
+  'after-interactive-callback': () => void;
   theme: 'auto';
   language: string;
   callback: (token: string) => void;

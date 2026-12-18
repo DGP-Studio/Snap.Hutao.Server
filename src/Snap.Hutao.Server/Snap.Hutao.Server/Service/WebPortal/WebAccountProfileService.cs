@@ -40,13 +40,17 @@ public sealed class WebAccountProfileService
 
     internal async Task<object> ReadAsync(HutaoUser user, CancellationToken cancellationToken)
     {
-        var github = await db.OAuthBindIdentities.Where(binding => binding.UserId == user.Id && binding.ProviderKind == OAuthProviderKind.Github)
-            .Select(binding => new { binding.Id, binding.DisplayName }).SingleOrDefaultAsync(cancellationToken).ConfigureAwait(false);
+        var bindings = await db.OAuthBindIdentities.Where(binding => binding.UserId == user.Id)
+            .Select(binding => new { binding.ProviderKind, binding.Id, binding.DisplayName }).ToListAsync(cancellationToken).ConfigureAwait(false);
+        var github = bindings.SingleOrDefault(binding => binding.ProviderKind == OAuthProviderKind.Github);
+        var discord = bindings.SingleOrDefault(binding => binding.ProviderKind == OAuthProviderKind.Discord);
         return new
         {
             email = user.UserName,
             emailVerified = IsEmailVerified(user),
             hasPassword = user.PasswordHash is not null,
+            discordLinked = discord is not null,
+            discordAccount = discord is null ? null : new { bindingId = discord.Id.ToString(CultureInfo.InvariantCulture), username = discord.DisplayName },
             githubLinked = github is not null,
             githubAccount = github is null ? null : new { bindingId = github.Id.ToString(CultureInfo.InvariantCulture), username = github.DisplayName },
         };
@@ -67,9 +71,9 @@ public sealed class WebAccountProfileService
         };
     }
 
-    internal Task<bool> TryUnlinkGithubAsync(HutaoUser user, long bindingId, CancellationToken cancellationToken)
+    internal Task<bool> TryUnlinkAsync(HutaoUser user, OAuthProviderKind kind, long bindingId, CancellationToken cancellationToken)
     {
-        return db.TryRemoveOAuthBindingAsync(user.Id, OAuthProviderKind.Github, bindingId, cancellationToken);
+        return db.TryRemoveOAuthBindingAsync(user.Id, kind, bindingId, cancellationToken);
     }
 
     internal async Task<WebAccountResult> SendAnonymousCodeAsync(HttpContext context, WebAccountCodeRequest request, WebAccountCodePurpose purpose)

@@ -1,10 +1,9 @@
 'use client';
 
 import Link from 'next/link';
-import Image from 'next/image';
 import { useSearchParams } from 'next/navigation';
 import { useTranslations } from 'next-intl';
-import { ArrowRight, LockKeyhole } from 'lucide-react';
+import { ArrowRight, Eye, EyeOff, LockKeyhole } from 'lucide-react';
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
@@ -13,6 +12,7 @@ import { Label } from '@/components/ui/label';
 import { Separator } from '@/components/ui/separator';
 import { accountDestination } from '@/i18n/routing';
 import { errorKey, portalJson, web, type Session } from '@/lib/portal';
+import { ProviderIcon, providerLabels, providers, useProviders, type Provider } from './oauth-providers';
 import { PasswordResetFace } from './password-reset-face';
 import { ActionProgress, PortalErrorNotice } from './portal-feedback';
 import { PortalTurnstile, usePortalTurnstile } from './portal-turnstile';
@@ -24,9 +24,10 @@ export function LoginPanel() {
   const query = useSearchParams();
   const destination = accountDestination(query.get('returnTo'));
   const [session, setSession] = useState<Session | null>();
-  const [pending, setPending] = useState<'password' | 'github'>();
+  const [pending, setPending] = useState<'password' | Provider>();
   const [error, setError] = useState<string>();
   const [email, setEmail] = useState('');
+  const [showPassword, setShowPassword] = useState(false);
   const [flipped, setFlipped] = useState(false);
   const [reset, setReset] = useState(false);
   const locked = useRef(false);
@@ -34,12 +35,17 @@ export function LoginPanel() {
   const forgot = useRef<HTMLButtonElement>(null);
   const focusReturn = useRef(false);
   const captcha = usePortalTurnstile('web_login', session === null && !flipped);
+  const available = useProviders();
+  const methods = providers.filter(provider => available[provider]);
   const oauth = query.get('oauth');
   const updated = query.get('updated');
-  const oauthError = oauth === 'cancelled' ? 'oauthCancelled'
+  const reason = oauth === 'cancelled' ? 'oauthCancelled'
     : oauth === 'expired' ? 'oauthExpired'
     : oauth === 'failed' ? 'oauthFailed'
     : oauth === 'emailRequired' || oauth === 'signInToLink' || oauth === 'registrationClosed' ? oauth : undefined;
+
+  const oauthError = query.get('provider') === 'discord' && reason
+    ? 'discord' + reason[0].toUpperCase() + reason.slice(1) : reason;
 
   useEffect(() => {
     let current = true;
@@ -59,6 +65,7 @@ export function LoginPanel() {
   function showReset() {
     if (password.current) password.current.value = '';
     setError(undefined);
+    setShowPassword(false);
     setReset(false);
     captcha.refresh();
     setFlipped(true);
@@ -70,14 +77,14 @@ export function LoginPanel() {
     setFlipped(false);
   }
 
-  async function signIn(mode: 'password' | 'github', form?: FormData) {
+  async function signIn(mode: 'password' | Provider, form?: FormData) {
     if (locked.current || (mode === 'password' && !captcha.ready)) return;
     locked.current = true;
     setPending(mode);
     setError(undefined);
     try {
-      if (mode === 'github') {
-        const { url } = await portalJson<{ url: string }>(web + '/auth/github', 'POST', { ReturnTo: destination });
+      if (mode !== 'password') {
+        const { url } = await portalJson<{ url: string }>(web + '/auth/' + mode, 'POST', { ReturnTo: destination });
         window.location.assign(url);
       } else {
         await portalJson(web + '/auth/login', 'POST', {
@@ -102,12 +109,13 @@ export function LoginPanel() {
     <div className="login-flip" id="login">
       <div className="login-flip-track" data-flipped={flipped}>
         <Card className="login-card login-face" inert={flipped} aria-hidden={flipped || undefined}>
-          <CardHeader>
+          <CardHeader className="login-heading">
             <div className="login-mark"><LockKeyhole size={20} /></div>
             <CardTitle><h2>{t('title')}</h2></CardTitle>
           </CardHeader>
           <CardContent className="stack">
-            <PortalErrorNotice code={flipped ? undefined : error ?? (pending ? undefined : oauthError)} />
+            <PortalErrorNotice code={flipped ? undefined : error ?? (pending ? undefined : oauthError)}
+              persistent={!error && oauthError === 'discordEmailRequired'} />
             {session ? (
               <Button asChild className="w-full">
                 <Link href={destination}>{t('openAccount')} <ArrowRight /></Link>
@@ -126,22 +134,38 @@ export function LoginPanel() {
                   <div className="field">
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <Label htmlFor="password">{t('password')}</Label>
-                      <Button ref={forgot} variant="link" className="h-auto p-0" type="button" onClick={showReset} disabled={session !== null || !!pending}>
+                      <Button ref={forgot} variant="link" className="forgot-password" type="button" onClick={showReset} disabled={session !== null || !!pending}>
                         {credentials('forgotPassword')}
                       </Button>
                     </div>
-                    <Input ref={password} id="password" name="password" type="password" required maxLength={1024} autoComplete="current-password" disabled={!!pending} />
+                    <div className="relative">
+                      <Input ref={password} id="password" name="password" type={showPassword ? 'text' : 'password'} className="pe-12"
+                        required maxLength={1024} autoComplete="current-password" disabled={!!pending} />
+                      <Button type="button" variant="ghost" size="icon" className="absolute end-0 top-0 text-muted-foreground"
+                        disabled={!!pending} aria-label={t(showPassword ? 'hidePassword' : 'showPassword')}
+                        onClick={() => setShowPassword(value => !value)}>
+                        {showPassword ? <EyeOff /> : <Eye />}
+                      </Button>
+                    </div>
                   </div>
-                  <PortalTurnstile captcha={captcha} hideStatus />
+                  <PortalTurnstile captcha={captcha} />
                   <Button type="submit" className="w-full" disabled={!!pending || !captcha.ready}>
                     {pending === 'password' ? <ActionProgress /> : <ArrowRight />} {t('submit')}
                   </Button>
                 </form>
-                <div className="login-divider"><Separator /><span>{t('or')}</span><Separator /></div>
-                <Button type="button" variant="outline" className="w-full" disabled={!!pending} onClick={() => void signIn('github')}>
-                  {pending === 'github' ? <ActionProgress /> : <Image className="github-mark" src="/github-mark.svg" alt="" width={18} height={18} />} {t('github')}
-                </Button>
-                <Button asChild variant="link"><Link href={'/register/?returnTo=' + encodeURIComponent(destination)}>{register('title')}</Link></Button>
+                {methods.length > 0 && <>
+                  <div className="login-divider"><Separator /><span>{t('or')}</span><Separator /></div>
+                  <div className="login-providers">
+                    {methods.map(provider => (
+                      <Button key={provider} type="button" variant="outline" disabled={!!pending}
+                        aria-label={t(provider)} onClick={() => void signIn(provider)}>
+                        {pending === provider ? <ActionProgress /> : <ProviderIcon provider={provider} />}
+                        {methods.length > 1 ? providerLabels[provider] : t(provider)}
+                      </Button>
+                    ))}
+                  </div>
+                </>}
+                <Button asChild variant="link" className="login-register"><Link href={'/register/?returnTo=' + encodeURIComponent(destination)}>{register('title')}</Link></Button>
               </>
             )}
           </CardContent>

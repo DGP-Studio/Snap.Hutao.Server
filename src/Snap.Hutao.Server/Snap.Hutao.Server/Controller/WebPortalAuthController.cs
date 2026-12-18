@@ -6,6 +6,7 @@ using Microsoft.AspNetCore.Cors;
 using Snap.Hutao.Server.Controller.Filter;
 using Snap.Hutao.Server.Model.Entity.Passport;
 using Snap.Hutao.Server.Model.WebPortal;
+using Snap.Hutao.Server.Service.OAuth;
 using Snap.Hutao.Server.Service.WebPortal;
 using Swashbuckle.AspNetCore.Annotations;
 
@@ -51,12 +52,20 @@ public sealed class WebPortalAuthController : ControllerBase
     }
 
     [AllowAnonymous]
+    [HttpGet("providers")]
+    [SwaggerOperation(Summary = "查询可用的网页登录方式", Description = "返回 github 与 discord 是否已配置。建号开关不影响已绑定用户登录。")]
+    public IActionResult Providers()
+    {
+        return Ok(new { github = signIn.GithubConfigured, discord = signIn.DiscordConfigured });
+    }
+
+    [AllowAnonymous]
     [HttpPost("github")]
     [RequestSizeLimit(8192)]
     [SwaggerOperation(Summary = "开始网页 GitHub 登录", Description = "可提交站内 ReturnTo；无需人机验证。Locale 字段仅为旧版兼容保留，不控制页面语言。验证成功后让浏览器访问响应的 url。")]
-    public async Task<IActionResult> StartGithubAsync([FromBody] WebGithubLogin request)
+    public async Task<IActionResult> StartGithubAsync([FromBody] WebOAuthLogin request)
     {
-        return GithubAuthorizationReply(await signIn.StartGithubAsync(HttpContext, request.ReturnTo).ConfigureAwait(false));
+        return OAuthAuthorizationReply(await signIn.StartOAuthAsync(HttpContext, OAuthProviderKind.Github, request.ReturnTo).ConfigureAwait(false));
     }
 
     [AllowAnonymous]
@@ -64,7 +73,7 @@ public sealed class WebPortalAuthController : ControllerBase
     [SwaggerOperation(Summary = "查看待绑定的 GitHub 账号", Description = "在发起授权的浏览器中获取待确认邮箱、GitHub 用户名及请求标识。过期时重新发起授权。")]
     public async Task<IActionResult> ReadLinkAsync()
     {
-        var link = await signIn.ReadPasswordLinkAsync(HttpContext).ConfigureAwait(false);
+        var link = await signIn.ReadPasswordLinkAsync(HttpContext, OAuthProviderKind.Github).ConfigureAwait(false);
         return link is null ? StatusCode(410, new { error = "oauthExpired" })
             : Ok(new { email = link.Email, github = link.Identity.DisplayName, requestId = link.RequestId });
     }
@@ -73,9 +82,9 @@ public sealed class WebPortalAuthController : ControllerBase
     [HttpPost("github/link")]
     [RequestSizeLimit(8192)]
     [SwaggerOperation(Summary = "验证密码并绑定 GitHub", Description = "提交 RequestId、Password、表单令牌及启用验证时的 web_login TurnstileToken。成功后打开站内 url。")]
-    public async Task<IActionResult> ConfirmLinkAsync([FromBody] WebGithubLinkConfirmation request)
+    public async Task<IActionResult> ConfirmLinkAsync([FromBody] WebOAuthLinkConfirmation request)
     {
-        var result = await signIn.ConfirmPasswordLinkAsync(HttpContext, request).ConfigureAwait(false);
+        var result = await signIn.ConfirmPasswordLinkAsync(HttpContext, OAuthProviderKind.Github, request).ConfigureAwait(false);
         return result.Url is null ? StatusCode(result.Status, new { error = result.Error }) : Ok(new { url = result.Url });
     }
 
@@ -84,7 +93,44 @@ public sealed class WebPortalAuthController : ControllerBase
     [SwaggerOperation(Summary = "开始绑定当前通行证的 GitHub 账号", Description = "使用当前网页会话和 X-Hutao-CSRF，随后让浏览器访问响应中的 url。授权完成后使用同一会话返回个人中心。")]
     public async Task<IActionResult> StartGithubBindingAsync()
     {
-        return GithubAuthorizationReply(await signIn.StartGithubBindingAsync(HttpContext).ConfigureAwait(false));
+        return OAuthAuthorizationReply(await signIn.StartBindingAsync(HttpContext, OAuthProviderKind.Github).ConfigureAwait(false));
+    }
+
+    [AllowAnonymous]
+    [HttpPost("discord")]
+    [RequestSizeLimit(8192)]
+    [SwaggerOperation(Summary = "开始网页 Discord 登录", Description = "可提交站内 ReturnTo；每次均须授权读取已验证的 Discord 邮箱。Locale 字段仅为旧版兼容保留，不控制页面语言。验证成功后让浏览器访问响应的 url。")]
+    public async Task<IActionResult> StartDiscordAsync([FromBody] WebOAuthLogin request)
+    {
+        return OAuthAuthorizationReply(await signIn.StartOAuthAsync(HttpContext, OAuthProviderKind.Discord, request.ReturnTo).ConfigureAwait(false));
+    }
+
+    [AllowAnonymous]
+    [HttpGet("discord/link")]
+    [SwaggerOperation(Summary = "查看待绑定的 Discord 账号", Description = "在发起授权的浏览器中获取待确认邮箱、Discord 用户名及请求标识。过期时重新发起授权。")]
+    public async Task<IActionResult> ReadDiscordLinkAsync()
+    {
+        var link = await signIn.ReadPasswordLinkAsync(HttpContext, OAuthProviderKind.Discord).ConfigureAwait(false);
+        return link is null ? StatusCode(410, new { error = "oauthExpired" })
+            : Ok(new { email = link.Email, discord = link.Identity.DisplayName, requestId = link.RequestId });
+    }
+
+    [AllowAnonymous]
+    [HttpPost("discord/link")]
+    [RequestSizeLimit(8192)]
+    [SwaggerOperation(Summary = "验证密码并绑定 Discord", Description = "提交 RequestId、Password、表单令牌及启用验证时的 web_login TurnstileToken。成功后打开站内 url。")]
+    public async Task<IActionResult> ConfirmDiscordLinkAsync([FromBody] WebOAuthLinkConfirmation request)
+    {
+        var result = await signIn.ConfirmPasswordLinkAsync(HttpContext, OAuthProviderKind.Discord, request).ConfigureAwait(false);
+        return result.Url is null ? StatusCode(result.Status, new { error = result.Error }) : Ok(new { url = result.Url });
+    }
+
+    [HttpPost("discord/bind")]
+    [RequestSizeLimit(8192)]
+    [SwaggerOperation(Summary = "开始绑定当前通行证的 Discord 账号", Description = "使用当前网页会话和 X-Hutao-CSRF，随后让浏览器访问响应中的 url。Discord 邮箱须已验证，可与通行证邮箱不同。授权完成后使用同一会话返回个人中心。")]
+    public async Task<IActionResult> StartDiscordBindingAsync()
+    {
+        return OAuthAuthorizationReply(await signIn.StartBindingAsync(HttpContext, OAuthProviderKind.Discord).ConfigureAwait(false));
     }
 
     [HttpGet("session")]
@@ -111,7 +157,7 @@ public sealed class WebPortalAuthController : ControllerBase
         return NoContent();
     }
 
-    private IActionResult GithubAuthorizationReply((int Status, string? Url) result)
+    private IActionResult OAuthAuthorizationReply((int Status, string? Url) result)
     {
         return result.Status switch
         {

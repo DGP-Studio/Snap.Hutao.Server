@@ -39,6 +39,7 @@ public sealed class MySqlExportTests
             const string previous = "20261206080000_AddTurnstileSettings";
             await context.GetService<IMigrator>().MigrateAsync(previous);
             await context.Database.MigrateAsync();
+            Assert.Null((await context.WebDiscordSettings.AsNoTracking().SingleAsync()).Enabled);
             Assert.Null((await context.WebGithubSettings.AsNoTracking().SingleAsync()).Enabled);
             Assert.Empty(await context.AccountManagementAudits.ToListAsync());
             Assert.Empty(await context.AccountEmailRecoveries.ToListAsync());
@@ -59,6 +60,7 @@ public sealed class MySqlExportTests
                 "20261207163608_AddDesktopApplicationAuthorization", "20261207172740_AddDesktopGachaBackups",
                 "20261207190149_AddDeveloperPlatform", "20261209000000_AddDesktopScopeRequests",
                 "20261210000000_AddWebGithubSettings",
+                "20261217000000_AddWebDiscordSettings",
             ],
                 await context.Database.GetPendingMigrationsAsync());
             await context.Database.MigrateAsync();

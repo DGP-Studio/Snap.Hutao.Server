@@ -29,7 +29,7 @@ public sealed class WebGithubSettingsController(AppDbContext db, AppOptions opti
 
     [HttpPut]
     [SwaggerOperation(Summary = "设置是否允许网页 GitHub 建号", Description = "提交 Enabled、Revision 和网页表单令牌。发生并发修改时重新读取确认。不会改变已绑定账号登录。")]
-    public async Task<IActionResult> UpdateAsync([FromBody] WebGithubSettingsUpdate update, CancellationToken cancellationToken)
+    public async Task<IActionResult> UpdateAsync([FromBody] WebOAuthSettingsUpdate update, CancellationToken cancellationToken)
     {
         if (update.Enabled == true && !Configured())
         {

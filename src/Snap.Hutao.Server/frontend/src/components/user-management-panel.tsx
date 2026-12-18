@@ -32,7 +32,7 @@ type Search = { page: number; userId?: number; email?: string } & Partial<Record
 type RecoveryStatus = 'pending' | 'completed' | 'cancelled' | 'expired' | 'mailFailed';
 type HistoryAction = 'developerGranted' | 'developerRevoked' | 'emailRequested' | 'emailResent' | 'emailMailFailed' | 'emailCompleted' | 'emailCancelled';
 type Detail = {
-  account: User & { revision: string; githubLinked: boolean };
+  account: User & { revision: string; githubLinked: boolean; discordLinked: boolean };
   recovery: { revision: string; status: RecoveryStatus; expiresAt: number } | null;
   history: { id: number; actorId: number; action: HistoryAction; reason: string; createdAt: number }[];
 };
@@ -225,6 +225,7 @@ function UserDetails({ userId, onBack }: { userId: number; onBack: () => void })
             <div><dt>{t('developer')}</dt><dd>{t(info.isLicensedDeveloper ? 'yes' : 'no')}</dd></div>
             <div><dt>{t('gachaExpiry')}</dt><dd>{date(info.gachaLogExpireAt)}</dd></div>
             <div><dt>{t('cdnExpiry')}</dt><dd>{date(info.cdnExpireAt)}</dd></div>
+            <div><dt>{t('discord')}</dt><dd>{t(info.discordLinked ? 'yes' : 'no')}</dd></div>
             <div><dt>{t('github')}</dt><dd>{t(info.githubLinked ? 'yes' : 'no')}</dd></div>
           </dl>
           <section aria-labelledby="user-grant-heading" className="stack mt-6 border-t pt-4">

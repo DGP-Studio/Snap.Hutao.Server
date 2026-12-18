@@ -1,5 +1,6 @@
 'use client';
 
+import { ProviderIcon, providers, useProviders, type Provider } from './oauth-providers';
 import Link from 'next/link';
 import { useSearchParams } from 'next/navigation';
 import { useLocale, useTranslations } from 'next-intl';
@@ -23,6 +24,8 @@ export function RegistrationPanel() {
   const locale = useLocale();
   const query = useSearchParams();
   const destination = accountDestination(query.get('returnTo'));
+  const available = useProviders();
+  const [pending, setPending] = useState<Provider>();
   const [ready, setReady] = useState(false);
   const [email, setEmail] = useState('');
   const input = useRef<HTMLInputElement>(null);
@@ -102,19 +105,24 @@ export function RegistrationPanel() {
           </>}
           <PortalErrorNotice code={error} persistent />
         </form>
-        <Button type="button" variant="outline" disabled={!ready || busy || code.sending} onClick={async () => {
+        {providers.map(provider => available[provider] && <Button key={provider} type="button" variant="outline" disabled={!ready || busy || code.sending} onClick={async () => {
           if (lock.current) return;
           lock.current = true;
           setBusy(true);
           try {
-            const { url } = await portalJson<{ url: string }>(web + '/auth/github', 'POST', { ReturnTo: destination });
+            setPending(provider);
+            const { url } = await portalJson<{ url: string }>(web + '/auth/' + provider, 'POST', { ReturnTo: destination });
             window.location.assign(url);
           } catch (failure) {
             setError(errorKey(failure));
+            setPending(undefined);
             setBusy(false);
             lock.current = false;
           }
-        }}>{t('continueGithub')}</Button>
+        }}>
+          {pending === provider ? <ActionProgress /> : <ProviderIcon provider={provider} />}
+          {t(provider === 'github' ? 'continueGithub' : 'continueDiscord')}
+        </Button>)}
         <Link className="underline" href={loginPath(destination) + '#login'}>{t('signIn')}</Link>
       </CardContent>
     </Card>

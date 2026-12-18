@@ -553,6 +553,7 @@ async function checkAccountLayout(browser, local) {
     await drawer.waitFor({ state: 'hidden' });
     await menu.and(page.locator(':focus')).waitFor();
 
+    let discordLinked = false;
     let githubLinked = false;
     let hasPassword = true;
     let unlinks = 0;
@@ -560,8 +561,20 @@ async function checkAccountLayout(browser, local) {
     const authorization = 'https://github.com/login/oauth/authorize?fixture=profile';
     await page.route(local + account + '/profile', (route) => route.fulfill({
       json: { email: 'fixture@example.com', emailVerified: true, hasPassword, githubLinked,
+        discordLinked, discordAccount: discordLinked ? { bindingId: '123', username: 'discord-fixture' } : undefined,
         githubAccount: githubLinked ? { bindingId, username: 'fixture-user' } : undefined },
     }));
+    await page.route(local + auth + '/discord/bind', (route) => {
+      assert.equal(route.request().headers()['x-hutao-csrf'], 'fixture-csrf');
+      discordLinked = true;
+      return route.fulfill({ json: { url: local + '/account/profile/?discord=linked' } });
+    });
+    await page.route(local + account + '/profile/discord/123', (route) => {
+      assert.equal(route.request().method(), 'DELETE');
+      assert.equal(route.request().headers()['x-hutao-csrf'], 'fixture-csrf');
+      discordLinked = false;
+      return route.fulfill({ json: { email: 'fixture@example.com', emailVerified: true, hasPassword, githubLinked, discordLinked } });
+    });
     await page.route(local + account + '/profile/github/' + bindingId, (route) => {
       assert.equal(route.request().method(), 'DELETE');
       assert.equal(route.request().headers()['x-hutao-csrf'], 'fixture-csrf');
@@ -615,12 +628,20 @@ async function checkAccountLayout(browser, local) {
     await page.getByText('GitHub account unlinked.', { exact: true }).waitFor();
     await linkGithub.waitFor();
     assert.equal(unlinks, 1);
+    await page.getByRole('button', { name: 'Link Discord', exact: true }).click();
+    await page.getByText('@discord-fixture').waitFor();
+    await page.getByRole('button', { name: 'Unlink Discord', exact: true }).click();
+    await page.getByRole('alertdialog').getByRole('button', { name: 'Unlink Discord' }).click();
+    await page.getByText('Discord account unlinked.', { exact: true }).waitFor();
+    assert.equal(discordLinked, false);
+    discordLinked = true;
 
     githubLinked = true;
     hasPassword = false;
     await page.reload();
     await githubProfile.waitFor();
     assert.equal(await unlink.isDisabled(), true);
+    assert.equal(await page.getByRole('button', { name: 'Unlink Discord', exact: true }).isDisabled(), true);
     await page.getByText('Set a Passport password before unlinking GitHub.', { exact: true }).waitFor();
     console.log('Account layout passed on desktop and mobile.');
     console.log('Profile card heights, GitHub profile links, binding and protected unlink passed.');
@@ -948,8 +969,10 @@ async function checkDeveloperPlatform(browser, local, errors) {
 
 async function checkRegistration(browser, local, errors) {
   const target = '/desktop-authorize/?request=' + 'w'.repeat(43);
-  for (const github of [false, true]) {
-    const page = await browser.newPage({ locale: github ? 'zh-CN' : 'en-US' });
+  for (const provider of ['password', 'github', 'discord']) {
+    const sso = provider !== 'password';
+    const label = provider === 'discord' ? 'Discord' : 'GitHub';
+    const page = await browser.newPage({ locale: sso ? 'zh-CN' : 'en-US' });
     page.on('pageerror', (error) => errors.push(error.message));
     let cancelled = false;
     await page.route('**' + desktopConsent + '*', async (route) => {
@@ -969,15 +992,15 @@ async function checkRegistration(browser, local, errors) {
       await page.context().addCookies([{ name: 'fixture', value: 'user', url: local }]);
       return route.fulfill({ status: 204 });
     });
-    await page.route('**' + auth + '/github', async route => {
+    await page.route('**' + auth + '/' + provider, async route => {
       assert.deepEqual(route.request().postDataJSON(), { ReturnTo: target });
-      const next = cancelled ? '/github-link/?' : '/?oauth=cancelled&';
+      const next = cancelled ? '/' + provider + '-link/?' : '/?provider=' + provider + '&oauth=cancelled&';
       cancelled = true;
       return route.fulfill({ json: { url: local + next + 'returnTo=' + encodeURIComponent(target) } });
     });
-    await page.route('**' + auth + '/github/link', async route => {
+    await page.route('**' + auth + '/' + provider + '/link', async route => {
       if (route.request().method() === 'GET') return route.fulfill({ json: {
-        github: 'fixture-provider', email: 'new@example.com', requestId: 'b'.repeat(32),
+        [provider]: 'fixture-provider', email: 'new@example.com', requestId: 'b'.repeat(32),
       } });
       assert.equal((await route.request().allHeaders())['x-hutao-csrf'], 'fixture-csrf');
       assert.deepEqual(route.request().postDataJSON(), { Password: 'fixture-password', RequestId: 'b'.repeat(32) });
@@ -986,14 +1009,16 @@ async function checkRegistration(browser, local, errors) {
     });
     try {
       await page.goto(local + target);
-      await page.getByRole('link', { name: github ? '注册胡桃通行证' : 'Create a Snap Hutao Passport' }).click();
-      const login = page.getByRole('link', { name: github ? '已有通行证？登录' : 'Already have a Passport? Sign in' });
+      await page.getByRole('link', { name: sso ? '注册胡桃通行证' : 'Create a Snap Hutao Passport' }).click();
+      const login = page.getByRole('link', { name: sso ? '已有通行证？登录' : 'Already have a Passport? Sign in' });
       assert.equal(new URL(await login.getAttribute('href'), local).searchParams.get('returnTo'), target);
-      if (github) {
-        await page.getByRole('button', { name: '继续前往 GitHub' }).click();
+      if (sso) {
+        if (provider === 'discord') await page.setViewportSize({ width: 390, height: 844 });
+        await page.getByRole('button', { name: '继续前往 ' + label }).click();
         await page.waitForURL(url => url.searchParams.get('oauth') === 'cancelled');
-        await page.getByRole('button', { name: /GitHub/ }).click();
+        await page.getByRole('button', { name: '使用 ' + label + ' 登录' }).click();
         await page.getByText(/已找到使用 new@example.com 的通行证/).waitFor();
+        await page.getByText(new RegExp(label + '.*fixture-provider')).waitFor();
         await page.locator('#passport-password').fill('fixture-password');
         await page.getByRole('button', { name: '验证密码并绑定' }).click();
       } else {
@@ -1005,12 +1030,104 @@ async function checkRegistration(browser, local, errors) {
         await page.getByRole('button', { name: 'Create account and sign in' }).click();
       }
       await page.waitForURL(local + target);
-      await page.getByRole('button', { name: github ? '授权' : 'Authorize', exact: true }).waitFor();
+      await page.getByRole('button', { name: sso ? '授权' : 'Authorize', exact: true }).waitFor();
       await page.goto(local + '/register/?returnTo=' + encodeURIComponent(target));
       await page.waitForURL(local + target);
     } finally {
       await page.close();
     }
+  }
+}
+
+async function checkLoginCard(browser, local, errors) {
+  const page = await browser.newPage({ locale: 'zh-CN', viewport: { width: 1440, height: 900 } });
+  page.on('pageerror', error => errors.push(error.message));
+  let discord = false;
+  await page.route(local + auth + '/providers', route => route.fulfill({ json: { github: true, discord } }));
+  await page.route(local + '/Turnstile/Config', route => route.fulfill({ json: {
+    data: { Required: true, Enabled: true, SiteKey: 'fixture' },
+  } }));
+  await page.route('https://challenges.cloudflare.com/turnstile/v0/api.js?**', route => route.fulfill({
+    contentType: 'text/javascript',
+    body: `
+      window.turnstile = {
+        render: (target, options) => {
+          const box = document.createElement('div');
+          box.style.cssText = options.size === 'compact' ? 'width:150px;height:140px' : 'width:100%;min-width:300px;height:65px';
+          box.hidden = true;
+          target.replaceChildren(box);
+          window.widget = {
+            size: options.size,
+            fail: () => options['error-callback'](),
+            timeout: () => { box.hidden = true; options['timeout-callback'](); },
+            interact: () => { box.hidden = false; options['before-interactive-callback'](); },
+            complete: () => { box.hidden = true; options.callback('fixture'); options['after-interactive-callback'](); },
+            expire: () => options['expired-callback'](),
+          };
+          return 'fixture';
+        },
+        reset() { window.didReset = true; },
+        remove() { window.previous = window.widget; delete window.widget; }
+      };
+      window.hutaoTurnstileReady();
+    `,
+  }));
+  try {
+    const card = page.locator('.login-face').first();
+    const submit = card.locator('[type=submit]');
+    const retry = card.getByRole('button', { name: '重试' });
+    await page.goto(local + '/');
+    await page.waitForFunction(() => window.widget?.size === 'flexible');
+    await card.getByText('使用 GitHub 登录').waitFor();
+    const initialHeight = (await card.boundingBox()).height;
+    await page.evaluate(() => { window.widget.interact(); window.widget.timeout(); });
+    await card.getByText('等待完成人机验证…').waitFor();
+    assert.equal(await retry.count(), 0);
+    await page.evaluate(() => window.widget.fail());
+    await retry.waitFor();
+    assert.equal(await submit.isDisabled(), true);
+    assert.equal(await card.getByRole('button', { name: '使用 GitHub 登录' }).isEnabled(), true);
+    assert.equal((await card.boundingBox()).height, initialHeight);
+    await card.screenshot({ path: path.join(artifacts, 'login-retry-zh.png'), animations: 'disabled' });
+    await page.evaluate(() => window.widget.interact());
+    await retry.waitFor({ state: 'hidden' });
+    assert.equal((await card.boundingBox()).height, initialHeight);
+    await page.evaluate(() => window.widget.complete());
+    await card.getByText('人机验证已通过').waitFor();
+    assert.equal(await submit.isEnabled(), true);
+    await page.evaluate(() => window.widget.expire());
+    await page.waitForFunction(() => window.didReset);
+    assert.equal(await submit.isDisabled(), true);
+    await page.evaluate(() => window.widget.fail());
+    await retry.click();
+    await page.waitForFunction(() => window.previous && window.widget);
+    await page.evaluate(() => window.previous.complete());
+    assert.equal(await submit.isDisabled(), true);
+    await page.evaluate(() => window.widget.complete());
+    await card.getByText('人机验证已通过').waitFor();
+    await card.getByRole('button', { name: '显示密码' }).click();
+    assert.equal(await card.locator('#password').getAttribute('type'), 'text');
+    await card.getByRole('button', { name: '隐藏密码' }).click();
+    assert.equal(await card.locator('#password').getAttribute('type'), 'password');
+
+    discord = true;
+    await page.reload();
+    await card.getByText('Discord', { exact: true }).waitFor();
+    await page.waitForFunction(() => window.widget);
+    await page.evaluate(() => window.widget.complete());
+    await card.getByText('人机验证已通过').waitFor();
+    await card.screenshot({ path: path.join(artifacts, 'login-verified-zh.png'), animations: 'disabled' });
+    for (const width of [390, 375, 320]) {
+      await page.setViewportSize({ width, height: 844 });
+      await page.waitForFunction(size => window.widget?.size === size, width === 320 ? 'compact' : 'flexible');
+      await page.evaluate(() => window.widget.interact());
+      await card.locator('.verification-widget > div').waitFor();
+      assert.equal(await card.evaluate(el => el.scrollWidth <= el.clientWidth), true);
+      assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
+    }
+    console.log('Login card, Turnstile recovery, retry, responsive widths and password visibility passed.');
+  } finally {
+    await page.close();
   }
 }
 
@@ -1023,6 +1140,7 @@ async function main() {
   const licenseApplications = [];
   const licensedDevelopers = new Set();
   const appRequests = [];
+  let discordSettings = { enabled: false, configured: true, revision: 'initial-discord' };
   let githubSettings = { enabled: false, configured: true, revision: 'initial' };
   let turnstile = { enabled: false, siteKey: 'fixture-key', allowedHostnames: ['fixture.example.com'], hasSecret: true, revision: 'turnstile-initial' };
   let failedPasswordToken;
@@ -1068,6 +1186,7 @@ async function main() {
         response.writeHead(302, { Location: '/' + paths[route] }).end();
         return;
       }
+      if (route === auth + '/providers') return json(response, 200, { github: true, discord: true });
       if (route === auth + '/session') {
         if (!signedIn) return json(response, 401);
         return json(response, 200, {
@@ -1364,6 +1483,15 @@ async function main() {
         githubSettings = { ...githubSettings, enabled: body.Enabled, revision: 'saved' };
         return json(response, 204);
       }
+      if (route === '/api/web/maintenance/settings/discord') {
+        if (!maintainer) return json(response, 403);
+        if (request.method === 'GET') return json(response, 200, discordSettings);
+        assert.equal(request.headers['x-hutao-csrf'], 'fixture-csrf');
+        const body = await readBody(request);
+        assert.equal(body.Revision, discordSettings.revision);
+        discordSettings = { ...discordSettings, enabled: body.Enabled, revision: 'saved' };
+        return json(response, 204);
+      }
       if (route === '/api/web/maintenance/turnstile') {
         if (!maintainer) return json(response, 403);
         if (request.method === 'GET') return json(response, 200, turnstile);
@@ -1433,6 +1561,13 @@ async function main() {
   const errors = [];
   try {
     browser = await chromium.launch();
+    if (!sequenceOnly && !developerOnly && !desktopOnly && !process.argv.includes('--registration')) {
+      await checkLoginCard(browser, local, errors);
+      if (process.argv.includes('--login')) {
+        assert.deepEqual(errors, []);
+        return;
+      }
+    }
     if (!sequenceOnly && !developerOnly && !desktopOnly) {
       await checkRegistration(browser, local, errors);
       if (process.argv.includes('--registration')) {
@@ -1549,10 +1684,23 @@ async function main() {
         window.hutaoTurnstileReady();
       ` });
     };
+    const discordPage = await browser.newPage({ locale: 'en-US', viewport: { width: 390, height: 844 } });
+    discordPage.on('pageerror', (error) => errors.push(error.message));
+    await discordPage.route(turnstileScript, serveTurnstile);
+    await discordPage.goto(local + '/');
+    const discordButton = discordPage.getByRole('button', { name: 'Continue with Discord' });
+    assert.equal(await discordButton.isEnabled(), true);
+    await discordPage.route(local + auth + '/discord', route => route.fulfill({ json: { url: local + '/?provider=discord&oauth=emailRequired' } }));
+    await discordButton.click();
+    await discordPage.locator('.login-face').getByText(/Verify your email in Discord/).waitFor();
+    await discordPage.close();
     const recoveryPage = await browser.newPage({ locale: 'en-US', viewport: { width: 1280, height: 900 } });
     recoveryPage.on('pageerror', (error) => errors.push(error.message));
     await recoveryPage.route(turnstileScript, serveTurnstile);
+    await recoveryPage.route(local + auth + '/providers', route => route.fulfill({ json: { github: true, discord: false } }));
     await recoveryPage.goto(local + '/');
+    await recoveryPage.getByRole('button', { name: 'Continue with GitHub' }).waitFor();
+    assert.equal(await recoveryPage.getByRole('button', { name: 'Continue with Discord' }).count(), 0);
     await recoveryPage.waitForFunction(() => typeof window.hutaoCompleteTurnstile === 'function');
     await recoveryPage.getByLabel('Email', { exact: true }).fill('recovery@example.com');
     await recoveryPage.getByRole('button', { name: 'Forgot password?' }).press('Enter');
@@ -1825,6 +1973,10 @@ async function main() {
     await page.getByRole('button', { name: 'Save GitHub settings' }).click();
     await page.getByText('GitHub settings saved.').waitFor();
     assert.equal(githubSettings.enabled, true);
+    await page.getByLabel('Allow Discord to create new Passports on the web').click();
+    await page.getByRole('button', { name: 'Save Discord settings' }).click();
+    await page.getByText('Discord settings saved.').waitFor();
+    assert.equal(discordSettings.enabled, true);
     await page.getByLabel('Public Site Key').fill('changed-public-key');
     await page.getByLabel('Secret Key', { exact: true }).fill('fixture-new-secret');
     await page.getByLabel('Allowed hostnames').fill('new.example.com');

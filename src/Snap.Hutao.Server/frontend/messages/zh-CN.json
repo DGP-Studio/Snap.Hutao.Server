@@ -34,7 +34,8 @@
     "sent": "如果此邮箱可用于注册，你将收到一封含验证码的邮件。",
     "continueGithub": "继续前往 GitHub",
     "submit": "注册并登录",
-    "signIn": "已有通行证？登录"
+    "signIn": "已有通行证？登录",
+    "continueDiscord": "继续前往 Discord"
   },
   "login": {
     "title": "登录胡桃云",
@@ -45,8 +46,12 @@
     "or": "或",
     "openAccount": "进入账号后台",
     "captcha": "人机验证",
+    "showPassword": "显示密码",
+    "hidePassword": "隐藏密码",
+    "captchaVerified": "人机验证已通过",
     "captchaLoading": "正在加载人机验证…",
-    "captchaPending": "等待完成人机验证…"
+    "captchaPending": "等待完成人机验证…",
+    "discord": "使用 Discord 登录"
   },
   "credentials": {
     "profile": "个人中心",
@@ -57,18 +62,7 @@
     "password": "密码",
     "passwordSet": "已设置",
     "passwordUnset": "未设置",
-    "githubLinked": "已绑定",
-    "githubUnlinked": "未绑定",
-    "linkGithub": "绑定 GitHub",
     "githubProfile": "{username} 的 GitHub 个人资料（在新标签页打开）",
-    "unlinkGithub": "解绑 GitHub",
-    "githubUnlinkConfirm": "解绑后，请使用邮箱和密码登录此胡桃通行证。",
-    "githubUnlinkPasswordHelp": "请先设置通行证密码，再解绑 GitHub。",
-    "githubUnlinkSuccess": "GitHub 账号已解绑。",
-    "githubLinkSuccess": "GitHub 账号已绑定。",
-    "githubLinkCancelled": "已取消 GitHub 授权。",
-    "githubLinkExpired": "GitHub 授权已过期，请从此页重新发起。",
-    "githubLinkFailed": "未能绑定 GitHub。请确认该 GitHub 账号是否已绑定其他通行证，再重试。",
     "emailVerified": "邮箱已验证。",
     "verifyEmail": "验证邮箱",
     "changeEmail": "更换邮箱",
@@ -94,7 +88,18 @@
     "resendCountdown": "{seconds} 秒后可重发",
     "verificationCode": "邮箱验证码",
     "emailChanged": "邮箱已更换，请用新邮箱登录。",
-    "passwordChanged": "密码已更新，请用新密码登录。"
+    "passwordChanged": "密码已更新，请用新密码登录。",
+    "linked": "已绑定",
+    "unlinked": "未绑定",
+    "linkProvider": "绑定 {provider}",
+    "unlinkProvider": "解绑 {provider}",
+    "unlinkConfirm": "解绑后将无法再使用此 {provider} 账号登录该通行证。",
+    "unlinkPasswordHelp": "请先设置通行证密码，再解绑 {provider}。",
+    "unlinkSuccess": "{provider} 账号已解绑。",
+    "linkSuccess": "{provider} 账号已绑定。",
+    "linkCancelled": "已取消 {provider} 授权。",
+    "linkExpired": "{provider} 授权已过期，请从此页重新发起。",
+    "linkFailed": "未能绑定 {provider}，请检查账号绑定状态后重试。"
   },
   "account": {
     "desktopApps": "桌面应用",
@@ -472,7 +477,8 @@
     "code": "验证码",
     "confirm": "确认换绑",
     "confirmSuccess": "登录邮箱已变更。现在可以使用新邮箱登录。",
-    "signIn": "登录"
+    "signIn": "登录",
+    "discord": "已绑定 Discord"
   },
   "errors": {
     "desktopRequestExpired": "授权请求已失效或应用已停用。请回到桌面应用重新发起。",
@@ -516,7 +522,7 @@
     "alreadyLicensed": "此账号已获得开发者许可。",
     "licensePending": "该账号已有一份待审核申请。",
     "captchaFailed": "人机验证未通过，请完成新的验证后重试。",
-    "captchaUnavailable": "人机验证暂不可用，请重试。",
+    "captchaUnavailable": "人机验证暂不可用",
     "unavailable": "服务暂不可用，请稍后重试。",
     "network": "无法连接服务器，请检查网络后重试。",
     "unexpected": "操作未能完成，请重试。",
@@ -529,13 +535,22 @@
     "emailRequired": "请在 GitHub 设置可收信且已验证的主邮箱，或使用通行证登录后绑定。",
     "signInToLink": "请先使用已有登录方式登录，在个人中心管理 GitHub 绑定。",
     "registrationClosed": "当前未开放 GitHub 网页建号。可以使用邮箱密码注册。",
-    "githubNotConfigured": "请先在部署中配置 GitHub OAuth 的 Client ID 和 Secret。"
+    "githubNotConfigured": "请先在部署中配置 GitHub OAuth 的 Client ID 和 Secret。",
+    "discordOauthCancelled": "Discord 授权已取消，可以重新发起登录。",
+    "discordOauthExpired": "Discord 授权已过期，请重新发起。",
+    "discordOauthFailed": "Discord 登录未完成，请重试或使用通行证登录。",
+    "discordSignInToLink": "请先用其他方式登录，再到个人中心管理 Discord 绑定。无法登录时可先找回密码。",
+    "discordRegistrationClosed": "当前未开放 Discord 网页建号。可以使用邮箱密码注册。",
+    "discordUnlinkPasswordRequired": "请先设置通行证密码，再解绑 Discord。",
+    "discordEmailRequired": "请先在 Discord 验证邮箱，再重新授权并允许读取邮箱。",
+    "discordConflict": "此 Discord 账号或通行证已有其他绑定，请先解绑。",
+    "discordNotConfigured": "请先配置 Discord OAuth 客户端 ID、密钥和 HTTPS 回调地址。"
   },
   "turnstileSettings": {
     "title": "Turnstile 验证",
     "description": "配置网页登录、匿名提交和旧邮箱验证码导出的 Turnstile 人机验证。",
     "enabled": "启用 Turnstile 验证",
-    "enabledHelp": "保存关闭后，网页密码登录、GitHub 绑定密码确认、注册和找回密码发码、匿名兑换及旧版邮箱导出发码将立即停用人机验证。",
+    "enabledHelp": "保存关闭后，网页密码登录、第三方账号绑定密码确认、注册和找回密码发码、匿名兑换及旧版邮箱导出发码将立即停用人机验证。",
     "siteKey": "公开 Site Key",
     "secretKey": "Secret Key",
     "secretKeep": "已设置。留空可继续使用当前密钥。",
@@ -565,16 +580,17 @@
     "next": "下一页"
   },
   "sso": {
-    "save": "保存 GitHub 设置",
-    "saved": "GitHub 设置已保存。",
+    "save": "保存 {provider} 设置",
+    "saved": "{provider} 设置已保存。",
     "settings": "系统设置",
-    "githubSettings": "GitHub 登录与注册",
-    "allowCreate": "允许通过 GitHub 在网页创建新通行证",
+    "allowCreate": "允许通过 {provider} 在网页创建新通行证",
     "scope": "关闭后仍可登录已绑定账号，也可验证密码后绑定已有通行证。",
     "notConfigured": "请先在部署中配置 GitHub OAuth 的 Client ID 和 Secret。",
-    "linkTitle": "绑定 GitHub 账号",
-    "linkDetail": "已找到使用 {email} 的通行证。请输入该通行证的密码，将 GitHub 账号 {github} 绑定到它。",
+    "linkTitle": "绑定 {provider} 账号",
+    "linkDetail": "已找到使用 {email} 的通行证。请输入该通行证的密码，将 {provider} 账号 {username} 绑定到它。",
     "confirm": "验证密码并绑定",
-    "back": "返回登录"
+    "back": "返回登录",
+    "providerSettings": "{provider} 登录与注册",
+    "discordNotConfigured": "请先配置 Discord OAuth 客户端 ID、密钥和 HTTPS 回调地址。"
   }
 }

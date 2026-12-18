@@ -13,13 +13,13 @@ public interface IWebPortalStore
 
     Task RemoveAsync(string key);
 
-    Task<bool> IsIpRateLimitedAsync(string ip, bool github);
+    Task<bool> IsIpRateLimitedAsync(string ip, string scope);
 
     Task<bool> IsAccountRateLimitedAsync(string normalizedUserName);
 
-    Task StoreGithubChallengeAsync(string state, string browserSecret, WebGithubChallenge challenge);
+    Task StoreOAuthChallengeAsync(string state, string browserSecret, WebOAuthChallenge challenge);
 
-    Task<WebGithubChallenge?> ReadGithubChallengeAsync(string state, string browserSecret);
+    Task<WebOAuthChallenge?> ReadOAuthChallengeAsync(string state, string browserSecret);
 
-    Task<WebGithubChallenge?> ConsumeGithubChallengeAsync(string state, string browserSecret);
+    Task<WebOAuthChallenge?> ConsumeOAuthChallengeAsync(string state, string browserSecret);
 }

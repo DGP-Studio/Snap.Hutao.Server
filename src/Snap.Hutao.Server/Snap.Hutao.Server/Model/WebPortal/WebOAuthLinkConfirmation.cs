@@ -3,7 +3,7 @@
 
 namespace Snap.Hutao.Server.Model.WebPortal;
 
-public sealed class WebGithubLinkConfirmation
+public sealed class WebOAuthLinkConfirmation
 {
     [Required]
     [StringLength(32, MinimumLength = 32)]

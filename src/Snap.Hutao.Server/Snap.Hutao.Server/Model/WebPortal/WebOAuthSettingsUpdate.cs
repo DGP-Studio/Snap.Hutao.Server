@@ -3,7 +3,7 @@
 
 namespace Snap.Hutao.Server.Model.WebPortal;
 
-public sealed class WebGithubSettingsUpdate
+public sealed class WebOAuthSettingsUpdate
 {
     [Required]
     public bool? Enabled { get; init; }

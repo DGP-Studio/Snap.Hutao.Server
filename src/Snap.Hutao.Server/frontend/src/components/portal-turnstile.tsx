@@ -1,13 +1,14 @@
 'use client';
 
+import { CircleAlert, RefreshCw, ShieldCheck } from 'lucide-react';
 import { useLocale, useTranslations } from 'next-intl';
 import { useEffect, useRef, useState } from 'react';
 import { Button } from '@/components/ui/button';
 import { portalJson } from '@/lib/portal';
 import { loadTurnstile, type TurnstileAction } from '@/lib/turnstile';
-import { PortalErrorNotice } from './portal-feedback';
+import { ActionProgress } from './portal-feedback';
 
-type Verification = { status: 'loading' | 'pending' | 'disabled' | 'failed' } | { status: 'verified'; token: string };
+type Verification = { status: 'loading' | 'pending' | 'interactive' | 'disabled' | 'failed' } | { status: 'verified'; token: string };
 type TurnstileConfig = { data: { Required?: boolean; Enabled: boolean; SiteKey?: string } };
 
 export function usePortalTurnstile(action: TurnstileAction, active: boolean) {
@@ -19,6 +20,7 @@ export function usePortalTurnstile(action: TurnstileAction, active: boolean) {
   useEffect(() => {
     if (!active) return;
     let current = true;
+    let observer: ResizeObserver | undefined;
     let remove: (() => void) | undefined;
     function fail() {
       if (current) setVerification({ status: 'failed' });
@@ -37,36 +39,71 @@ export function usePortalTurnstile(action: TurnstileAction, active: boolean) {
           return;
         }
 
+        const sitekey = data.SiteKey;
+        setVerification({ status: 'loading' });
         const api = await loadTurnstile();
-        if (!current || !target.current) return;
-        setVerification({ status: 'pending' });
-        const widget = api.render(target.current, {
-          sitekey: data.SiteKey,
-          action,
-          appearance: 'interaction-only',
-          theme: 'auto',
-          language: locale,
-          callback: (token) => { if (current) setVerification({ status: 'verified', token }); },
-          'error-callback': fail,
-          'timeout-callback': fail,
-          'expired-callback': () => {
-            if (!current) return;
-            setVerification({ status: 'pending' });
-            api.reset(widget);
-          },
+        const element = target.current;
+        if (!current || !element) return;
+
+        // Flexible widgets need 300px. Recreate only when crossing this boundary.
+        let compact: boolean | undefined;
+        function render(width: number) {
+          if (!current || !element || width <= 0 || compact === (width < 300)) return;
+          compact = width < 300;
+          remove?.();
+          let live = true;
+          const update = (next: Verification) => {
+            if (current && live) setVerification(next);
+          };
+          update({ status: 'pending' });
+          const widget = api.render(element, {
+            sitekey,
+            action,
+            appearance: 'interaction-only',
+            size: compact ? 'compact' : 'flexible',
+            theme: 'auto',
+            language: locale,
+            'refresh-timeout': 'auto',
+            'refresh-expired': 'manual',
+            callback: (token) => update({ status: 'verified', token }),
+            'error-callback': () => update({ status: 'failed' }),
+            'before-interactive-callback': () => update({ status: 'interactive' }),
+            'after-interactive-callback': () => {
+              if (current && live) setVerification(value => value.status === 'interactive' ? { status: 'pending' } : value);
+            },
+            'timeout-callback': () => update({ status: 'pending' }),
+            'expired-callback': () => {
+              if (!current || !live) return;
+              update({ status: 'pending' });
+              api.reset(widget);
+            },
+          });
+          remove = () => {
+            live = false;
+            api.remove(widget);
+          };
+        }
+
+        observer = new ResizeObserver(([entry]) => {
+          try {
+            render(entry.contentRect.width);
+          } catch {
+            fail();
+          }
         });
-        remove = () => api.remove(widget);
+        observer.observe(element);
+        render(element.clientWidth);
       } catch {
         fail();
       }
     }
 
     void initialize();
-    return () => { current = false; remove?.(); };
+    return () => { current = false; observer?.disconnect(); remove?.(); };
   }, [action, active, attempt, locale]);
 
   function refresh() {
-    setVerification({ status: verification.status === 'disabled' ? 'disabled' : 'loading' });
+    setVerification({ status: 'loading' });
     setAttempt((current) => current + 1);
   }
 
@@ -74,18 +111,25 @@ export function usePortalTurnstile(action: TurnstileAction, active: boolean) {
     token: verification.status === 'verified' ? verification.token : undefined };
 }
 
-export function PortalTurnstile({ captcha, hideStatus = false }: { captcha: ReturnType<typeof usePortalTurnstile>; hideStatus?: boolean }) {
+export function PortalTurnstile({ captcha }: { captcha: ReturnType<typeof usePortalTurnstile> }) {
   const t = useTranslations('login');
   const common = useTranslations('common');
-  const { verification, target, refresh } = captcha;
-  return <div className="verification" hidden={verification.status === 'disabled'}>
-    <div ref={target} aria-label={t('captcha')} />
-    {!hideStatus && (verification.status === 'loading' || verification.status === 'pending') && (
-      <p className="form-help" role="status">{t(verification.status === 'loading' ? 'captchaLoading' : 'captchaPending')}</p>
+  const errors = useTranslations('errors');
+  const { verification: { status }, target, refresh } = captcha;
+  return <div className="verification" hidden={status === 'disabled'}>
+    <div className="verification-widget" hidden={status === 'failed'} ref={target} aria-label={t('captcha')} />
+    {(status === 'loading' || status === 'pending') && (
+      <p className="verification-status" role="status">
+        <ActionProgress />{t(status === 'loading' ? 'captchaLoading' : 'captchaPending')}
+      </p>
     )}
-    {verification.status === 'failed' && <div className="stack">
-      <PortalErrorNotice code="captchaUnavailable" persistent />
-      <Button type="button" variant="outline" className="self-start" onClick={refresh}>{common('retry')}</Button>
+    {status === 'verified' && <p className="verification-status verification-success" role="status">
+      <ShieldCheck aria-hidden="true" />{t('captchaVerified')}
+    </p>}
+    {status === 'failed' && <div className="verification-error">
+      <CircleAlert aria-hidden="true" />
+      <span role="alert">{errors('captchaUnavailable')}</span>
+      <Button type="button" variant="ghost" size="sm" onClick={refresh}><RefreshCw />{common('retry')}</Button>
     </div>}
   </div>;
 }

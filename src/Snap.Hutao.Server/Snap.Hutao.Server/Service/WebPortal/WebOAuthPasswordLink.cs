@@ -5,7 +5,7 @@ using Snap.Hutao.Server.Model.Entity.Passport;
 
 namespace Snap.Hutao.Server.Service.WebPortal;
 
-public sealed class WebGithubPasswordLink
+public sealed class WebOAuthPasswordLink
 {
     public required string RequestId { get; init; }
 

@@ -14,7 +14,7 @@ export function PortalErrorNotice({ code, persistent = false, toast = true }: { 
   const { showToast } = useToast();
   const lastMessage = useRef<string | undefined>(undefined);
   const message = code ? t.has(code) ? t(code) : t('unexpected') : undefined;
-  const level: ToastLevel = code === 'oauthCancelled' ? 'info' : code && warningCodes.has(code) ? 'warning' : 'error';
+  const level: ToastLevel = code === 'oauthCancelled' || code === 'discordOauthCancelled' ? 'info' : code && warningCodes.has(code) ? 'warning' : 'error';
   const key = toast && code && message ? `${level}:${code}:${message}` : undefined;
 
   useEffect(() => {

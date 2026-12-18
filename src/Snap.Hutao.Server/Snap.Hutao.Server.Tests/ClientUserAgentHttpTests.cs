@@ -317,6 +317,10 @@ public sealed class ClientUserAgentHttpTests
         client.DefaultRequestHeaders.Authorization = new("Bearer", new JwtSecurityTokenHandler().WriteToken(credential));
         using HttpResponseMessage denied = await client.GetAsync(GachaStatistics);
         Assert.Equal(ReturnCode.ClientUserAgentNotAllowed, await ReadCodeAsync(denied));
+        using var discordStatus = await client.GetAsync("/OAuth/Status?provider=Discord");
+        using var discordUnbind = await client.GetAsync("/OAuth/Unbind?provider=1");
+        Assert.Equal(HttpStatusCode.BadRequest, discordStatus.StatusCode);
+        Assert.Equal(HttpStatusCode.BadRequest, discordUnbind.StatusCode);
         using HttpResponseMessage status = await client.GetAsync("/OAuth/Status?provider=Github");
         using JsonDocument json = JsonDocument.Parse(await status.Content.ReadAsStringAsync());
         Assert.Equal("Owner", json.RootElement.GetProperty("data").GetProperty("DisplayName").GetString());

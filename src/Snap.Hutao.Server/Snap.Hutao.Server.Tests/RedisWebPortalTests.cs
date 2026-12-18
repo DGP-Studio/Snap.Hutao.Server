@@ -37,9 +37,23 @@ public sealed class RedisWebPortalTests
 
         Assert.Null(await first.RetrieveAsync(key));
 
-        string state = WebPortalSignIn.LinkState;
+        string source = Guid.NewGuid().ToString("N");
+        for (int count = 0; count < 30; count++)
+        {
+            Assert.False(await first.IsIpRateLimitedAsync(source, "discord"));
+        }
+
+        Assert.True(await second.IsIpRateLimitedAsync(source, "discord"));
+        Assert.False(await second.IsIpRateLimitedAsync(source, "github"));
+        Assert.False(await second.IsIpRateLimitedAsync(source, "password"));
+        await AssertProtectedLinkAsync(first, second, WebPortalSignIn.GithubLinkState, "github");
+        await AssertProtectedLinkAsync(first, second, WebPortalSignIn.DiscordLinkState, "discord");
+    }
+
+    private static async Task AssertProtectedLinkAsync(RedisWebPortalStore first, RedisWebPortalStore second, string state, string provider)
+    {
         string browser = Guid.NewGuid().ToString("N");
-        await first.StoreGithubChallengeAsync(state, browser, new()
+        await first.StoreOAuthChallengeAsync(state, browser, new()
         {
             Destination = "/account/",
             PasswordLink = new()
@@ -50,18 +64,18 @@ public sealed class RedisWebPortalTests
                 Identity = new() { UserId = 1, ProviderId = "fixture-node", DisplayName = "fixture", RefreshToken = "fixture-refresh-secret" },
             },
         });
-        Assert.Null(await second.ReadGithubChallengeAsync(state, "wrong-browser"));
+        Assert.Null(await second.ReadOAuthChallengeAsync(state, "wrong-browser"));
         string hash = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(state + "/" + browser)));
         var database = await first.GetDatabaseAsync();
-        string? stored = await database.StringGetAsync("hutao-web:github:" + hash);
+        string? stored = await database.StringGetAsync("hutao-web:" + provider + ":" + hash);
         Assert.NotNull(stored);
         Assert.DoesNotContain("fixture-refresh-secret", stored);
-        var pending = await second.ReadGithubChallengeAsync(state, browser);
+        var pending = await second.ReadOAuthChallengeAsync(state, browser);
         Assert.Equal("fixture-refresh-secret", pending?.PasswordLink?.Identity.RefreshToken);
-        Assert.Null(await second.ConsumeGithubChallengeAsync(state, "wrong-browser"));
-        WebGithubChallenge?[] results = await Task.WhenAll(
-            first.ConsumeGithubChallengeAsync(state, browser), second.ConsumeGithubChallengeAsync(state, browser));
-        Assert.Equal("/account/", Assert.Single(results.OfType<WebGithubChallenge>()).Destination);
-        Assert.Null(await first.ReadGithubChallengeAsync(state, browser));
+        Assert.Null(await second.ConsumeOAuthChallengeAsync(state, "wrong-browser"));
+        WebOAuthChallenge?[] results = await Task.WhenAll(
+            first.ConsumeOAuthChallengeAsync(state, browser), second.ConsumeOAuthChallengeAsync(state, browser));
+        Assert.Equal("/account/", Assert.Single(results.OfType<WebOAuthChallenge>()).Destination);
+        Assert.Null(await first.ReadOAuthChallengeAsync(state, browser));
     }
 }
