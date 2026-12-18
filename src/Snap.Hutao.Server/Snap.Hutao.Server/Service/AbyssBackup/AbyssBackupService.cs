@@ -30,6 +30,7 @@ public sealed class AbyssBackupService
     public async Task<AbyssEntries> EntriesAsync(int userId, CancellationToken token)
     {
         using var transaction = await db.Database.BeginTransactionAsync(ReadIsolation, token).ConfigureAwait(false);
+        Guid? createRevision = await GetCreateRevisionAsync(userId, token).ConfigureAwait(false);
         List<AbyssArchive> archives = await Archives.AsNoTracking().Where(a => a.UserId == userId).OrderBy(a => a.Uid).ToListAsync(token).ConfigureAwait(false);
         long[] ids = archives.Select(a => a.Id).ToArray();
         var counts = await Records.Where(r => ids.Contains(r.ArchiveId))
@@ -39,6 +40,7 @@ public sealed class AbyssBackupService
         return new()
         {
             RemainingSlots = SlotLimit - archives.Count,
+            CreateRevision = createRevision,
             Archives = archives.Select(a => Entry(a, counts.Where(r => r.ArchiveId == a.Id).Select(r => (r.Kind, r.Count)))).ToList(),
         };
     }
@@ -137,6 +139,10 @@ public sealed class AbyssBackupService
                 .ToDictionaryAsync(r => (r.Kind, r.ScheduleId), token).ConfigureAwait(false);
         }
 
+        // Read under the account lock. Existing records have their own revisions.
+        Guid? createRevision = request.Items.Any(i => i.ExpectedRevision is null)
+            ? await GetCreateRevisionAsync(userId, token).ConfigureAwait(false)
+            : null;
         List<AbyssRecord> changes = [];
         List<long> replace = [];
         List<AbyssUploadResult> results = [];
@@ -160,6 +166,12 @@ public sealed class AbyssBackupService
             if (saved?.Revision != item.ExpectedRevision)
             {
                 results.Add(Result(item, saved, "Conflict", saved is null ? "Deleted" : "Revision"));
+                continue;
+            }
+
+            if (saved is null && request.CreateRevision != createRevision)
+            {
+                results.Add(Result(item, null, "Conflict", "CreateRevisionChanged"));
                 continue;
             }
 
@@ -269,6 +281,17 @@ public sealed class AbyssBackupService
             await TouchArchiveAsync(archive, [request.Kind!.Value], DateTime.UtcNow, token).ConfigureAwait(false);
         }
 
+        // The revision must survive the last UID. Retrying an unacknowledged first
+        // upload after a delete must never silently recreate the record.
+        Guid next = Guid.NewGuid();
+        int updated = await db.Set<AbyssCreateRevision>().Where(r => r.UserId == userId)
+            .ExecuteUpdateAsync(setters => setters.SetProperty(r => r.Revision, next), token).ConfigureAwait(false);
+        if (updated == 0)
+        {
+            db.Add(new AbyssCreateRevision { UserId = userId, Revision = next });
+            await db.SaveChangesAsync(token).ConfigureAwait(false);
+        }
+
         await transaction.CommitAsync(token).ConfigureAwait(false);
         return count;
     }
@@ -351,6 +374,12 @@ public sealed class AbyssBackupService
     {
         // Same region grouping as Snap.Hutao's Region.UnsafeFromUidString.
         return uid[^9] <= '4' ? (byte)1 : (byte)(uid[^9] - '0');
+    }
+
+    private Task<Guid?> GetCreateRevisionAsync(int userId, CancellationToken token)
+    {
+        return db.Set<AbyssCreateRevision>().Where(r => r.UserId == userId)
+            .Select(r => (Guid?)r.Revision).SingleOrDefaultAsync(token);
     }
 
     private async Task<AbyssArchive> FindAsync(int userId, string uid, CancellationToken token)

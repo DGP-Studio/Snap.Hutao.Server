@@ -14,7 +14,7 @@ namespace Snap.Hutao.Server.Migrations
     [DbContext(typeof(AppDbContext))]
     partial class AppDbContextModelSnapshot : ModelSnapshot
     {
-        public override string LastMigrationId => "20261218071407_AddAbyssBackups";
+        public override string LastMigrationId => "20261218081824_AddAbyssCreateRevisions";
 
         protected override void BuildModel(ModelBuilder modelBuilder)
         {
@@ -228,6 +228,19 @@ namespace Snap.Hutao.Server.Migrations
                         .IsUnique();
 
                     b.ToTable("abyss_battles");
+                });
+
+            modelBuilder.Entity("Snap.Hutao.Server.Model.Entity.AbyssBackup.AbyssCreateRevision", b =>
+                {
+                    b.Property<int>("UserId")
+                        .HasColumnType("int");
+
+                    b.Property<Guid>("Revision")
+                        .HasColumnType("char(36)");
+
+                    b.HasKey("UserId");
+
+                    b.ToTable("abyss_create_revisions");
                 });
 
             modelBuilder.Entity("Snap.Hutao.Server.Model.Entity.AbyssBackup.AbyssExtension", b =>
@@ -2662,6 +2675,15 @@ namespace Snap.Hutao.Server.Migrations
                     b.HasOne("Snap.Hutao.Server.Model.Entity.AbyssBackup.AbyssRecord", null)
                         .WithMany("Battles")
                         .HasForeignKey("RecordId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("Snap.Hutao.Server.Model.Entity.AbyssBackup.AbyssCreateRevision", b =>
+                {
+                    b.HasOne("Snap.Hutao.Server.Model.Entity.Passport.HutaoUser", null)
+                        .WithOne()
+                        .HasForeignKey("Snap.Hutao.Server.Model.Entity.AbyssBackup.AbyssCreateRevision", "UserId")
                         .OnDelete(DeleteBehavior.Cascade)
                         .IsRequired();
                 });

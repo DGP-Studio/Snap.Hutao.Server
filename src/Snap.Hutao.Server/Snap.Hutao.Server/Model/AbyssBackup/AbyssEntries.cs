@@ -8,4 +8,6 @@ public sealed record AbyssEntries
     public required List<AbyssEntry> Archives { get; init; }
 
     public required int RemainingSlots { get; init; }
+
+    public Guid? CreateRevision { get; init; }
 }

@@ -89,6 +89,7 @@
 
 ## 三种深渊玩法的私人备份
 
+- `AddAbyssCreateRevisions` 保留通行证最近一次删除后的新建版本。删除与更新 `CreateRevision` 必须在同一账号锁、同一事务内完成。客户端重试需保留原始版本，遇到 `CreateRevisionChanged` 时须重新取得用户的新建决定。
 - 原生 Bearer 接口 `/AbyssBackup` 与公共统计、旧上传奖励、祈愿备份名额及第三方授权独立。详见[接入文档与数据字典](docs/abyss-backup.md)。读写按通行证 ID 隔离，写事务先锁账号再检查权益、5 个 UID 名额及对应范围的版本。只删除整个 UID 才释放名额。
 - `abyss_battle_avatars` 按战斗和位置保存成员。剧诗的卡片、等级效果定义只在本期复用。已知字段映射到关系列，扩展表仅容纳未知字段。改动映射时同步摘要、恢复、文档和三种玩法的测试。保留旧时间格式兼容性、剧诗重复幕号和两套统计、幽境单人与联机模式。
 - 运行 `AbyssBackupTests`、`ClientUserAgentHttpTests` 和隔离 MySQL 迁移测试。可选本机只读源库验证见 `AbyssArchiveCompatibilityTests`。不得提交个人数据库、真实样本、连接配置或包含战绩正文的日志。

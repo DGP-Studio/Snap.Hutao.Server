@@ -20,6 +20,171 @@ public sealed class AbyssBackupTests
 {
     private const string Uid = "1800000001";
 
+    [Theory]
+    [InlineData(AbyssDeleteScope.Schedule)]
+    [InlineData(AbyssDeleteScope.Kind)]
+    [InlineData(AbyssDeleteScope.Archive)]
+    public async Task ADeletedPeriodCannotBeRecreatedByRetryingTheFirstUpload(AbyssDeleteScope scope)
+    {
+        using ExportTestEnvironment env = new();
+        await EnableAsync(env.Context);
+        AbyssBackupService service = new(env.Context);
+        Guid? create = null;
+        for (int round = 0; round < 2; round++)
+        {
+            AbyssUpload original = Batch(Spiral(7)) with { CreateRevision = create };
+            Assert.Equal(1, (await service.UploadAsync(1, original, default)).Created);
+            env.Context.ChangeTracker.Clear();
+            Assert.Equal(1, (await service.UploadAsync(1, original, default)).Unchanged);
+            AbyssManifest manifest = await service.ManifestAsync(1, Uid, default);
+            await service.DeleteAsync(1, new()
+            {
+                Uid = Uid,
+                Scope = scope,
+                Kind = scope == AbyssDeleteScope.Archive ? null : AbyssKind.SpiralAbyss,
+                ScheduleId = scope == AbyssDeleteScope.Schedule ? 7U : null,
+                ExpectedRevision = scope switch
+                {
+                    AbyssDeleteScope.Schedule => manifest.Items.Single().Revision,
+                    AbyssDeleteScope.Kind => manifest.Archive.Kinds.Single().Revision,
+                    _ => manifest.Archive.Revision,
+                },
+            }, default);
+            env.Context.ChangeTracker.Clear();
+            var retry = await service.UploadAsync(1, original, default);
+            Assert.Equal(1, retry.Conflicts);
+            Assert.Equal("CreateRevisionChanged", retry.Items.Single().Reason);
+            var entries = await service.EntriesAsync(1, default);
+            Assert.Equal(scope == AbyssDeleteScope.Archive ? 5 : 4, entries.RemainingSlots);
+            Assert.Empty(entries.Archives.SelectMany(a => a.Kinds));
+            Assert.NotNull(entries.CreateRevision);
+            Assert.NotEqual(create, entries.CreateRevision);
+            create = entries.CreateRevision;
+        }
+
+        Assert.Null((await service.EntriesAsync(2, default)).CreateRevision);
+        Assert.Single(await env.Context.Set<AbyssCreateRevision>().ToListAsync());
+        await env.Context.Users.Where(u => u.Id == 1).ExecuteDeleteAsync();
+        Assert.False(await env.Context.Set<AbyssCreateRevision>().AnyAsync());
+    }
+
+    [Fact]
+    public async Task FailedDeleteKeepsCreationBaselineAndExistingItemsUseTheirOwnRevision()
+    {
+        using ExportTestEnvironment env = new();
+        await EnableAsync(env.Context);
+        AbyssBackupService service = new(env.Context);
+        var uploaded = await service.UploadAsync(1, Batch(Spiral(7), Spiral(8)), default);
+        env.Context.ChangeTracker.Clear();
+        var delete = new AbyssDelete
+        {
+            Uid = Uid, Kind = AbyssKind.SpiralAbyss, ScheduleId = 7, Scope = AbyssDeleteScope.Schedule,
+            ExpectedRevision = uploaded.Items[0].Revision!.Value,
+        };
+        await env.Context.Database.ExecuteSqlRawAsync("""
+            CREATE TRIGGER interrupt_revision BEFORE INSERT ON abyss_create_revisions
+            BEGIN SELECT RAISE(ABORT, 'Simulated revision insert failure'); END;
+            """);
+        await Assert.ThrowsAsync<DbUpdateException>(() => service.DeleteAsync(1, delete, default));
+        env.Context.ChangeTracker.Clear();
+        Assert.Null((await service.EntriesAsync(1, default)).CreateRevision);
+        Assert.Equal(2, (await service.ManifestAsync(1, Uid, default)).Items.Count);
+        await env.Context.Database.ExecuteSqlRawAsync("DROP TRIGGER interrupt_revision");
+        await service.DeleteAsync(1, delete, default);
+        var mixed = await service.UploadAsync(1, Batch(Spiral(7), Spiral(8, 2) with { ExpectedRevision = uploaded.Items[1].Revision }), default);
+        Assert.Equal(1, mixed.Conflicts);
+        Assert.Equal(1, mixed.Updated);
+        Assert.Equal(8U, (await service.ManifestAsync(1, Uid, default)).Items.Single().ScheduleId);
+    }
+
+    [Fact]
+    public async Task UnknownArraysCanContainNullsButTypedListsCannot()
+    {
+        using ExportTestEnvironment env = new();
+        await EnableAsync(env.Context);
+        AbyssBackupService service = new(env.Context);
+        AbyssUploadItem item = Spiral(7);
+        JsonObject payload = JsonNode.Parse(item.Payload.GetRawText())!.AsObject();
+        payload["future"] = JsonNode.Parse("""[null,{"values":[0,null]}]""");
+        payload["floors"]![0]!["future_detail"] = JsonNode.Parse("""{"links":[null]}""");
+        await service.UploadAsync(1, Batch(item with { Payload = JsonSerializer.SerializeToElement(payload) }), default);
+        env.Context.ChangeTracker.Clear();
+        var stored = (await service.RetrieveAsync(1, new() { Uid = Uid, Items = [item] }, default)).Single().Payload;
+        Assert.Equal(JsonValueKind.Null, stored.GetProperty("future")[0].ValueKind);
+        Assert.Equal(JsonValueKind.Null, stored.GetProperty("future")[1].GetProperty("values")[1].ValueKind);
+        Assert.Equal(JsonValueKind.Null, stored.GetProperty("floors")[0].GetProperty("future_detail").GetProperty("links")[0].ValueKind);
+        payload["floors"]![0]!["ley_line_disorder"] = JsonNode.Parse("[null]");
+        await FailsAsync(ReturnCode.InvalidAbyssBackup, service.UploadAsync(1, Batch(item with { Payload = JsonSerializer.SerializeToElement(payload) }), default));
+        payload["floors"] = JsonNode.Parse("[null]");
+        await FailsAsync(ReturnCode.InvalidAbyssBackup, service.UploadAsync(1, Batch(item with { Payload = JsonSerializer.SerializeToElement(payload) }), default));
+    }
+
+    [Fact]
+    public async Task MalformedUnicodeIsAValidationError()
+    {
+        using ExportTestEnvironment env = new();
+        await EnableAsync(env.Context);
+        AbyssBackupService service = new(env.Context);
+        AbyssUploadItem item = Spiral(7);
+        string invalid = item.Payload.GetRawText().Replace("\"next\"", "\"\\uD800\"");
+        await FailsAsync(ReturnCode.InvalidAbyssBackup, service.UploadAsync(1, Batch(item with { Payload = JsonSerializer.Deserialize<JsonElement>(invalid) }), default));
+        Assert.Empty((await service.EntriesAsync(1, default)).Archives);
+    }
+
+    [Fact]
+    public async Task NoBestStillKeepsTheHardChallengeAttempt()
+    {
+        using ExportTestEnvironment env = new();
+        await EnableAsync(env.Context);
+        AbyssBackupService service = new(env.Context);
+        JsonElement payload = JsonSerializer.Deserialize<JsonElement>("""
+            {
+              "schedule":{"schedule_id":7,"start_time":1,"end_time":2,"start_date_time":{},"end_date_time":{},"name":"test","is_valid":true},
+              "single":{"has_data":true,"challenge":[{"name":"attempt","second":10,"teams":[],"best_avatar":[],
+                "monster":{"monster_id":1,"level":90,"name":"test","icon":"","desc":[],"tags":[]}}]},
+              "mp":{"has_data":false,"challenge":[]},"blings":[]
+            }
+            """);
+#if HUTAO_CLIENT_SOURCE
+        var options = Snap.Hutao.Core.Text.Json.JsonOptions.Default;
+        var model = payload.Deserialize<Web.Hoyolab.Takumi.GameRecord.HardChallenge.HardChallengeData>(options)!;
+        Assert.True(model.SinglePlayer.HasData);
+        Assert.Null(model.SinglePlayer.Best);
+        payload = JsonSerializer.SerializeToElement(model, options);
+#endif
+        AbyssUploadItem item = new() { Kind = AbyssKind.HardChallenge, ScheduleId = 7, Payload = payload };
+        Assert.Equal(2, (await service.UploadAsync(1, Batch(item, Spiral(7)), default)).Created);
+        env.Context.ChangeTracker.Clear();
+        var restored = (await service.RetrieveAsync(1, new() { Uid = Uid, Items = [item] }, default)).Single().Payload;
+        Assert.False(restored.GetProperty("single").TryGetProperty("best", out _));
+        Assert.Equal(10, restored.GetProperty("single").GetProperty("challenge")[0].GetProperty("second").GetInt32());
+#if HUTAO_CLIENT_SOURCE
+        Assert.Null(restored.Deserialize<Web.Hoyolab.Takumi.GameRecord.HardChallenge.HardChallengeData>(options)!.SinglePlayer.Best);
+#endif
+    }
+
+    [Theory]
+    [InlineData("detail")]
+    [InlineData("fight_statisic")]
+    public void TheaterShapeMustRemainReadableByTheClient(string field)
+    {
+        JsonObject payload = JsonNode.Parse(TheaterJson())!.AsObject();
+        payload["has_detail_data"] = false;
+        AbyssUploadItem item = new() { Kind = AbyssKind.RoleCombat, ScheduleId = 7, Payload = JsonSerializer.SerializeToElement(payload) };
+        Assert.False(AbyssPayload.Restore(AbyssPayload.Parse(item)).GetProperty("has_detail_data").GetBoolean());
+        JsonObject parent = field == "detail" ? payload : payload["detail"]!.AsObject();
+        parent[field] = null;
+#if HUTAO_CLIENT_SOURCE
+        var options = Snap.Hutao.Core.Text.Json.JsonOptions.Default;
+        var model = payload.Deserialize<Web.Hoyolab.Takumi.GameRecord.RoleCombat.RoleCombatData>(options)!;
+        var persisted = JsonSerializer.SerializeToElement(model, options);
+        Assert.Throws<JsonException>(() => persisted.Deserialize<Web.Hoyolab.Takumi.GameRecord.RoleCombat.RoleCombatData>(options));
+#endif
+        Assert.Throws<JsonException>(() => AbyssPayload.Parse(item with { Payload = JsonSerializer.SerializeToElement(payload) }));
+        parent.Remove(field);
+        Assert.Throws<JsonException>(() => AbyssPayload.Parse(item with { Payload = JsonSerializer.SerializeToElement(payload) }));
+    }
+
     [Fact]
     public async Task AllModesUseDirectMembersAndKeepPrivateHistory()
     {
@@ -238,7 +403,8 @@ public sealed class AbyssBackupTests
     public async Task MySqlMigrationCanResumeAndWritesRespectConcurrency()
     {
         const string Prior = "20261217000000_AddWebDiscordSettings";
-        const string Current = "20261218071407_AddAbyssBackups";
+        const string Backups = "20261218071407_AddAbyssBackups";
+        const string Current = "20261218081824_AddAbyssCreateRevisions";
         var builder = new MySqlConnector.MySqlConnectionStringBuilder(Environment.GetEnvironmentVariable("HUTAO_EXPORT_TEST_MYSQL")!)
         {
             Database = $"abyss_{Guid.NewGuid():N}",
@@ -253,9 +419,22 @@ public sealed class AbyssBackupTests
             await db.SaveChangesAsync();
             db.ChangeTracker.Clear();
             await VerifyHistoryAsync(db);
-            await db.Database.ExecuteSqlAsync($"DELETE FROM `__EFMigrationsHistory` WHERE `MigrationId` = {Current}");
+            AbyssBackupService service = new(db);
+            var original = Batch(Spiral(7));
+            var entry = (await service.ManifestAsync(1, Uid, default)).Items.Single(i => i.Kind == AbyssKind.SpiralAbyss);
+            await service.DeleteAsync(1, new()
+            {
+                Uid = Uid, Scope = AbyssDeleteScope.Schedule, Kind = entry.Kind, ScheduleId = entry.ScheduleId, ExpectedRevision = entry.Revision,
+            }, default);
+            db.ChangeTracker.Clear();
+            var create = (await service.EntriesAsync(1, default)).CreateRevision;
+            Assert.NotNull(create);
+            await db.Database.ExecuteSqlAsync($"DELETE FROM `__EFMigrationsHistory` WHERE `MigrationId` IN ({Backups}, {Current})");
             await db.Database.MigrateAsync(Current);
             Assert.True(await db.Set<AbyssRecord>().AnyAsync());
+            Assert.Equal("CreateRevisionChanged", (await service.UploadAsync(1, original, default)).Items.Single().Reason);
+            Assert.Equal(1, (await service.UploadAsync(1, original with { CreateRevision = create }, default)).Created);
+            db.ChangeTracker.Clear();
             await db.Database.MigrateAsync(Prior);
             await db.Database.MigrateAsync(Current);
             Assert.Empty(await db.Set<AbyssRecord>().ToListAsync());

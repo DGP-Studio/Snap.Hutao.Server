@@ -62,6 +62,7 @@ public sealed class MySqlExportTests
                 "20261210000000_AddWebGithubSettings",
                 "20261217000000_AddWebDiscordSettings",
                 "20261218071407_AddAbyssBackups",
+                "20261218081824_AddAbyssCreateRevisions",
             ],
                 await context.Database.GetPendingMigrationsAsync());
             await context.Database.MigrateAsync();

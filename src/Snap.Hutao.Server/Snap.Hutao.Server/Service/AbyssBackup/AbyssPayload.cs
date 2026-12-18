@@ -36,25 +36,38 @@ internal static class AbyssPayload
         }
 
         int budget = 4096;
-        Validate(item.Payload, 0, ref budget);
-        AbyssRecord record = new() { Kind = item.Kind, ScheduleId = item.ScheduleId, SchemaVersion = SchemaVersion };
-        object source;
-        switch (item.Kind)
+        try
         {
-            case AbyssKind.SpiralAbyss:
-                SpiralAbyss spiral = item.Payload.Deserialize<SpiralAbyss>(Options)!;
+            Validate(item.Payload, 0, ref budget);
+        }
+        catch (InvalidOperationException ex)
+        {
+            // JsonElement defers decoding escaped UTF-16 until the property name is read.
+            throw new JsonException("Invalid Unicode in backup JSON.", ex);
+        }
+
+        object source = item.Kind switch
+        {
+            AbyssKind.SpiralAbyss => item.Payload.Deserialize<SpiralAbyss>(Options)!,
+            AbyssKind.RoleCombat => item.Payload.Deserialize<RoleCombatData>(Options)!,
+            AbyssKind.HardChallenge => item.Payload.Deserialize<HardChallengeData>(Options)!,
+            _ => throw new JsonException(),
+        };
+
+        AbyssRecord record = new() { Kind = item.Kind, ScheduleId = item.ScheduleId, SchemaVersion = SchemaVersion };
+        int remaining = MaxExtensionBytes;
+        JsonElement known = JsonSerializer.SerializeToElement(source, Shape);
+        CollectExtensions(item.Payload, known, string.Empty, record.Extensions, ref remaining);
+        switch (source)
+        {
+            case SpiralAbyss spiral:
                 SpiralMapper.Store(record, spiral);
-                source = spiral;
                 break;
-            case AbyssKind.RoleCombat:
-                RoleCombatData theater = item.Payload.Deserialize<RoleCombatData>(Options)!;
+            case RoleCombatData theater:
                 TheaterMapper.Store(record, theater);
-                source = theater;
                 break;
-            case AbyssKind.HardChallenge:
-                HardChallengeData hard = item.Payload.Deserialize<HardChallengeData>(Options)!;
+            case HardChallengeData hard:
                 HardChallengeMapper.Store(record, hard);
-                source = hard;
                 break;
             default:
                 throw new JsonException();
@@ -65,9 +78,6 @@ internal static class AbyssPayload
             throw new JsonException();
         }
 
-        int remaining = MaxExtensionBytes;
-        JsonElement known = JsonSerializer.SerializeToElement(source, Shape);
-        CollectExtensions(item.Payload, known, string.Empty, record.Extensions, ref remaining);
         record.ContentHash = SHA256.HashData(CanonicalBytes(Combine(source, record.Extensions)));
         return record;
     }
@@ -117,11 +127,6 @@ internal static class AbyssPayload
 
             foreach (JsonElement child in element.EnumerateArray())
             {
-                if (child.ValueKind == JsonValueKind.Null)
-                {
-                    throw new JsonException();
-                }
-
                 Validate(child, depth + 1, ref budget);
             }
         }
@@ -150,7 +155,8 @@ internal static class AbyssPayload
             using JsonElement.ArrayEnumerator elements = shape.EnumerateArray();
             foreach (JsonElement child in input.EnumerateArray())
             {
-                if (!elements.MoveNext())
+                // Only mapped lists reach this walk. Unknown subtrees are stored intact.
+                if (child.ValueKind == JsonValueKind.Null || !elements.MoveNext())
                 {
                     throw new JsonException();
                 }

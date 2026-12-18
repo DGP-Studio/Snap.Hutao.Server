@@ -7,5 +7,7 @@ public sealed record AbyssUpload
 {
     public required string Uid { get; init; }
 
+    public Guid? CreateRevision { get; init; }
+
     public required List<AbyssUploadItem> Items { get; init; }
 }

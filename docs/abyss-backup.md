@@ -10,7 +10,7 @@
 
 | 请求 | 输入与返回 |
 |---|---|
-| `GET /AbyssBackup/Entries` | 返回 `Archives` 和 `RemainingSlots`。每个档案有 `Uid`、`Revision`、`UpdatedAt`、`Kinds`，各玩法含 `Kind`、`Count`、`Revision`。空档案仍占一个名额。 |
+| `GET /AbyssBackup/Entries` | 返回 `Archives`、`RemainingSlots` 和账号级 `CreateRevision`。首次删除前 `CreateRevision` 可为空或省略。每个档案有 `Uid`、`Revision`、`UpdatedAt`、`Kinds`，各玩法含 `Kind`、`Count`、`Revision`。空档案仍占一个名额。 |
 | `GET /AbyssBackup/Manifest?Uid=100000001` | 返回 `Archive` 和 `Items`。按玩法升序、期号降序列出 `Kind`、`ScheduleId`、`ContentHash`、`Revision`、`UpdatedAt`，不含正文。首次备份尚未建立档案时返回 404。 |
 | `POST /AbyssBackup/Upload` | 单 UID 跨玩法上传。逐条检查 `data.Items`，汇总字段为 `Created`、`Updated`、`Unchanged`、`Conflicts`。 |
 | `POST /AbyssBackup/Retrieve` | 按请求顺序返回分期元数据及 `Payload` 数组。指定期次不全时整个请求返回 404，刷新清单后重试。 |
@@ -23,14 +23,15 @@
 | Kind | 本地表与字段 | 期号路径 | 采集规则 |
 |---|---|---|---|
 | 1 | `spiral_abysses.SpiralAbyss` | `schedule_id` | 包含未挑战或跳层的已保存记录 |
-| 2 | `role_combats.RoleCombatData` | `schedule.schedule_id` | `has_data=true`，保留 `detail.fight_statisic` 原拼写 |
-| 3 | `hard_challenges.HardChallengeData` | `schedule.schedule_id` | `single` 或 `mp` 至少一个有数据，两种模式放在同一期，包含 `blings` |
+| 2 | `role_combats.RoleCombatData` | `schedule.schedule_id` | `has_data=true`。即使 `has_detail_data=false`，当前客户端读档仍要求 `detail` 和 `detail.fight_statisic` 对象，保留原始拼写 |
+| 3 | `hard_challenges.HardChallengeData` | `schedule.schedule_id` | `single` 或 `mp` 至少一个有数据，两种模式放在同一期，包含 `blings`。未取得最佳成绩时允许缺少 `best`，显示结果前需检查其是否存在 |
 
-示例为一条尚未挑战的螺旋记录。
+新增前先读取 `Entries`，将返回的 `CreateRevision` 原样放在上传请求顶层。下面是该字段为空时一条尚未挑战的螺旋记录。
 
 ```json
 {
   "Uid": "100000001",
+  "CreateRevision": null,
   "Items": [{
     "Kind": 1,
     "ScheduleId": 120,
@@ -49,7 +50,9 @@
 - 每期只保留一份。首次上传不传 `ExpectedRevision`。客户端应按通行证、UID、玩法和期号保存**上次成功同步**的版本和本地内容基线。普通更新携带该版本。不要直接把刚查到的最新版本当作本地基线。
 - `Created`、`Updated`、`Unchanged` 均返回可保存的版本、摘要和云端更新时间。相同内容重传不会推进版本。内容摘要由服务器对类型化映射后的对象按属性名排序、保持数组顺序并计算 SHA-256，返回小写十六进制。不同客户端应复用返回值，避免直接对本地缩进文本计算摘要。
 - `Conflict` 与同批其他项独立处理。原因 `Revision` 表示缺少或使用了过期版本，`EmptySpiral` 表示空白螺旋将覆盖已有战绩。先取回云端记录，用户选择覆盖后再带返回的 `ExpectedRevision` 和 `ConfirmOverwrite=true` 重试。确认标志不能跳过版本校验。原因 `Deleted` 表示指定的旧版本已经不存在，客户端不得自动重建。用户主动重新备份时才移除旧版本提交。
-- 缺少期次不会触发云端删除。发生网络错误可重试原请求。大批量备份按条数和字节数同时分批。
+- 删除任一范围都会更新当前通行证的 `CreateRevision`，即使最后一个 UID 已被删除。发生网络错误时仅重试原始请求，保持原有 `CreateRevision` 和 `ExpectedRevision`。不能把新查到的版本填入旧队列自动重发。
+- `Conflict` 的原因是 `CreateRevisionChanged` 时，表示该通行证自选择备份内容后发生过删除，可能涉及其他 UID。停止自动重试，重新读取 `Entries` 并核对清单。只有用户重新选择要新建的期次后，才用最新 `CreateRevision` 构造新请求。`ConfirmOverwrite` 不能绕过此检查。已有期次仍根据各自版本处理。
+- 缺少期次不会触发云端删除。大批量备份按条数和字节数同时分批。未知字段可含 JSON 空值和含空值的数组，已知列表不接受空元素。
 
 ### 恢复与删除
 
@@ -110,6 +113,7 @@ erDiagram
 
 | 数据表 | 一行代表的内容 |
 |---|---|
+| `create_revisions` | 每个执行过删除的通行证至多一行，仅保存通行证 ID 和最新的新建版本。随通行证注销清除。 |
 | `archives` | 一个通行证下的一个 UID，唯一键 (UserId, Uid)。Region 取 UID 倒数第 9 位，1 至 4 合并为 1，5 至 9 保留原值。Revision 及对应的 SpiralRevision、TheaterRevision、HardRevision 与战绩在同一事务内更新。重复上传和冲突不推进版本。 |
 | `records` | 一期，唯一键 (ArchiveId, Kind, ScheduleId)。SchemaVersion 为映射版本，Revision 每次实际更新时更换，StartTime、EndTime 为来源时间。 |
 | `battles` | 螺旋半场、剧诗一幕或幽境一次敌人挑战。FinishedAt 是完成时间，DurationSeconds 是官方提供的耗时，无来源时留空。 |
@@ -147,8 +151,8 @@ GROUP BY r.Kind, r.ScheduleId, t.composition;
 
 ## 部署、验收与回滚
 
-1. 备份数据库，确认库名长度符合提供程序要求。先应用 `20261218071407_AddAbyssBackups`，再让已升级的实例接收 `/AbyssBackup` 流量。33 张新表独立于旧统计数据。MySQL 中断后可重跑同一迁移，索引随表创建。
+1. 备份数据库，确认库名长度符合提供程序要求。依次应用 `20261218071407_AddAbyssBackups` 和 `20261218081824_AddAbyssCreateRevisions`，共新增 34 张表。MySQL 中断后可重跑同一迁移。若已试用旧版备份接口，先停写并清除旧的自动重试队列，旧版删除没有留下新建版本。所有处理备份写入的实例升级后再放开流量。
 2. 确保代理允许 4 MiB 上传。入口禁记凭据、请求和响应正文。UA 管理页可独立启用五个接口的校验，不改现有名单或默认开关。
 3. 在隔离 MySQL 8 和 Redis 设置 `HUTAO_EXPORT_TEST_MYSQL` 与 `HUTAO_EXPORT_TEST_REDIS`，运行 Server 测试项目。测试会创建并清理独立数据库。默认 SQLite 测试无需外部服务。
 4. 需要核对客户端存档时，在本机将 `HUTAO_ABYSS_TEST_DB` 指向已关闭客户端且无 WAL 或回滚日志的受信任 SQLite 文件，同时传入 `-p:HutaoClientSourceRoot=<客户端源码目录>`。使用只读挂载和本机隔离数据库。该测试仅读取三张战绩表，用合成 UID 写入测试库，并比对客户端反序列化结果。客户端源生成数值标识和资源名由测试适配器替代。
-5. 回滚应用时先暂停备份流量，保留表。必须降级数据库时，停止写入，等在途请求结束后备份所有 `abyss_` 表及关联账号。降至 `AddWebDiscordSettings` 会删除全部私人战绩。恢复数据并验证归属后才能重新开放接口。
+5. 回滚应用时先暂停备份流量，保留表。必须降级数据库时，停止写入，等在途请求结束后备份所有 `abyss_` 表及关联账号。降至 `AddAbyssBackups` 会丢失新建版本，降至 `AddWebDiscordSettings` 会删除全部私人战绩。恢复数据及新建版本并验证归属后才能重新开放接口。

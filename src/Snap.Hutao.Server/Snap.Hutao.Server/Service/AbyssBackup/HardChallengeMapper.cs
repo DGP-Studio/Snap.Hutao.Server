@@ -61,11 +61,7 @@ internal static class HardChallengeMapper
 
     private static HardMode StoreMode(AbyssRecord record, HardChallengeDataEntry entry, bool multiplayer)
     {
-        if (entry.HasData && entry.Best is null)
-        {
-            throw new JsonException();
-        }
-
+        // The client persists attempts before building the view. Best is optional on disk.
         HardMode mode = new()
         {
             Multiplayer = multiplayer,

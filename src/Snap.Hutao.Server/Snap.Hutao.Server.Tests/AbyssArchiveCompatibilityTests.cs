@@ -54,9 +54,10 @@ public sealed class AbyssArchiveCompatibilityTests
 
             foreach (var group in rows.GroupBy(r => r.Uid))
             {
+                Guid? createRevision = (await service.EntriesAsync(1, default)).CreateRevision;
                 foreach (AbyssUploadItem[] batch in group.Select(r => r.Item).Chunk(4))
                 {
-                    AbyssUploadResponse upload = await service.UploadAsync(1, new() { Uid = SyntheticUid, Items = [.. batch] }, default);
+                    AbyssUploadResponse upload = await service.UploadAsync(1, new() { Uid = SyntheticUid, CreateRevision = createRevision, Items = [.. batch] }, default);
                     Assert.Equal(batch.Length, upload.Created);
                     context.ChangeTracker.Clear();
                     List<AbyssRetrievedItem> records = await service.RetrieveAsync(1, new() { Uid = SyntheticUid, Items = [.. batch] }, default);

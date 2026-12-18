@@ -43,6 +43,11 @@ public sealed partial class ClientUserAgentHttpTests
         using HttpResponseMessage malformed = await client.PostAsJsonAsync("/AbyssBackup/Upload", new { Uid });
         Assert.True(malformed.Headers.CacheControl?.NoStore);
         Assert.Equal(ReturnCode.InvalidAbyssBackup, await ReadCodeAsync(malformed));
+        string invalidName = JsonSerializer.Serialize(upload).Replace("\"next\"", "\"\\uD800\"");
+        using HttpResponseMessage invalidUnicode = await client.PostAsync("/AbyssBackup/Upload",
+            new StringContent(invalidName, System.Text.Encoding.UTF8, "application/json"));
+        Assert.Equal(HttpStatusCode.BadRequest, invalidUnicode.StatusCode);
+        Assert.Equal(ReturnCode.InvalidAbyssBackup, await ReadCodeAsync(invalidUnicode));
         using HttpResponseMessage added = await client.PostAsJsonAsync("/AbyssBackup/Upload", upload);
         Assert.Equal(ReturnCode.Success, await ReadCodeAsync(added));
         JsonElement manifest = (await client.GetFromJsonAsync<JsonElement>($"/AbyssBackup/Manifest?uid={Uid}")).GetProperty("data");
@@ -55,6 +60,13 @@ public sealed partial class ClientUserAgentHttpTests
         Assert.Equal(HttpStatusCode.Conflict, stale.StatusCode);
         using HttpResponseMessage removed = await client.PostAsJsonAsync("/AbyssBackup/Delete", deletion with { ExpectedRevision = revision });
         Assert.Equal(ReturnCode.Success, await ReadCodeAsync(removed));
+        using HttpResponseMessage retry = await client.PostAsJsonAsync("/AbyssBackup/Upload", upload);
+        JsonElement conflict = (await retry.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("data").GetProperty("Items")[0];
+        Assert.Equal("Conflict", conflict.GetProperty("Status").GetString());
+        Assert.Equal("CreateRevisionChanged", conflict.GetProperty("Reason").GetString());
+        Guid create = (await client.GetFromJsonAsync<JsonElement>("/AbyssBackup/Entries")).GetProperty("data").GetProperty("CreateRevision").GetGuid();
+        using HttpResponseMessage fresh = await client.PostAsJsonAsync("/AbyssBackup/Upload", upload with { CreateRevision = create });
+        Assert.Equal(1, (await fresh.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("data").GetProperty("Created").GetInt32());
 
         using AdminSession admin = await SignInMaintainerAsync(app);
         JsonElement policy = await ReadPolicyAsync(admin);

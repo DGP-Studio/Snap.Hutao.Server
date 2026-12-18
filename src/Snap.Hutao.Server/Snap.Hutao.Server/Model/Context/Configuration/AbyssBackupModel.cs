@@ -11,6 +11,7 @@ internal static class AbyssBackupModel
     public static void Configure(ModelBuilder model)
     {
         model.Entity<AbyssArchive>().HasOne<HutaoUser>().WithMany().HasForeignKey(x => x.UserId);
+        model.Entity<AbyssCreateRevision>().HasOne<HutaoUser>().WithOne().HasForeignKey<AbyssCreateRevision>(x => x.UserId);
         model.Entity<AbyssRecord>().HasOne<AbyssArchive>().WithMany().HasForeignKey(x => x.ArchiveId);
         model.Entity<AbyssRecord>().HasOne(x => x.Spiral).WithOne().HasForeignKey<SpiralSummary>(x => x.RecordId);
         model.Entity<AbyssRecord>().HasOne(x => x.Theater).WithOne().HasForeignKey<TheaterSummary>(x => x.RecordId);
