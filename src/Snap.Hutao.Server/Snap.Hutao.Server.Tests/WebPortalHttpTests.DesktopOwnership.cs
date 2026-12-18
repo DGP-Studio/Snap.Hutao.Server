@@ -41,7 +41,7 @@ public sealed partial class WebPortalHttpTests
         await SignInAsync(developer, OtherDeveloper);
         Guid id = await RegisterLegacyAppAsync(admin);
         string path = $"{DesktopAdmin}/{id}/owner";
-        var target = new { UserId = 2, UserName = OtherDeveloper };
+        var target = new { UserId = 2, UserName = OtherDeveloper, OwnerRevision = await ReadOwnerRevisionAsync(admin, id) };
         using HttpResponseMessage csrf = await admin.SendAsync(HttpMethod.Put, path, target);
         Assert.Equal(HttpStatusCode.BadRequest, csrf.StatusCode);
         using HttpResponseMessage unlicensed = await admin.WriteAsync(HttpMethod.Put, path, target);
@@ -57,11 +57,13 @@ public sealed partial class WebPortalHttpTests
         using HttpResponseMessage before = await developer.SendAsync(HttpMethod.Get, DeveloperApps);
         Assert.Empty((await before.Content.ReadFromJsonAsync<JsonElement>()).EnumerateArray());
 
+        using HttpResponseMessage noRevision = await admin.WriteAsync(HttpMethod.Put, path, new { target.UserId, target.UserName });
+        Assert.Equal(HttpStatusCode.BadRequest, noRevision.StatusCode);
         using HttpResponseMessage assigned = await admin.WriteAsync(HttpMethod.Put, path, target);
         Assert.Equal(HttpStatusCode.NoContent, assigned.StatusCode);
         using HttpResponseMessage retry = await admin.WriteAsync(HttpMethod.Put, path, target);
         Assert.Equal(HttpStatusCode.NoContent, retry.StatusCode);
-        using HttpResponseMessage overwrite = await admin.WriteAsync(HttpMethod.Put, path, new { UserId = 1, UserName = Owner });
+        using HttpResponseMessage overwrite = await admin.WriteAsync(HttpMethod.Put, path, target with { UserId = 1, UserName = Owner });
         Assert.Equal(HttpStatusCode.Conflict, overwrite.StatusCode);
         AccountManagementAudit audit = await environment.Context.AccountManagementAudits.SingleAsync();
         Assert.Equal((1, 2, "desktopOwnerAssigned"), (audit.ActorId, audit.UserId, audit.Action));
@@ -70,6 +72,7 @@ public sealed partial class WebPortalHttpTests
         JsonElement entry = Assert.Single((await registered.Content.ReadFromJsonAsync<JsonElement>()).EnumerateArray());
         Assert.Equal(2, entry.GetProperty("ownerId").GetInt32());
         Assert.Equal(OtherDeveloper, entry.GetProperty("owner").GetString());
+        Assert.False(entry.TryGetProperty("ownerRevision", out _));
         using HttpResponseMessage after = await developer.SendAsync(HttpMethod.Get, DeveloperApps);
         JsonElement owned = Assert.Single((await after.Content.ReadFromJsonAsync<JsonElement>()).EnumerateArray());
         Assert.Equal(id, owned.GetProperty("clientId").GetGuid());
@@ -92,10 +95,23 @@ public sealed partial class WebPortalHttpTests
         Assert.Equal(HttpStatusCode.NoContent, disabled.StatusCode);
         Assert.True(await environment.Context.DesktopApplicationRequests.AnyAsync(item => item.TargetClientId == id && item.Status == ReviewStatus.Revoked));
         Guid stopped = await RegisterLegacyAppAsync(admin);
+        Guid stoppedRevision = await ReadOwnerRevisionAsync(admin, stopped);
         using HttpResponseMessage stop = await admin.WriteAsync(HttpMethod.Post, $"{DesktopAdmin}/{stopped}/disable");
         stop.EnsureSuccessStatusCode();
-        using HttpResponseMessage late = await admin.WriteAsync(HttpMethod.Put, $"{DesktopAdmin}/{stopped}/owner", target);
+        using HttpResponseMessage late = await admin.WriteAsync(HttpMethod.Put, $"{DesktopAdmin}/{stopped}/owner", target with { OwnerRevision = stoppedRevision });
         Assert.Equal(HttpStatusCode.Conflict, late.StatusCode);
+    }
+
+    [Fact]
+    public async Task DesktopOwnershipRejectsOldConfirmationAfterOwnerDeletion()
+    {
+        await VerifyOwnerDeletionAsync(mysql: false);
+    }
+
+    [ExportIntegrationFact("HUTAO_EXPORT_TEST_MYSQL")]
+    public async Task DesktopOwnershipRejectsOldConfirmationAfterOwnerDeletionOnMySql()
+    {
+        await VerifyOwnerDeletionAsync(mysql: true);
     }
 
     [ExportIntegrationFact("HUTAO_EXPORT_TEST_MYSQL")]
@@ -109,10 +125,10 @@ public sealed partial class WebPortalHttpTests
         await SignInAsync(admin, Owner);
         Guid id = await RegisterLegacyAppAsync(admin);
         string path = $"{DesktopAdmin}/{id}/owner";
-        var target = new { UserId = 1, UserName = Owner };
+        var target = new { UserId = 1, UserName = Owner, OwnerRevision = await ReadOwnerRevisionAsync(admin, id) };
         HttpResponseMessage[] results = await Task.WhenAll(
             admin.WriteAsync(HttpMethod.Put, path, target),
-            admin.WriteAsync(HttpMethod.Put, path, new { UserId = 2, UserName = OtherDeveloper }));
+            admin.WriteAsync(HttpMethod.Put, path, target with { UserId = 2, UserName = OtherDeveloper }));
         using HttpResponseMessage success = Assert.Single(results, response => response.StatusCode == HttpStatusCode.NoContent);
         using HttpResponseMessage conflict = Assert.Single(results, response => response.StatusCode == HttpStatusCode.Conflict);
         int winner = success == results[0] ? 1 : 2;
@@ -123,7 +139,8 @@ public sealed partial class WebPortalHttpTests
         Assert.Equal(winner, Assert.Single((await list.Content.ReadFromJsonAsync<JsonElement>()).EnumerateArray()).GetProperty("ownerId").GetInt32());
 
         Guid race = await RegisterLegacyAppAsync(admin);
-        Task<HttpResponseMessage> assign = admin.WriteAsync(HttpMethod.Put, $"{DesktopAdmin}/{race}/owner", target);
+        var raceTarget = target with { OwnerRevision = await ReadOwnerRevisionAsync(admin, race) };
+        Task<HttpResponseMessage> assign = admin.WriteAsync(HttpMethod.Put, $"{DesktopAdmin}/{race}/owner", raceTarget);
         using HttpResponseMessage disable = await admin.WriteAsync(HttpMethod.Post, $"{DesktopAdmin}/{race}/disable");
         using HttpResponseMessage assignment = await assign;
         disable.EnsureSuccessStatusCode();
@@ -132,7 +149,8 @@ public sealed partial class WebPortalHttpTests
         Assert.True(await environment.Context.DesktopApplications.AnyAsync(item => item.Id == race && item.DisabledAt != null));
 
         Guid owned = await RegisterLegacyAppAsync(admin);
-        using HttpResponseMessage linked = await admin.WriteAsync(HttpMethod.Put, $"{DesktopAdmin}/{owned}/owner", target);
+        var selected = target with { OwnerRevision = await ReadOwnerRevisionAsync(admin, owned) };
+        using HttpResponseMessage linked = await admin.WriteAsync(HttpMethod.Put, $"{DesktopAdmin}/{owned}/owner", selected);
         linked.EnsureSuccessStatusCode();
         const string account = "/api/web/maintenance/users/1";
         using HttpResponseMessage details = await admin.SendAsync(HttpMethod.Get, account);
@@ -145,10 +163,55 @@ public sealed partial class WebPortalHttpTests
         revoke.EnsureSuccessStatusCode();
         Assert.Contains(submitted.StatusCode, new[] { HttpStatusCode.Created, HttpStatusCode.Forbidden });
         Assert.False(await environment.Context.DesktopApplicationRequests.AnyAsync(item => item.TargetClientId == owned && item.Status == ReviewStatus.Pending));
-        using HttpResponseMessage transfer = await admin.WriteAsync(HttpMethod.Put, $"{DesktopAdmin}/{owned}/owner", new { UserId = 2, UserName = OtherDeveloper });
+        using HttpResponseMessage transfer = await admin.WriteAsync(HttpMethod.Put, $"{DesktopAdmin}/{owned}/owner", selected with { UserId = 2, UserName = OtherDeveloper });
         Assert.Equal(HttpStatusCode.Conflict, transfer.StatusCode);
         using HttpResponseMessage denied = await admin.WriteAsync(HttpMethod.Post, $"{DeveloperApps}/{owned}/disable");
         Assert.Equal(HttpStatusCode.Forbidden, denied.StatusCode);
+    }
+
+    private static async Task VerifyOwnerDeletionAsync(bool mysql)
+    {
+        using ExportTestEnvironment environment = new(mysql);
+        environment.Handler.Payload = LoginCaptcha;
+        await environment.Context.Users.ExecuteUpdateAsync(setters => setters
+            .SetProperty(user => user.IsMaintainer, user => user.Id == 1)
+            .SetProperty(user => user.IsLicensedDeveloper, true));
+        await using WebApplication app = await CreateServerAsync(environment);
+        using Browser admin = new(app.GetTestServer());
+        await SignInAsync(admin, Owner);
+        Guid id = await RegisterLegacyAppAsync(admin);
+        string path = $"{DesktopAdmin}/{id}/owner";
+        Guid revision = await ReadOwnerRevisionAsync(admin, id);
+        var confirmation = new { UserId = 1, UserName = Owner, OwnerRevision = revision };
+
+        // Another maintainer fills the vacancy while the first confirmation is open.
+        using HttpResponseMessage assigned = await admin.WriteAsync(HttpMethod.Put, path,
+            confirmation with { UserId = 2, UserName = OtherDeveloper });
+        Assert.Equal(HttpStatusCode.NoContent, assigned.StatusCode);
+        Assert.Equal(1, await environment.Context.Users.Where(user => user.Id == 2).ExecuteDeleteAsync());
+        Assert.Empty(await environment.Context.DesktopApplicationRequests.ToListAsync());
+
+        using HttpResponseMessage stale = await admin.WriteAsync(HttpMethod.Put, path, confirmation);
+        Assert.Equal(HttpStatusCode.Conflict, stale.StatusCode);
+        Assert.Equal("desktopOwnerConflict", (await stale.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("error").GetString());
+        Assert.Empty(await environment.Context.DesktopApplicationRequests.ToListAsync());
+        Assert.Equal(1, await environment.Context.AccountManagementAudits.CountAsync());
+
+        Guid current = await ReadOwnerRevisionAsync(admin, id);
+        Assert.NotEqual(revision, current);
+        using HttpResponseMessage fresh = await admin.WriteAsync(HttpMethod.Put, path, confirmation with { OwnerRevision = current });
+        Assert.Equal(HttpStatusCode.NoContent, fresh.StatusCode);
+        Assert.Equal(1, (await environment.Context.DesktopApplicationRequests.SingleAsync()).UserId);
+        Assert.Equal(2, await environment.Context.AccountManagementAudits.CountAsync());
+    }
+
+    private static async Task<Guid> ReadOwnerRevisionAsync(Browser admin, Guid clientId)
+    {
+        using HttpResponseMessage response = await admin.SendAsync(HttpMethod.Get, DesktopAdmin);
+        response.EnsureSuccessStatusCode();
+        JsonElement entry = (await response.Content.ReadFromJsonAsync<JsonElement>()).EnumerateArray()
+            .Single(item => item.GetProperty("clientId").GetGuid() == clientId);
+        return entry.GetProperty("ownerRevision").GetGuid();
     }
 
     private static async Task<Guid> RegisterLegacyAppAsync(Browser admin)

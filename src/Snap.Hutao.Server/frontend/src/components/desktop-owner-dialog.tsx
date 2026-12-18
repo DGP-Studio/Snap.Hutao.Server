@@ -13,8 +13,9 @@ import { ActionProgress, PortalErrorNotice } from './portal-feedback';
 type Developer = { id: number; userName: string };
 type Matches = { items: Developer[]; total: number };
 
-export function DesktopOwnerDialog({ app, close, finish, restoreFocus }: {
+export function DesktopOwnerDialog({ app, ownerRevision, close, finish, restoreFocus }: {
   app: { name: string; clientId: string };
+  ownerRevision: string;
   close: () => void;
   finish: (conflict?: string) => void;
   restoreFocus: () => void;
@@ -65,7 +66,7 @@ export function DesktopOwnerDialog({ app, close, finish, restoreFocus }: {
     setError(undefined);
     try {
       await portalJson(web + '/maintenance/desktop-applications/' + app.clientId + '/owner', 'PUT',
-        { UserId: selected.id, UserName: selected.userName });
+        { UserId: selected.id, UserName: selected.userName, OwnerRevision: ownerRevision });
       finish();
     } catch (failure) {
       const code = errorKey(failure);

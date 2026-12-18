@@ -58,7 +58,7 @@ public sealed class DesktopApplicationService
         // Take both locks before the first snapshot read. Two maintainers may select different accounts.
         await database.LockAccountAsync(request.UserId, cancellationToken).ConfigureAwait(false);
         await LockApplicationAsync(clientId, cancellationToken).ConfigureAwait(false);
-        DesktopApplication? app = await database.DesktopApplications.AsNoTracking()
+        DesktopApplication? app = await database.DesktopApplications
             .SingleOrDefaultAsync(item => item.Id == clientId, cancellationToken).ConfigureAwait(false);
         if (app is null)
         {
@@ -77,6 +77,13 @@ public sealed class DesktopApplicationService
             return ownerId == request.UserId ? StatusCodes.Status204NoContent : StatusCodes.Status409Conflict;
         }
 
+        // Deleting a Passport cascades to its ownership row. The application retains the new revision.
+        if (app.OwnerRevision != request.OwnerRevision)
+        {
+            return StatusCodes.Status409Conflict;
+        }
+
+        app.OwnerRevision = Guid.NewGuid();
         DateTimeOffset now = DateTimeOffset.UtcNow;
         database.DesktopApplicationRequests.Add(new()
         {

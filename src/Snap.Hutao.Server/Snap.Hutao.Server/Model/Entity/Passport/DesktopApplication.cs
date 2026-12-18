@@ -27,6 +27,8 @@ public sealed class DesktopApplication
 
     public DesktopScope Scopes { get; set; }
 
+    public Guid OwnerRevision { get; set; } = Guid.NewGuid();
+
     public DateTime CreatedAt { get; set; }
 
     public DateTime? DisabledAt { get; set; }

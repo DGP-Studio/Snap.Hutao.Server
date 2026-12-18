@@ -30,7 +30,7 @@ const permissions = [
 
 type Grant = { clientId: string; name: string; publisher: string; scope: string };
 type AppDetails = Omit<Grant, 'clientId'> & { projectUrl: string; redirectUri: string; clientId?: string | null; kind?: string; currentScope?: string; owner?: string | null };
-type App = AppDetails & { clientId: string; ownerId?: number; disabledAt?: string | null };
+type App = AppDetails & { clientId: string; ownerId?: number; ownerRevision?: string; disabledAt?: string | null };
 type ApplicationRequest = AppDetails & {
   id: string; account?: string | null; createdAt: string;
   status: 'pending' | 'approved' | 'rejected' | 'revoked' | 'disabled';
@@ -170,7 +170,7 @@ export function DesktopApplicationAdminPanel() {
         {!registered.error && !registered.data && <p role="status">{common('loading')}</p>}
         {registered.data?.length === 0 && <p className="text-sm text-muted-foreground">{t('noApplications')}</p>}
         {registered.data?.map((app) => <ApplicationCard key={app.clientId} app={app} status={app.disabledAt ? 'disabled' : undefined}>
-          {!app.disabledAt && !app.ownerId && !app.owner && <Button size="sm" onClick={(event) => {
+          {app.ownerRevision && !app.disabledAt && !app.ownerId && !app.owner && <Button size="sm" onClick={(event) => {
             focusTarget.current = event.currentTarget;
             setOwnerError(undefined);
             setAssigning(app);
@@ -183,7 +183,7 @@ export function DesktopApplicationAdminPanel() {
       </CardContent>
     </Card>
     <DesktopApplicationForm onSaved={registered.reload} />
-    {assigning && <DesktopOwnerDialog app={assigning} close={() => setAssigning(undefined)}
+    {assigning?.ownerRevision && <DesktopOwnerDialog app={assigning} ownerRevision={assigning.ownerRevision} close={() => setAssigning(undefined)}
       restoreFocus={() => (focusTarget.current?.isConnected ? focusTarget.current : registeredHeading.current)?.focus()}
       finish={(error) => {
         focusTarget.current = registeredHeading.current;

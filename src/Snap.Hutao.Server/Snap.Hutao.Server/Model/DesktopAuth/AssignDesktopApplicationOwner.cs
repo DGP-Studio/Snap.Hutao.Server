@@ -11,4 +11,7 @@ public sealed class AssignDesktopApplicationOwner
     [Required]
     [MaxLength(256)]
     public string UserName { get; set; } = default!;
+
+    [Required]
+    public Guid? OwnerRevision { get; set; }
 }

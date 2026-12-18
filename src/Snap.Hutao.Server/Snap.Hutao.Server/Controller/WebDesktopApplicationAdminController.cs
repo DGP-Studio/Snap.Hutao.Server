@@ -30,14 +30,14 @@ public sealed class WebDesktopApplicationAdminController : ControllerBase
     }
 
     [HttpGet]
-    [SwaggerOperation(Summary = "查询已登记的桌面应用", Description = "使用维护者网页会话，查看已登记应用、所有者和停用状态。")]
+    [SwaggerOperation(Summary = "查询已登记的桌面应用", Description = "使用维护者网页会话，查看已登记应用、所有者和停用状态。可关联应用的 ownerRevision 用于确认归属。")]
     public async Task<IActionResult> ListAsync(CancellationToken cancellationToken)
     {
         var apps = await database.DesktopApplications.AsNoTracking()
             .OrderByDescending(app => app.CreatedAt)
             .Select(app => new
             {
-                app.Id, app.Name, app.Publisher, app.ProjectUrl, app.RedirectUri, app.Scopes, app.CreatedAt, app.DisabledAt,
+                app.Id, app.Name, app.Publisher, app.ProjectUrl, app.RedirectUri, app.Scopes, app.CreatedAt, app.DisabledAt, app.OwnerRevision,
                 Owner = database.DesktopApplicationRequests.Where(request => request.ApplicationId == app.Id)
                     .Select(request => new { request.UserId, request.User.UserName }).FirstOrDefault(),
             })
@@ -53,6 +53,7 @@ public sealed class WebDesktopApplicationAdminController : ControllerBase
             scope = DesktopProtocol.FormatScope(app.Scopes),
             createdAt = app.CreatedAt,
             disabledAt = app.DisabledAt,
+            ownerRevision = app.Owner is null && !app.DisabledAt.HasValue ? (Guid?)app.OwnerRevision : null,
             ownerId = app.Owner?.UserId,
             owner = app.Owner?.UserName,
         }));
@@ -94,9 +95,9 @@ public sealed class WebDesktopApplicationAdminController : ControllerBase
     [HttpPut("{clientId:guid}/owner")]
     [RequestSizeLimit(4096)]
     [SwaggerOperation(Summary = "关联桌面应用所有者", Description = """
-        使用维护者网页会话和 X-Hutao-CSRF。核实项目归属后，提交持证开发者的 UserId 和确认时显示的 UserName。
+        使用维护者网页会话和 X-Hutao-CSRF。核实项目归属后，提交持证开发者的 UserId、确认时显示的 UserName 和打开确认框时的 OwnerRevision。
         仅可关联启用且没有所有者的应用。关联后开发者可申请新增权限、查看接入指南及停用应用。
-        同一账号重复关联返回 204。收到 409 时刷新应用并重新核对目标账号。
+        同一账号重复关联返回 204。收到 409 时刷新列表，重新核实项目归属和账号后再确认。
         """)]
     public async Task<IActionResult> AssignOwnerAsync(Guid clientId, AssignDesktopApplicationOwner request, CancellationToken cancellationToken)
     {

@@ -1877,7 +1877,8 @@ public sealed partial class WebPortalHttpTests
         var existing = (await original.Content.ReadFromJsonAsync<DesktopTokenResponse>())!;
         using HttpResponseMessage oldIdentity = await ResourceAsync(existing.AccessToken, api + "me");
         string? originalSubject = (await oldIdentity.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("sub").GetString();
-        using HttpResponseMessage assignedOwner = await admin.WriteAsync(HttpMethod.Put, $"{management}/{clientId}/owner", new { UserId = 1, UserName = Owner });
+        using HttpResponseMessage assignedOwner = await admin.WriteAsync(HttpMethod.Put, $"{management}/{clientId}/owner",
+            new { UserId = 1, UserName = Owner, OwnerRevision = await ReadOwnerRevisionAsync(admin, Guid.Parse(clientId)) });
         Assert.Equal(HttpStatusCode.NoContent, assignedOwner.StatusCode);
         using HttpResponseMessage extension = await admin.WriteAsync(HttpMethod.Post, $"{developer}/{clientId}/scope-requests",
             new { SubmissionId = Guid.NewGuid(), Scope = "profile" });

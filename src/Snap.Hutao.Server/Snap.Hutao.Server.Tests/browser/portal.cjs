@@ -28,6 +28,7 @@ const desktopPage = '/desktop-authorize/?request=' + desktopRequest;
 const desktopApprovalPage = '/desktop-authorize/?request=' + desktopApprovalRequest;
 const desktopConsent = '/api/web/desktop-authorization/';
 const desktopClientId = '716acc5a-b183-4dcb-a48e-105322193ce7';
+const firstOwnerRevision = '6b6ea649-979f-42a6-ad82-431e71ec7b3e';
 const metadataHost = 'https://hutao-metadata-pages.snapgenshin.cn';
 const untrustedBanner = 'https://untrusted-wish-assets.example/banner.png';
 const wishRecord = (id, item, type, time) => ({
@@ -994,8 +995,6 @@ async function checkLegacyOwner(maintainer, developer, refreshApps) {
   await query.fill('2');
   await query.press('Enter');
   await dialog.getByRole('button', { name: /member@example.com/ }).click();
-  await maintainer.route('**' + desktopManagement + '/' + desktopClientId + '/owner',
-    (route) => route.fulfill({ status: 409, json: { error: 'desktopOwnerConflict' } }), { times: 1 });
   await dialog.getByRole('button', { name: 'Assign developer' }).click();
   await maintainer.getByRole('alert').filter({ hasText: 'Check the owner and developer license' }).waitFor();
   await assign.waitFor();
@@ -1315,8 +1314,13 @@ async function main() {
         assert.equal(maintainer, true);
         assert.equal(request.method, 'PUT');
         assert.equal(request.headers['x-hutao-csrf'], 'fixture-csrf');
-        assert.deepEqual(await readBody(request), { UserId: 2, UserName: 'member@example.com' });
         assert.ok(desktopApp && !desktopApp.disabledAt && licensedDevelopers.has(2));
+        assert.deepEqual(await readBody(request), { UserId: 2, UserName: 'member@example.com', OwnerRevision: desktopApp.ownerRevision });
+        if (desktopApp.ownerRevision === firstOwnerRevision) {
+          // Simulate another assignment and account deletion between opening and confirming.
+          desktopApp.ownerRevision = '84fbc631-a932-40ac-ad82-e19d76315e52';
+          return json(response, 409, { error: 'desktopOwnerConflict' });
+        }
         appRequests.push({ ...desktopApp, id: 'legacy-registration', status: 'approved', userId: 2, account: 'member@example.com' });
         desktopApp = undefined;
         return json(response, 204);
@@ -1672,7 +1676,7 @@ async function main() {
     }
     if (!sequenceOnly) {
       desktopApp = {
-        name: 'Legacy Fixture', publisher: 'Fixture Studio', clientId: desktopClientId,
+        name: 'Legacy Fixture', publisher: 'Fixture Studio', clientId: desktopClientId, ownerRevision: firstOwnerRevision,
         scope: 'identity gacha.read gacha.upload gacha.delete', projectUrl: 'https://example.com/legacy', redirectUri: desktopCustomUri,
       };
       await checkDeveloperPlatform(browser, local, errors);

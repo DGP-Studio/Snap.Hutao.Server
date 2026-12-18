@@ -90,7 +90,8 @@ Task<bool> IsAccountRateLimitedAsync(string normalizedUserName, string scope);
 - 登录胡桃通行证后，从侧栏「开发者」提交许可申请。平台显示当前审核状态和拒绝原因。提交成功后通过 SMTP 通知 `App__Smtp__DiagnosticEmailAddress`，邮件链接指向 `https://homa.snapgenshin.cn/account/maintenance/developer-licenses/`。维护者登录后在队列审批，批准结果另行通知申请者。
 - 已持证开发者可申请桌面应用，同一账号最多同时保留五份待审申请。获批后可在平台查看 Client ID 和停用自己的应用。维护者在「桌面应用」审核申请、登记应用或停用应用。撤销开发者许可会关闭其待审申请，已批准应用继续运行。
 - 升级时备份数据库，暂停许可和桌面应用的写操作并移出旧实例。应用 `AddDeveloperPlatform` 后再让所有新实例接流量。历史待审记录进入新队列，旧表中同账号的重复待审记录仅保留最新一份待审，其余记录进入历史。
-- 维护者可为启用且无归属的应用[关联持证开发者](docs/desktop-authorization.md#关联已有应用与申请新增权限)。关联后，开发者可申请新增权限、查看接入指南、停用应用。操作会记入用户管理历史。无需新增数据库迁移。全部写入实例升级后再开放 `PUT /api/web/maintenance/desktop-applications/{clientId}/owner`，回滚前先关闭此入口并等待在途关联完成。回滚到仍支持开发者平台的上一版时，已关联应用继续归该开发者管理。
+- 维护者可为启用且无归属的应用[关联持证开发者](docs/desktop-authorization.md#关联已有应用与申请新增权限)。关联后，开发者可申请新增权限、查看接入指南、停用应用。操作会记入用户管理历史。
+- 先应用 `AddDesktopOwnerRevision` 迁移，升级全部写入实例及管理页后再开放 `PUT /api/web/maintenance/desktop-applications/{clientId}/owner`。该接口需要携带列表返回的归属修订号，旧版页面需刷新后重新确认。迁移中断后可重试，已生成的修订号会保留。回滚前关闭此入口并等待在途关联完成，切回旧版后才能降级迁移。降级会删除归属修订号，保留已关联应用及其所有者。重新升级后请刷新页面核对归属。
 - 旧匿名申请接口 `POST /Accession/ApplyOpenSourceLicense` 返回 HTTP 410 与开发者平台地址。旧邮件审批地址只跳转到维护者队列。入口应避免记录这些旧链接的查询参数。
 - 回滚前暂停许可、应用和开发者身份写入，等待在途请求完成并备份申请与登记数据。回滚 `AddDeveloperPlatform` 会移除新申请字段和桌面应用申请及所有权记录，已登记应用和授权沿用原 Client ID。入口应继续拦截旧匿名申请和旧邮件审批两个路由；回滚会恢复旧版控制器。需要恢复完整审批记录时，在重新升级并恢复备份后再开放写入。
 
