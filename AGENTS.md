@@ -163,8 +163,8 @@
 ## 网页 Discord OAuth
 
 - 配置、验收和回滚见 [Discord 网页登录与注册](README.md#discord-网页登录与注册)。`App:DiscordOAuth` 与机器人配置分开。回调 `/OAuth/Callback/Discord` 仅支持网页，校验 `iss=https://discord.com`。每次登录、注册和主动绑定均须获取有效邮箱及明确的 `verified=true`。仅持久化身份和用户名，不持久化 Discord OAuth 令牌。
-- `WebPortalSignIn` 和 `WebOAuthAccounts` 处理共用流程。保持 GitHub 旧挑战格式，Discord 独立使用 `discord.web.` 状态前缀、Cookie、Redis 键、限流和密码确认保护用途。每个提供方每 IP 每分钟允许发起 30 次。登录按提供方和 ID 查询，禁止同邮箱自动合并。主动绑定可使用不同的已验证邮箱，解绑须有通行证密码。保留原生桌面 GitHub 限制和第三方 `profile` 契约。
-- `AddWebDiscordSettings` 独立管理网页建号，默认关闭，建号在账户事务中对策略行持共享锁。隔离 MySQL、Redis 测试覆盖见 `WebPortalHttpTests.Discord.cs` 和 `RedisWebPortalTests`。`node portal.cjs --registration` 验证两种 SSO 的同邮箱确认与桌面授权衔接，完整套件另测个人中心和维护者开关。
+- `WebPortalSignIn` 和 `WebOAuthAccounts` 处理共用流程。保持 GitHub 旧挑战格式，Discord 独立使用 `discord.web.` 状态前缀、Cookie、Redis 键、限流和密码确认保护用途。每个提供方每 IP 每分钟允许发起 30 次。Discord 密码确认的 IP 和账号限流使用 `discord-link`，GitHub 密码确认和普通密码登录保留 `password`。每个范围每 IP 每分钟 30 次、每账号每 15 分钟 15 次。登录按提供方和 ID 查询，禁止同邮箱自动合并。主动绑定可使用不同的已验证邮箱，解绑须有通行证密码。保留原生桌面 GitHub 限制和第三方 `profile` 契约。
+- `AddWebDiscordSettings` 独立管理网页建号，默认关闭，建号在账户事务中对策略行持共享锁。MySQL 建表或删表后中断可重试原迁移，重新升级已有表时须保留开关和修订号。C# 接口迁移见 README 的「C# 调用方迁移」。隔离 MySQL、Redis 测试覆盖见 `WebPortalHttpTests.Discord.cs` 和 `RedisWebPortalTests`。`node portal.cjs --registration` 验证两种 SSO 的同邮箱确认与桌面授权衔接，完整套件另测个人中心和维护者开关。
 
 ## 桌面 GitHub OAuth 注册
 

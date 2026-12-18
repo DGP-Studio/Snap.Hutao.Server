@@ -14,6 +14,10 @@ internal sealed class MemoryWebPortalStore : IWebPortalStore
 
     public bool IpRateLimited { get; set; }
 
+    public string? LimitedIpScope { get; set; }
+
+    public string? LimitedAccountScope { get; set; }
+
     public int AccountAttempts { get; private set; }
 
     public Task<string> StoreAsync(AuthenticationTicket ticket)
@@ -36,13 +40,13 @@ internal sealed class MemoryWebPortalStore : IWebPortalStore
 
     public Task<bool> IsIpRateLimitedAsync(string ip, string scope)
     {
-        return Task.FromResult(IpRateLimited);
+        return Task.FromResult(IpRateLimited || scope == LimitedIpScope);
     }
 
-    public Task<bool> IsAccountRateLimitedAsync(string normalizedUserName)
+    public Task<bool> IsAccountRateLimitedAsync(string normalizedUserName, string scope)
     {
         AccountAttempts++;
-        return Task.FromResult(false);
+        return Task.FromResult(scope == LimitedAccountScope);
     }
 
     public Task StoreOAuthChallengeAsync(string state, string browserSecret, WebOAuthChallenge challenge)

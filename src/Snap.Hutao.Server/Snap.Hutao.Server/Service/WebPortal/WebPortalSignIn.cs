@@ -19,6 +19,7 @@ public sealed class WebPortalSignIn
     internal const string GithubLinkState = "password-link-v2";
     internal const string DiscordLinkState = "discord.password-link-v2";
 
+    private const string PasswordScope = "password";
     private const string ProfilePath = "/account/profile/";
 
     private static readonly PasswordHasher<HutaoUser> DummyHasher = new();
@@ -52,7 +53,7 @@ public sealed class WebPortalSignIn
     public async Task<int> SignInWithPasswordAsync(HttpContext context, string userName, string password, string? token, bool maintainerOnly)
     {
         string name = userName.Trim();
-        if (await store.IsIpRateLimitedAsync(GetClientIp(context), "password").ConfigureAwait(false))
+        if (await store.IsIpRateLimitedAsync(GetClientIp(context), PasswordScope).ConfigureAwait(false))
         {
             return StatusCodes.Status429TooManyRequests;
         }
@@ -62,7 +63,7 @@ public sealed class WebPortalSignIn
             return StatusCodes.Status400BadRequest;
         }
 
-        if (await store.IsAccountRateLimitedAsync(users.NormalizeName(name) ?? string.Empty).ConfigureAwait(false))
+        if (await store.IsAccountRateLimitedAsync(users.NormalizeName(name) ?? string.Empty, PasswordScope).ConfigureAwait(false))
         {
             return StatusCodes.Status429TooManyRequests;
         }
@@ -184,8 +185,10 @@ public sealed class WebPortalSignIn
             return (null, 410, "oauthExpired");
         }
 
-        if (await store.IsIpRateLimitedAsync(GetClientIp(context), "password").ConfigureAwait(false)
-            || await store.IsAccountRateLimitedAsync(users.NormalizeName(link.Email)).ConfigureAwait(false))
+        // Keep GitHub on the existing password counters, including attempts made before an upgrade.
+        string scope = provider.IsDiscord ? "discord-link" : PasswordScope;
+        if (await store.IsIpRateLimitedAsync(GetClientIp(context), scope).ConfigureAwait(false)
+            || await store.IsAccountRateLimitedAsync(users.NormalizeName(link.Email), scope).ConfigureAwait(false))
         {
             return (null, 429, "rateLimited");
         }

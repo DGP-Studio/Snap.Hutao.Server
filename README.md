@@ -45,6 +45,32 @@
 - 已有同邮箱通行证时，`/discord-link/` 通过 `GET /api/web/auth/discord/link` 读取待确认邮箱、Discord 用户名和请求标识。十分钟内在同一浏览器向同一接口 POST `RequestId`、`Password` 及启用时的 `web_login` 验证令牌。无密码或已有其他 Discord 绑定时，须先使用已有登录方式或找回密码，进入个人中心管理绑定。
 - 个人中心使用 `POST /api/web/auth/discord/bind` 和 `DELETE /api/web/account/profile/discord/{bindingId}`。主动绑定要求同一网页会话，允许邮箱不同，保留通行证原邮箱及验证状态。每个通行证可同时绑定一个 Discord 和一个 GitHub。解绑任一身份前须已设置密码。原生桌面接口和授权给第三方的 `profile` 数据范围不变。
 - 回滚前关闭新建账号，停止发起 Discord 登录和绑定。让新版继续处理回调及同邮箱确认，等最后一份挑战及其后续确认过期（各十分钟）或处理完毕。提前告知只使用 Discord 的用户设置密码或通过当前通行证邮箱找回密码。保留绑定数据，降级迁移只会删除 Discord 开关覆盖值，先备份此值。重新升级后核对开关再恢复入口。
+- 如 MySQL 已执行建表或删表，但 `AddWebDiscordSettings` 的迁移历史尚未更新，重新执行原升级或降级命令即可。升级只补建缺失的表和初始行，保留已保存的开关及修订号。降级允许表已经删除。
+
+### C# 调用方迁移（Breaking Change）
+
+直接引用服务端程序集或自行实现 `IWebPortalStore` 的项目需要更新源码并重新编译。现有 GitHub HTTP 路由、请求字段及 Redis 中的在途授权挑战保持兼容。
+
+| 原有 C# 类型或成员 | 迁移方式 |
+| --- | --- |
+| `WebGithubPasswordLink`、`WebGithubChallenge` | 改用 `WebOAuthPasswordLink`、`WebOAuthChallenge`。挑战的 `PasswordLink` 类型随之改变。 |
+| `WebGithubLogin`、`WebGithubLinkConfirmation`、`WebGithubSettingsUpdate` | 分别改用 `WebOAuthLogin`、`WebOAuthLinkConfirmation`、`WebOAuthSettingsUpdate`。 |
+| `GithubService.AuthenticateWebAsync(string code, string verifier, string? expectedNodeId)` | 返回类型改为 `Task<(HutaoUser? User, WebOAuthPasswordLink? Link, string? Error, string? RequestEmailFor)>`。 |
+| `GithubService.CompletePasswordLinkAsync` | 绑定提交已移入内部服务 `WebOAuthAccounts`。外部调用方应通过 `POST /api/web/auth/github/link` 完成密码确认。 |
+| `WebPortalSignIn.IsWebState` | 改用 `IsGithubWebState(string? state)` 判断 GitHub 网页挑战。 |
+| `WebPortalSignIn.StartGithubAsync`、`StartGithubBindingAsync`、`CompleteGithubAsync` | 分别改用 `StartOAuthAsync`、`StartBindingAsync`、`CompleteOAuthAsync`，在 `HttpContext` 后新增 `OAuthProviderKind kind` 参数，原 GitHub 调用传 `OAuthProviderKind.Github`。 |
+
+自定义存储应将 `StoreGithubChallengeAsync`、`ReadGithubChallengeAsync`、`ConsumeGithubChallengeAsync` 改为以下 OAuth 方法，并更新两项限流方法。保留按浏览器关联和原子单次消费的语义。
+
+```csharp
+Task StoreOAuthChallengeAsync(string state, string browserSecret, WebOAuthChallenge challenge);
+Task<WebOAuthChallenge?> ReadOAuthChallengeAsync(string state, string browserSecret);
+Task<WebOAuthChallenge?> ConsumeOAuthChallengeAsync(string state, string browserSecret);
+Task<bool> IsIpRateLimitedAsync(string ip, string scope);
+Task<bool> IsAccountRateLimitedAsync(string normalizedUserName, string scope);
+```
+
+原 IP 限流参数 `github=true` 对应 `github`，`false` 对应 `password`。Discord 授权发起使用 `discord`。普通密码登录与 GitHub 密码确认沿用 `password`，Discord 密码确认的 IP 与账号计数均使用独立的 `discord-link`。每个范围内每 IP 每分钟最多 30 次，密码检查每账号每 15 分钟最多 15 次。
 
 ## 个人中心与找回密码
 

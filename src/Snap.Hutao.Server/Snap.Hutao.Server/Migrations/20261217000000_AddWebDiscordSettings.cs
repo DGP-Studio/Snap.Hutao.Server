@@ -12,20 +12,23 @@ public partial class AddWebDiscordSettings : Migration
 {
     protected override void Up(MigrationBuilder migrationBuilder)
     {
-        migrationBuilder.CreateTable(
-            name: "web_discord_settings",
-            columns: table => new
-            {
-                Id = table.Column<int>(type: "int", nullable: false),
-                Revision = table.Column<Guid>(type: "char(36)", nullable: false),
-                Enabled = table.Column<bool>(type: "tinyint(1)", nullable: true),
-            },
-            constraints: table => table.PrimaryKey("PK_web_discord_settings", x => x.Id));
-        migrationBuilder.InsertData("web_discord_settings", new[] { "Id", "Revision" }, new object[] { 1, Guid.Empty });
+        // MySQL can commit DDL before EF writes the migration history.
+        migrationBuilder.Sql("""
+            CREATE TABLE IF NOT EXISTS `web_discord_settings` (
+                `Id` int NOT NULL PRIMARY KEY,
+                `Revision` char(36) NOT NULL,
+                `Enabled` tinyint(1) NULL
+            ) CHARACTER SET utf8mb4;
+            """, suppressTransaction: true);
+        migrationBuilder.Sql("""
+            INSERT INTO `web_discord_settings` (`Id`, `Revision`)
+            VALUES (1, '00000000-0000-0000-0000-000000000000')
+            ON DUPLICATE KEY UPDATE `Id` = `Id`;
+            """);
     }
 
     protected override void Down(MigrationBuilder migrationBuilder)
     {
-        migrationBuilder.DropTable("web_discord_settings");
+        migrationBuilder.Sql("DROP TABLE IF EXISTS `web_discord_settings`;", suppressTransaction: true);
     }
 }

@@ -1216,6 +1216,9 @@ public sealed partial class WebPortalHttpTests
         using HttpResponseMessage noCsrf = await browser.SendAsync(HttpMethod.Post, linkPath, confirmation);
         Assert.Equal(HttpStatusCode.BadRequest, noCsrf.StatusCode);
         environment.Handler.Payload = LoginCaptcha;
+        var limits = Assert.IsType<MemoryWebPortalStore>(app.Services.GetRequiredService<IWebPortalStore>());
+        limits.LimitedIpScope = "discord-link";
+        limits.LimitedAccountScope = "discord-link";
         using HttpResponseMessage wrong = await browser.WriteAsync(HttpMethod.Post, linkPath, new { RequestId = requestId, Password = "wrong", TurnstileToken });
         Assert.Equal(HttpStatusCode.Unauthorized, wrong.StatusCode);
         Assert.False(await environment.Context.OAuthBindIdentities.AnyAsync(binding => binding.ProviderId == github.NodeId));

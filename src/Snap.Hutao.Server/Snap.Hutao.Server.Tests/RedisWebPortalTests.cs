@@ -50,6 +50,32 @@ public sealed class RedisWebPortalTests
         await AssertProtectedLinkAsync(first, second, WebPortalSignIn.DiscordLinkState, "discord");
     }
 
+    [ExportIntegrationFact("HUTAO_EXPORT_TEST_REDIS")]
+    public async Task DiscordPasswordConfirmationHasIndependentIpAndAccountLimits()
+    {
+        AppOptions options = new() { RedisAddress = Environment.GetEnvironmentVariable("HUTAO_EXPORT_TEST_REDIS")! };
+        using RedisWebPortalStore store = new(options, new EphemeralDataProtectionProvider());
+        string source = Guid.NewGuid().ToString("N");
+        foreach (string scope in new[] { "password", "discord-link" })
+        {
+            for (int i = 0; i < 30; i++)
+            {
+                Assert.False(await store.IsIpRateLimitedAsync(source, scope));
+            }
+
+            Assert.True(await store.IsIpRateLimitedAsync(source, scope));
+            for (int i = 0; i < 15; i++)
+            {
+                Assert.False(await store.IsAccountRateLimitedAsync(source, scope));
+            }
+
+            Assert.True(await store.IsAccountRateLimitedAsync(source, scope));
+        }
+
+        Assert.False(await store.IsIpRateLimitedAsync(source, "discord"));
+        Assert.False(await store.IsIpRateLimitedAsync(source, "github"));
+    }
+
     private static async Task AssertProtectedLinkAsync(RedisWebPortalStore first, RedisWebPortalStore second, string state, string provider)
     {
         string browser = Guid.NewGuid().ToString("N");

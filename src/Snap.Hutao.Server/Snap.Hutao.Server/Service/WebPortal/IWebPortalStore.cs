@@ -15,7 +15,7 @@ public interface IWebPortalStore
 
     Task<bool> IsIpRateLimitedAsync(string ip, string scope);
 
-    Task<bool> IsAccountRateLimitedAsync(string normalizedUserName);
+    Task<bool> IsAccountRateLimitedAsync(string normalizedUserName, string scope);
 
     Task StoreOAuthChallengeAsync(string state, string browserSecret, WebOAuthChallenge challenge);
 

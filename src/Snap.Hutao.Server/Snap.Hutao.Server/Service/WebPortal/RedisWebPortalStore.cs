@@ -62,9 +62,9 @@ public sealed class RedisWebPortalStore : IWebPortalStore, IDisposable
         return await CountAsync(scope + ":ip:" + Hash(ip), 60).ConfigureAwait(false) > 30;
     }
 
-    public async Task<bool> IsAccountRateLimitedAsync(string normalizedUserName)
+    public async Task<bool> IsAccountRateLimitedAsync(string normalizedUserName, string scope)
     {
-        return await CountAsync("password:account:" + Hash(normalizedUserName), 900).ConfigureAwait(false) > 15;
+        return await CountAsync(scope + ":account:" + Hash(normalizedUserName), 900).ConfigureAwait(false) > 15;
     }
 
     public async Task StoreOAuthChallengeAsync(string state, string browserSecret, WebOAuthChallenge challenge)
