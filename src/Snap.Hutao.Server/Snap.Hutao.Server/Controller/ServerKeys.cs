@@ -5,6 +5,11 @@ namespace Snap.Hutao.Server.Controller;
 
 public static class ServerKeys
 {
+    public const string ServerAbyssBackupInvalid = "ServerAbyssBackupInvalid";
+    public const string ServerAbyssBackupMissing = "ServerAbyssBackupMissing";
+    public const string ServerAbyssBackupConflict = "ServerAbyssBackupConflict";
+    public const string ServerAbyssBackupSlotLimit = "ServerAbyssBackupSlotLimit";
+    public const string ServerAbyssBackupUnavailable = "ServerAbyssBackupUnavailable";
     public const string ServerCdnServiceInsufficientTime = "ServerCdnServiceInsufficientTime";
     public const string ServerGachaLogServiceDeleteEntrySucceed = "ServerGachaLogServiceDeleteEntrySucceed";
     public const string ServerGachaLogServiceInsufficientRecordSlot = "ServerGachaLogServiceInsufficientRecordSlot";

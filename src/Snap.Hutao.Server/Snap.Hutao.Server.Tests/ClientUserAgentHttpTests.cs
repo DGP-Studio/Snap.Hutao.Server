@@ -37,7 +37,7 @@ using Xunit;
 
 namespace Snap.Hutao.Server.Tests;
 
-public sealed class ClientUserAgentHttpTests
+public sealed partial class ClientUserAgentHttpTests
 {
     private const string Maintainer = "maintainer@example.com";
     private const string Password = "FixturePassword1!";
@@ -500,12 +500,21 @@ public sealed class ClientUserAgentHttpTests
         services.AddSingleton(new TurnstileService(new HttpClient(environment.Handler, disposeHandler: false), environment.Settings));
         services.AddMemoryCache();
         services.AddScoped<GachaLogService>();
+        services.AddScoped<Service.AbyssBackup.AbyssBackupService>();
+        services.AddScoped<ValidateGachaLogPermission>();
+        services.AddSwaggerGen(options =>
+        {
+            Program.ConfigureAbyssBackupSwagger(options);
+            options.EnableAnnotations();
+        });
         services.AddSingleton<IAuthorizationMiddlewareResultHandler, ResponseAuthorizationMiddlewareResultHandler>();
         services.AddControllers(options => options.SuppressImplicitRequiredAttributeForNonNullableReferenceTypes = true)
             .AddApplicationPart(typeof(ClientUserAgentAdminController).Assembly)
             .AddJsonOptions(options => options.JsonSerializerOptions.PropertyNamingPolicy = null);
 
         WebApplication app = builder.Build();
+        Program.UsePrivateResponseHeaders(app);
+        app.UseSwagger();
         app.UseCors();
         app.UseRateLimiter();
         app.UseAuthentication();

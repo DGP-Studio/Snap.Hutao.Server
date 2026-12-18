@@ -5,6 +5,10 @@
     <LangVersion>14.0</LangVersion>
   </PropertyGroup>
   <ItemGroup Condition="Exists('$(HutaoClientSourceRoot)/Service/UIGF/UIGFService.cs')">
+    <Compile Include="$(HutaoClientSourceRoot)/Web/Hoyolab/Takumi/GameRecord/SpiralAbyss/*.cs;$(HutaoClientSourceRoot)/Web/Hoyolab/Takumi/GameRecord/HardChallenge/*.cs;$(HutaoClientSourceRoot)/Web/Hoyolab/Takumi/GameRecord/RoleCombat/RoleCombat*.cs"
+             Exclude="$(HutaoClientSourceRoot)/Web/Hoyolab/Takumi/GameRecord/RoleCombat/RoleCombat.cs;$(HutaoClientSourceRoot)/Web/Hoyolab/Takumi/GameRecord/HardChallenge/HardChallenge.cs"
+             Link="Client/Battle/%(Filename)%(Extension)" />
+    <Compile Include="$(HutaoClientSourceRoot)/Web/Hoyolab/Takumi/GameRecord/DateTime.cs;$(HutaoClientSourceRoot)/Web/Hoyolab/Takumi/GameRecord/ScheduleType.cs;$(HutaoClientSourceRoot)/Model/Intrinsic/ElementName.cs;$(HutaoClientSourceRoot)/Model/Intrinsic/QualityType.cs;$(HutaoClientSourceRoot)/Model/Intrinsic/RoleCombatDifficultyLevel.cs;$(HutaoClientSourceRoot)/Model/Intrinsic/HardChallengeDifficultyLevel.cs" Link="Client/Battle/%(Filename)%(Extension)" />
     <Compile Include="$(HutaoClientSourceRoot)/Model/InterChange/GachaLog/UIGF*.cs" Link="Client/Model/%(Filename)%(Extension)" />
     <Compile Include="$(HutaoClientSourceRoot)/Model/InterChange/GachaLog/Hk4eItem.cs;$(HutaoClientSourceRoot)/Model/Entity/GachaItem.cs;$(HutaoClientSourceRoot)/Model/Entity/GachaArchive.cs;$(HutaoClientSourceRoot)/Web/Hoyolab/Hk4e/Event/GachaInfo/GachaType.cs" Link="Client/Model/%(Filename)%(Extension)" />
     <Compile Include="$(HutaoClientSourceRoot)/Core/Text/Json/JsonOptions.cs;$(HutaoClientSourceRoot)/Core/Text/Json/JsonTypeInfoResolvers.cs;$(HutaoClientSourceRoot)/Core/Text/Json/Annotation/JsonEnumHandling*.cs;$(HutaoClientSourceRoot)/Core/Text/Json/Converter/SimpleDateTimeConverter.cs;$(HutaoClientSourceRoot)/Core/Text/Json/Converter/UnsafeEnumConverter.cs;$(HutaoClientSourceRoot)/Core/Text/Json/Converter/InternStringConverter.cs" Link="Client/Json/%(Filename)%(Extension)" />

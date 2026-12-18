@@ -6,6 +6,10 @@
 - 应用需要 .NET 11；Dockerfile 使用 .NET 11 SDK 和 ASP.NET 运行时。
 - MySQL 使用 Microting.EntityFrameworkCore.MySql 11。该提供程序的迁移锁名称包含数据库名；MySQL 数据库名超过 45 个字符时，自动迁移可能因锁名称超过 64 个字符而失败。升级前请检查数据库名并备份数据库。
 
+## 深渊记录云备份
+
+原生桌面客户端可通过 `/AbyssBackup` 私下备份深境螺旋、幻想真境剧诗和幽境危战。三个玩法共用 5 个 UID 名额，独立于祈愿备份。上传和删除沿用祈愿云权益或持证开发者资格，到期仍可下载。上线前应用 `AddAbyssBackups` 迁移。接口示例、并发处理、数据字典、测试和回滚见[桌面接入文档](docs/abyss-backup.md)。
+
 ## 胡桃云网站部署
 
 - 在 `src/Snap.Hutao.Server` 执行 `docker compose up -d --build`。Docker 编译 Next.js 静态产物，现有 ASP.NET 容器同源提供网站、API 和 Swagger。

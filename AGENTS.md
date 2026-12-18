@@ -87,6 +87,12 @@
 - 原 Client ID 的扩权申请在登记申请表用 `TargetClientId` 标识，`ApplicationId` 仅用于原登记与所有权关联。停用应用与关闭其待审扩权申请在同一事务内完成。OAuth 删除保留共享统计排除标记。OAuth 文件导出限制为每次 25,000 条、每实例并发两份，超限可分页读取。批准只增加应用可申请的权限，用户须重新授权。混合版本期间不要开放扩权审批。保留扩权申请回滚时，开发者与维护者的停用入口均须留在能关闭待审申请的实例上，否则暂返 503。若还要降级扩权迁移，先暂停这两个入口并等在途停用请求结束，降级成功后再切到旧版恢复。恢复步骤见接入文档。
 - 授权范围为 `identity`、`profile`、`gacha.read`、`gacha.upload` 和 `gacha.delete`。`profile` 只返回邮箱、邮箱验证状态与 GitHub 登录名，不返回密码状态或绑定标识。含 `profile` 的授权请求使用 `v3_` 前缀，用户和维护者批准时均须提交实际渲染的 `DisplayedScope`。旧管理页会原样回传 `ReviewedScope`，不能用它证明已展示资料权限。含 `profile` 的新应用登记以 `PendingProfileRegistration` 入库，网页仍显示 `pending`，计入待审上限且撤销开发者身份时一并关闭。此权限的授权码和刷新令牌使用独立哈希前缀，防止旧实例消费。回滚前按接入文档处理待审申请、待确认授权和令牌入口。OAuth 导出复用 UIGF 服务，上传资格查询使用上传权限；删除需要独立删除权限及有效权益，按当前通行证和单个 UID 清理两种来源，继续校验归属和上传权益。第三方上传使用 `desktop_gacha_items`，按通行证、UID 与记录 ID 隔离。同一通行证的备份读取合并来源并优先选择旧客户端记录。共享统计和旧客户端上传游标独立于第三方备份。修改协议时同步 [接入文档](docs/desktop-authorization.md) 和 `samples/DesktopAuthorization`。设置隔离 MySQL 与 Redis 运行 `DesktopAuthorizationLimitsAccessAndRevokesCredentialsImmediately`，构建静态站点后可用 `node portal.cjs --desktop-auth` 验证浏览器交互。
 
+## 三种深渊玩法的私人备份
+
+- 原生 Bearer 接口 `/AbyssBackup` 与公共统计、旧上传奖励、祈愿备份名额及第三方授权独立。详见[接入文档与数据字典](docs/abyss-backup.md)。读写按通行证 ID 隔离，写事务先锁账号再检查权益、5 个 UID 名额及对应范围的版本。只删除整个 UID 才释放名额。
+- `abyss_battle_avatars` 按战斗和位置保存成员。剧诗的卡片、等级效果定义只在本期复用。已知字段映射到关系列，扩展表仅容纳未知字段。改动映射时同步摘要、恢复、文档和三种玩法的测试。保留旧时间格式兼容性、剧诗重复幕号和两套统计、幽境单人与联机模式。
+- 运行 `AbyssBackupTests`、`ClientUserAgentHttpTests` 和隔离 MySQL 迁移测试。可选本机只读源库验证见 `AbyssArchiveCompatibilityTests`。不得提交个人数据库、真实样本、连接配置或包含战绩正文的日志。
+
 ## 云端祈愿记录网页查看与导出
 
 - 账号区「祈愿记录」沿用 `/account/gacha-export/` 和现有网页导出开关。前端按 UID 读取同源 `GET /api/web/account/gacha-records/{uid}`。接口使用会话账号校验归属，按记录 ID 降序每页最多 1,000 条，ID 和 `NextBeforeId` 使用十进制字符串。网页完成整份档案读取后再计算统计，切换档案时取消在途读取。到期账号可查看仍存档案。
