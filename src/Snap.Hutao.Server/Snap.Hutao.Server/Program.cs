@@ -18,6 +18,7 @@ using Snap.Hutao.Server.Model.Entity.Passport;
 using Snap.Hutao.Server.Model.Response;
 using Snap.Hutao.Server.Option;
 using Snap.Hutao.Server.Service;
+using Snap.Hutao.Server.Service.AbyssBackup;
 using Snap.Hutao.Server.Service.Afdian;
 using Snap.Hutao.Server.Service.Announcement;
 using Snap.Hutao.Server.Service.Authorization;
@@ -114,6 +115,7 @@ public static class Program
             })
             .AddQuartzHostedService(options => options.WaitForJobsToComplete = true)
             .AddResponseCompression()
+            .AddScoped<AbyssBackupService>()
             .AddScoped<AccessionService>()
             .AddScoped<AnnouncementService>()
             .AddScoped<DistributionService>()
@@ -144,6 +146,7 @@ public static class Program
             .AddSwaggerGen(options =>
             {
                 options.SwaggerDoc("SpiralAbyss", new() { Version = "1.0", Title = "深渊统计", Description = "深渊统计数据" });
+                ConfigureAbyssBackupSwagger(options);
                 options.SwaggerDoc("RoleCombat", new() { Version = "1.0", Title = "剧演统计", Description = "幻想真境剧诗" });
                 options.SwaggerDoc("Passport", new() { Version = "1.0", Title = "胡桃通行证", Description = "胡桃通行证" });
                 options.SwaggerDoc("DesktopAuthorization", new() { Version = "1.0", Title = "第三方桌面授权", Description = "网页登录、令牌续期和已授权的祈愿接口" });
@@ -289,25 +292,7 @@ public static class Program
         // ExceptionHandler
         app.UseExceptionHandler();
 
-        // Also cover validation/body-limit errors before controller action filters execute.
-        app.Use(async (context, next) =>
-        {
-            PathString path = context.Request.Path;
-            if (path.StartsWithSegments("/GachaLog/WebExport", StringComparison.OrdinalIgnoreCase)
-                || path.StartsWithSegments("/GachaLog/Entries", StringComparison.OrdinalIgnoreCase)
-                || path.StartsWithSegments("/GachaLog/Retrieve", StringComparison.OrdinalIgnoreCase)
-                || path.StartsWithSegments(ClientUserAgentAdminAuthentication.ApiPath, StringComparison.OrdinalIgnoreCase))
-            {
-                context.Response.OnStarting(() =>
-                {
-                    context.Response.Headers.CacheControl = "no-store";
-                    context.Response.Headers.Pragma = "no-cache";
-                    return Task.CompletedTask;
-                });
-            }
-
-            await next(context).ConfigureAwait(false);
-        });
+        UsePrivateResponseHeaders(app);
 
         // HSTS
         // HttpsRedirection
@@ -354,6 +339,7 @@ public static class Program
             option.InjectStylesheet("/css/style.css");
 
             option.SwaggerEndpoint("/swagger/SpiralAbyss/swagger.json", "深渊统计");
+            option.SwaggerEndpoint("/swagger/AbyssBackup/swagger.json", "深渊记录云备份");
             option.SwaggerEndpoint("/swagger/RoleCombat/swagger.json", "剧演统计");
             option.SwaggerEndpoint("/swagger/Passport/swagger.json", "胡桃通行证");
             option.SwaggerEndpoint("/swagger/DesktopAuthorization/swagger.json", "第三方桌面授权");
@@ -371,6 +357,39 @@ public static class Program
         // Endpoint
         app.MapControllers();
         app.Run();
+    }
+
+    internal static void ConfigureAbyssBackupSwagger(Swashbuckle.AspNetCore.SwaggerGen.SwaggerGenOptions options)
+    {
+        const string Group = "AbyssBackup";
+        options.SwaggerDoc(Group, new() { Version = "1.0", Title = "深渊记录云备份", Description = "个人深境螺旋、幻想真境剧诗和幽境危战档案" });
+
+        // Keep legacy ungrouped actions in their existing documents only.
+        options.DocInclusionPredicate(static (document, api) => api.GroupName == document || (api.GroupName is null && document != Group));
+    }
+
+    internal static void UsePrivateResponseHeaders(WebApplication app)
+    {
+        // Also cover validation/body-limit errors before controller action filters execute.
+        app.Use(async (context, next) =>
+        {
+            PathString path = context.Request.Path;
+            if (path.StartsWithSegments("/GachaLog/WebExport", StringComparison.OrdinalIgnoreCase)
+                || path.StartsWithSegments("/AbyssBackup", StringComparison.OrdinalIgnoreCase)
+                || path.StartsWithSegments("/GachaLog/Entries", StringComparison.OrdinalIgnoreCase)
+                || path.StartsWithSegments("/GachaLog/Retrieve", StringComparison.OrdinalIgnoreCase)
+                || path.StartsWithSegments(ClientUserAgentAdminAuthentication.ApiPath, StringComparison.OrdinalIgnoreCase))
+            {
+                context.Response.OnStarting(() =>
+                {
+                    context.Response.Headers.CacheControl = "no-store";
+                    context.Response.Headers.Pragma = "no-cache";
+                    return Task.CompletedTask;
+                });
+            }
+
+            await next(context).ConfigureAwait(false);
+        });
     }
 
     /// <summary>

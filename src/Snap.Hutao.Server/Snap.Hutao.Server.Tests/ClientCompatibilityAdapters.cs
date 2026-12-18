@@ -13,7 +13,7 @@ internal sealed class ExtendedEnumAttribute : Attribute;
 internal sealed class LocalizationKeyAttribute(string key) : Attribute { public string Key { get; } = key; }
 internal sealed class ServiceAttribute(ServiceLifetime lifetime, Type type) : Attribute { public ServiceLifetime Lifetime { get; } = lifetime; public Type Type { get; } = type; }
 internal interface ITaskContext { ValueTask SwitchToBackgroundAsync(); }
-internal static class SH
+internal static partial class SH
 {
     public const string WebGachaConfigTypeNoviceWish = "novice";
     public const string WebGachaConfigTypePermanentWish = "standard";

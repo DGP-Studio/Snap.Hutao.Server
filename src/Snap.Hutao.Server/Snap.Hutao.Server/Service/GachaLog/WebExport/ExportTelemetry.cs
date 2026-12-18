@@ -43,6 +43,7 @@ public static class ExportTelemetry
 
         string url = Uri.UnescapeDataString(request.Url ?? string.Empty);
         return url.Contains("/GachaLog/WebExport", StringComparison.OrdinalIgnoreCase)
+            || url.Contains("/AbyssBackup", StringComparison.OrdinalIgnoreCase)
             || url.Contains("/GachaLog/Entries", StringComparison.OrdinalIgnoreCase)
             || url.Contains("/GachaLog/Retrieve", StringComparison.OrdinalIgnoreCase)
             || url.Contains("/Accession/", StringComparison.OrdinalIgnoreCase)

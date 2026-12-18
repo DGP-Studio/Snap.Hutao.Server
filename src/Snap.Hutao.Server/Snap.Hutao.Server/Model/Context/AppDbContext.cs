@@ -117,11 +117,11 @@ public sealed class AppDbContext : IdentityDbContext<HutaoUser, IdentityRole<int
     public DbSet<DesktopToken> DesktopTokens { get; set; } = default!;
     #endregion
 
-    internal Task LockAccountAsync(int userId)
+    internal Task LockAccountAsync(int userId, CancellationToken cancellationToken = default)
     {
         // With a transaction open, serialize state changes for the same account.
         return Users.Where(user => user.Id == userId)
-            .ExecuteUpdateAsync(setters => setters.SetProperty(user => user.SecurityStamp, user => user.SecurityStamp));
+            .ExecuteUpdateAsync(setters => setters.SetProperty(user => user.SecurityStamp, user => user.SecurityStamp), cancellationToken);
     }
 
     internal async Task<bool> ReloadAccountForUpdateAsync(HutaoUser user)
@@ -148,6 +148,7 @@ public sealed class AppDbContext : IdentityDbContext<HutaoUser, IdentityRole<int
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
         base.OnModelCreating(modelBuilder);
+        AbyssBackupModel.Configure(modelBuilder);
         modelBuilder.ApplyConfiguration(new EntityFloorConfiguration());
         if (Database.IsMySql())
         {

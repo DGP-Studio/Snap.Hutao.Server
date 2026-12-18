@@ -4,7 +4,7 @@
 namespace Snap.Hutao.Server.Model.Response;
 
 // |5| X | Y |  ZZZ  |
-// |5|1-5|1-8|000-999|
+// |5|1-5|1-9|000-999|
 // -----------------------------
 // X: 1 - Invalid Request
 //    2 - Request Frequency
@@ -19,6 +19,7 @@ namespace Snap.Hutao.Server.Model.Response;
 //    6 - Hosting
 //    7 - CDN
 //    8 - Redeem
+//    9 - Abyss Backup
 [SuppressMessage("", "SA1025")]
 public enum ReturnCode
 {
@@ -51,11 +52,15 @@ public enum ReturnCode
     RedeemCodeExpired = 518004,
     RedeemCodeNotEnough = 518005,
     RedeemCodeNoSuchUser = 518006,
+    InvalidAbyssBackup = 519001,
+    AbyssBackupMissing = 519002,
+    AbyssBackupConflict = 519003,
 
     RequestTooFrequently = 521001,
     VerifyCodeTooFrequently = 524001,
 
     TooManyGachaLogUids = 533001,
+    TooManyAbyssUids = 539001,
 
     PreviousRequestNotCompleted = 541001,
     ComputingStatistics = 542001,
@@ -70,4 +75,5 @@ public enum ReturnCode
     CdnExtendDbException = 557001,
     CdnDispatcherException = 557002,
     RedeemCodeDbException = 558001,
+    AbyssBackupUnavailable = 559001,
 }
