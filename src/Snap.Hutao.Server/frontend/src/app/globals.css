@@ -97,7 +97,7 @@
 .header-inner { min-height: 72px; }
 .brand, .header-tools, .desktop-docs { display: inline-flex; align-items: center; gap: 10px; }
 .brand { font-size: 1.12rem; font-weight: 720; white-space: nowrap; }
-.brand img { border-radius: 8px; flex-shrink: 0; }
+.brand img { flex-shrink: 0; }
 .header-tools { gap: 8px; }
 .desktop-docs, .footer-inner nav a { color: var(--muted-foreground); font-size: .88rem; }
 .desktop-docs { min-height: 44px; margin-right: 12px; }
@@ -108,7 +108,7 @@
 .footer-inner nav a { display: flex; align-items: center; min-height: 44px; }
 .skip-link { position: fixed; z-index: 80; left: 1rem; top: 1rem; padding: .7rem 1rem; border-radius: var(--radius); background: var(--card); }
 .skip-link:not(:focus) { transform: translateY(-200%); }
-.language-toggle { gap: 8px; white-space: nowrap; }
+.language-toggle { min-width: 44px; gap: 8px; white-space: nowrap; }
 
 /* Reveal the new color theme from the theme button that initiated the change. */
 ::view-transition-old(root), ::view-transition-new(root) { animation: none !important; mix-blend-mode: normal; }
@@ -535,6 +535,8 @@ body:has(> .account-viewport) { min-height: 0; overflow: hidden; }
   .site-width { width: min(100% - 36px, 1184px); }
   .hero { grid-template-columns: minmax(0, 1fr) minmax(295px, .82fr); min-height: 590px; padding: 32px; gap: 27px; }
   .hero-tools { grid-template-columns: minmax(0, 1fr); }
+  .brand { gap: 8px; font-size: 1rem; }
+  .brand img { width: 48px; height: auto; }
   .account-viewport { --account-sidebar-width: 200px; }
 }
 @media (max-width: 800px) and (min-width: 691px) {
@@ -542,7 +544,7 @@ body:has(> .account-viewport) { min-height: 0; overflow: hidden; }
 }
 @media (max-width: 690px) {
   .desktop-docs { display: none; }
-  .header-inner { min-height: 62px; }
+  .header-inner { min-height: 64px; }
   .landing { width: calc(100% - 24px); min-height: auto; padding-block: 20px 30px; }
   .hero { grid-template-columns: minmax(0, 1fr); min-height: 0; padding: 28px 14px 16px; gap: 28px; border-radius: 20px; }
   /* Give the 300px verification widget a little more space on narrow phones. */
@@ -559,7 +561,7 @@ body:has(> .account-viewport) { min-height: 0; overflow: hidden; }
   .footer-inner nav { gap: 2px 14px; }
   .toast-viewport { top: calc(env(safe-area-inset-top) + 10px); right: auto; left: 10px; width: calc(100vw - 20px); }
   .account-viewport { --account-gutter: 14px; }
-  .account-viewport .header-inner { display: flex; gap: 4px; padding-inline: var(--account-gutter); }
+  .account-viewport .header-inner { display: flex; gap: 8px; padding-inline: var(--account-gutter); }
   .account-viewport .brand { padding-inline: 0; border: 0; }
   .account-viewport .header-tools { gap: 4px; padding-inline: 0; }
   .account-viewport .account-menu-trigger { display: inline-flex; }
@@ -569,7 +571,11 @@ body:has(> .account-viewport) { min-height: 0; overflow: hidden; }
   .account-workspace-content { flex: 1 0 auto; overflow: visible; }
   .overview-links { grid-template-columns: minmax(0, 1fr); }
 }
-@media (max-width: 360px) {
-  .account-viewport .language-toggle span { display: none; }
+@media (max-width: 380px) {
+  .language-toggle span { display: none; }
+}
+@media (max-width: 340px) {
+  .brand img { width: 44px; }
+  .account-viewport .header-tools { gap: 0; }
 }
 @media (prefers-reduced-motion: reduce) { .toast { animation: none; } }

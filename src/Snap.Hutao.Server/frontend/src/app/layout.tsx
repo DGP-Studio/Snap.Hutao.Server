@@ -7,7 +7,7 @@ import './globals.css';
 export const metadata: Metadata = {
   title: { default: '胡桃云', template: '%s · 胡桃云' },
   description: '使用胡桃通行证管理云端祈愿记录、兑换码和开发者许可。',
-  icons: { icon: '/favicon.ico' },
+  icons: { icon: '/favicon.ico?v=kirara', apple: '/kirara.png' },
 };
 
 const themeScript = "try{var t=localStorage.getItem('hutao-theme');document.documentElement.classList.toggle('dark',t==='dark'||(t!=='light'&&matchMedia('(prefers-color-scheme: dark)').matches))}catch{}";

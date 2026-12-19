@@ -447,22 +447,16 @@ public sealed class MailService : IGachaExportMailer, IAccountRecoveryMailer, IW
                         line-height: 20px;
                         text-align: center;
                         display: flex;
-                        row-gap: 16px;
                         flex-direction: column;
                         justify-content: flex-start;
                         align-items: center;
-                    }
-
-                    #mail-logo {
-                        width: auto;
-                        height: 80px;
-                        object-fit: contain;
                     }
 
                     #mail-title {
                         font-family: 'Google Sans', Roboto, RobotoDraft, Helvetica, Arial, sans-serif;
                         font-size: 24px;
                         color: rgba(0, 0, 0);
+                        margin-bottom: 16px;
                         padding-bottom: 32px;
                         text-align: center;
                         border-bottom: thin solid #dadce0;
@@ -533,9 +527,9 @@ public sealed class MailService : IGachaExportMailer, IAccountRecoveryMailer, IW
             <body>
             <div id="mail-table">
                 <div id="mail-body">
-                    <img alt="DGP Studio"
-                         id="dgp-logo"
-                         src="https://img.alicdn.com/imgextra/i3/1797064093/O1CN01sjsnty1g6e14c9BwZ_!!1797064093.png">
+                    <img alt="BetterGI 云"
+                         width="80" height="80" style="display: block; margin: 0 auto 16px;"
+                         src="https://homa.snapgenshin.cn/bettergi-cloud.png">
                     <div id="mail-title">{{options.Title}}</div>
                     <div id="mail-content">{{options.RawContent}}</div>
                 </div>

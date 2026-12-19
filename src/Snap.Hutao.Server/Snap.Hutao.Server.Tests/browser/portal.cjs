@@ -516,6 +516,27 @@ async function checkWishHistory(page, local, fixture) {
   await page.setViewportSize({ width: 1440, height: 930 });
 }
 
+async function checkTabTitle(page, foreground, background) {
+  await page.waitForFunction((title) => document.title === title, foreground);
+  // Headless Playwright keeps every tab visible, even after bringToFront().
+  await page.evaluate(() => {
+    Object.defineProperty(document, 'visibilityState', { configurable: true, value: 'hidden' });
+    document.dispatchEvent(new Event('visibilitychange'));
+  });
+  try {
+    assert.equal(await page.title(), background);
+    assert.equal(await page.locator('.brand').innerText(), 'BetterGI 云');
+    await page.evaluate(() => { document.title = 'Navigation'; });
+    assert.equal(await page.title(), background);
+  } finally {
+    await page.evaluate(() => {
+      delete document.visibilityState;
+      document.dispatchEvent(new Event('visibilitychange'));
+    });
+  }
+  assert.equal(await page.title(), foreground);
+}
+
 async function checkAccountLayout(browser, local) {
   const page = await browser.newPage({ locale: 'en-US', viewport: { width: 1280, height: 360 } });
   try {
@@ -523,7 +544,13 @@ async function checkAccountLayout(browser, local) {
     await page.goto(local + '/account/');
     await page.getByRole('heading', { name: 'Overview', exact: true }).waitFor();
 
-    const logo = page.getByRole('link', { name: 'Hutao Cloud', exact: true });
+    await checkTabTitle(page, 'Overview · BetterGI 云', 'Overview · Hutao Cloud');
+    const logo = page.getByRole('link', { name: 'BetterGI 云', exact: true });
+    const mark = logo.locator('img');
+    assert.equal(await mark.getAttribute('src'), '/bettergi-cloud.png');
+    await mark.evaluate((image) => image.decode());
+    assert.equal(await page.locator('link[rel="icon"]').getAttribute('href'), '/favicon.ico?v=kirara');
+    assert.equal(await page.locator('link[rel="apple-touch-icon"]').getAttribute('href'), '/kirara.png');
     const sidebar = page.locator('.account-sidebar');
     const user = sidebar.locator('.account-nav-user');
     const workspace = page.locator('.account-workspace');
@@ -543,7 +570,17 @@ async function checkAccountLayout(browser, local) {
     assert.deepEqual(await footer.boundingBox(), footerPosition);
     assert.equal(await page.evaluate(() => window.scrollY), 0);
 
-    await page.setViewportSize({ width: 390, height: 680 });
+    // Check both sides of the language label breakpoint with the longer English name.
+    const tools = page.locator('.header-tools');
+    for (const width of [320, 380, 381, 390]) {
+      await page.setViewportSize({ width, height: 680 });
+      const [image, label, actions] = await Promise.all([mark.boundingBox(), logo.locator('span').boundingBox(), tools.boundingBox()]);
+      assert.equal(image.width, image.height);
+      assert.ok(image.x >= 12 && image.y >= 8);
+      assert.ok(label.x - image.x - image.width >= 8);
+      assert.ok(actions.x - label.x - label.width >= 8);
+      assert.ok(Math.abs(image.x - (width - actions.x - actions.width)) < 1);
+    }
     const menu = page.getByRole('button', { name: 'Account navigation', exact: true });
     await menu.click();
     const drawer = page.getByRole('dialog', { name: 'Your account' });
@@ -1640,7 +1677,7 @@ async function main() {
       const file = path.resolve(output, '.' + requested + (requested.endsWith('/') ? 'index.html' : ''));
       if (!file.startsWith(output + path.sep)) return response.writeHead(404).end();
       const extension = path.extname(file);
-      const types = { '.html': 'text/html; charset=utf-8', '.txt': 'text/plain', '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml' };
+      const types = { '.html': 'text/html; charset=utf-8', '.txt': 'text/plain', '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml', '.png': 'image/png' };
       const content = await fs.readFile(file);
       response.writeHead(200, { 'Content-Type': types[extension] ?? 'application/octet-stream' }).end(content);
     } catch (error) {
@@ -1701,6 +1738,8 @@ async function main() {
     await languagePage.goto(local + '/');
     await languagePage.getByRole('heading', { name: /你的胡桃通行证/ }).waitFor();
     await languagePage.getByLabel('邮箱', { exact: true }).waitFor();
+    await languagePage.getByRole('heading', { name: '登录 BetterGI 云', exact: true }).waitFor();
+    await checkTabTitle(languagePage, 'BetterGI 云', '胡桃云');
     await languagePage.screenshot({ path: path.join(artifacts, 'portal-home-zh-desktop.png'), fullPage: true });
     await languagePage.keyboard.press('Tab');
     assert.equal(await languagePage.evaluate(() => document.activeElement.textContent), '跳到主要内容');
@@ -1713,6 +1752,8 @@ async function main() {
     });
     await languagePage.getByRole('heading', { name: /Your Passport/ }).waitFor();
     await languagePage.waitForFunction(() => document.documentElement.lang === 'en');
+    await languagePage.getByRole('heading', { name: 'Sign in to BetterGI 云', exact: true }).waitFor();
+    await checkTabTitle(languagePage, 'BetterGI 云', 'Hutao Cloud');
     assert.equal(new URL(languagePage.url()).pathname, '/');
     assert.equal(await languagePage.locator('html').getAttribute('lang'), 'en');
     await languagePage.evaluate(() => {

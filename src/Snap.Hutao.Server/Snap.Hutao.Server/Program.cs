@@ -337,6 +337,7 @@ public static class Program
             option.RoutePrefix = "doc";
             option.DocumentTitle = "Hutao API Documentation";
             option.InjectStylesheet("/css/style.css");
+            option.HeadContent += """<link rel="icon" href="/favicon.ico?v=kirara" sizes="16x16 32x32 48x48 64x64 128x128 256x256">""";
 
             option.SwaggerEndpoint("/swagger/SpiralAbyss/swagger.json", "深渊统计");
             option.SwaggerEndpoint("/swagger/AbyssBackup/swagger.json", "深渊记录云备份");

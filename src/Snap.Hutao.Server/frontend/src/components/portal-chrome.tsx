@@ -1,5 +1,6 @@
 'use client';
 
+import Image from 'next/image';
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import { useLocale, useTranslations } from 'next-intl';
@@ -96,9 +97,7 @@ export function PortalHeader({ navigation }: { navigation?: React.ReactNode }) {
     <header className="site-header">
       <div className="site-width header-inner">
         <Link className="brand" href={localPath()}>
-          {/* The icon comes from the existing ASP.NET static assets. */}
-          {/* eslint-disable-next-line @next/next/no-img-element */}
-          <img src="/favicon.ico" width={32} height={32} alt="" />
+          <Image src="/bettergi-cloud.png" width={56} height={56} alt="" unoptimized loading="eager" />
           <span>{t('brand')}</span>
         </Link>
         <div className="header-tools">
@@ -151,17 +150,24 @@ export function PortalShell({ children }: { children: React.ReactNode }) {
       : path === '/account/maintenance/user-agent' ? maintenance('title')
       : path === '/account/maintenance/settings' ? account('settings')
       : path === '/account/maintenance/turnstile' ? turnstile('title')
-      : common('brand');
-    const localizedTitle = title === common('brand') ? title : `${title} · ${common('brand')}`;
+      : '';
+
     function applyTitle() {
+      const brand = common(document.visibilityState === 'visible' ? 'brand' : 'backgroundBrand');
+      const localizedTitle = title ? `${title} · ${brand}` : brand;
       if (document.title !== localizedTitle) document.title = localizedTitle;
     }
+
     applyTitle();
+    document.addEventListener('visibilitychange', applyTitle);
     // Next can replace the static title when its navigation payload finishes loading.
     const observer = new MutationObserver(applyTitle);
     observer.observe(document.head, { childList: true, characterData: true, subtree: true });
     document.querySelector('meta[name="description"]')?.setAttribute('content', common('siteDescription'));
-    return () => observer.disconnect();
+    return () => {
+      document.removeEventListener('visibilitychange', applyTitle);
+      observer.disconnect();
+    };
   }, [account, common, desktopApps, wish, license, locale, maintenance, pathname, redeem, turnstile]);
 
   const isAccount = pathname === '/account' || pathname.startsWith('/account/');
