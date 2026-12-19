@@ -1208,7 +1208,73 @@ async function checkMascotMotion(page) {
   assert.equal(revealed.ghost.visibility, 'visible');
   assert.ok(hidden.ghost.right < peek.ghost.right && peek.ghost.right < revealed.ghost.right);
   assert.deepEqual(retreating.ghost, hidden.ghost);
+
+  const hitArea = mascot.locator('.mascot-hover');
+  const kirara = mascot.locator('.mascot-kirara');
+  await frame(0.36);
+  const beforeTouch = await kirara.evaluate(el => el.getAnimations()[0].currentTime);
+  await hitArea.dispatchEvent('pointerover', { pointerType: 'touch' });
+  assert.equal(await kirara.evaluate(el => el.getAnimations()[0].currentTime), beforeTouch);
+  await hitArea.hover();
+  await kirara.waitFor({ state: 'hidden' });
+  assert.ok(await hitArea.evaluate(el => el.matches(':hover')));
+  assert.ok(await mascot.evaluate(el => el.getAnimations({ subtree: true })
+    .every(animation => animation.playState === 'paused' && animation.currentTime === 0)));
+  assert.equal(await mascot.locator('.passport-ghost').isVisible(), false);
+  assert.equal(await mascot.locator('.mascot-tail-tuck').isVisible(), false);
+
+  await page.mouse.move(0, 0);
+  await kirara.waitFor({ state: 'visible' });
+  assert.ok(await kirara.evaluate(el => el.getAnimations()[0].playState === 'running'));
+  // Interrupt the return before she has finished climbing out.
+  await hitArea.hover();
+  await kirara.waitFor({ state: 'hidden' });
+  await page.mouse.move(0, 0);
+  await mascot.locator('.mascot-grip').waitFor({ state: 'visible' });
+  assert.deepEqual(await mascot.locator('.mascot-box').boundingBox(), {
+    x: still.box.x, y: still.box.y, width: still.box.width, height: still.box.height,
+  });
   await page.emulateMedia({ reducedMotion: 'reduce' });
+  await hitArea.hover();
+  assert.equal(await mascot.evaluate(el => el.getAnimations({ subtree: true }).length), 0);
+  assert.equal(await kirara.isVisible(), true);
+  await page.mouse.move(0, 0);
+}
+
+const avatarSource = /^https:\/\/(?:www\.gravatar\.com|q1\.qlogo\.cn)\//;
+const avatarImage = {
+  contentType: 'image/svg+xml',
+  body: '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 7 7"><rect width="7" height="7" fill="#ecebfc"/><path fill="#6365b6" d="M1 1h2v2H1zm3 0h2v2H4zM2 4h3v1H2zm1 1h1v1H3z"/></svg>',
+};
+
+async function checkLandingAvatars(browser, local, errors) {
+  const page = await browser.newPage({ locale: 'zh-CN' });
+  page.on('pageerror', error => errors.push(error.message));
+  const avatar = page.locator('.passport-identity .account-avatar');
+  const image = avatar.locator('img');
+  const hash = require('node:crypto').createHash('sha256').update('member@example.com').digest('hex');
+  const qqAvatar = 'https://q1.qlogo.cn/g?b=qq&nk=123456789&s=640';
+  try {
+    await page.route(avatarSource, route => route.fulfill(avatarImage));
+    for (const [userName, expected] of [
+      ['Member@Example.com', 'https://www.gravatar.com/avatar/' + hash + '?d=identicon&s=128'],
+      ['123456789@qq.com', qqAvatar],
+    ]) {
+      await page.route(local + auth + '/session', route => route.fulfill({ json: { userName } }), { times: 1 });
+      await page.goto(local + '/');
+      await image.evaluate(img => img.decode());
+      assert.equal(await image.getAttribute('src'), expected);
+      assert.equal(await page.locator('.passport-identity').getByText(userName).count(), 0);
+    }
+    await page.route(local + auth + '/session', route => route.fulfill({ json: { userName: '123456789@qq.com' } }));
+    await page.route(avatarSource, route => route.fulfill({ status: 404 }));
+    await Promise.all([page.waitForResponse(r => r.url() === qqAvatar && r.status() === 404), page.reload()]);
+    await avatar.locator('svg').waitFor();
+    assert.equal(await image.count(), 0);
+    await page.getByText('12•••@qq.com', { exact: true }).waitFor();
+  } finally {
+    await page.close();
+  }
 }
 
 async function checkLanding(browser, local, errors) {
@@ -1217,6 +1283,7 @@ async function checkLanding(browser, local, errors) {
   const signOut = page.getByRole('button', { name: '退出登录', exact: true });
   const open = page.getByRole('link', { name: '进入账号后台' });
   const services = page.getByRole('navigation', { name: '云服务' });
+  const avatar = page.locator('.passport-identity .account-avatar img');
   const checkGuest = async () => {
     await page.getByRole('heading', { name: '登录绮良良云' }).waitFor();
     await page.getByRole('link', { name: '注册胡桃通行证' }).waitFor();
@@ -1224,6 +1291,7 @@ async function checkLanding(browser, local, errors) {
     assert.equal(await signOut.count(), 0);
   };
   try {
+    await page.route(avatarSource, route => route.fulfill(avatarImage));
     await page.route(local + auth + '/session', route => route.fulfill({ status: 503 }), { times: 1 });
     await page.goto(local + '/');
     await page.getByRole('button', { name: '重试' }).click();
@@ -1243,6 +1311,7 @@ async function checkLanding(browser, local, errors) {
     const primary = await open.boundingBox();
     const secondary = await signOut.boundingBox();
     assert.ok(secondary.y >= primary.y + primary.height && secondary.x === primary.x && secondary.width === primary.width);
+    await avatar.evaluate(img => img.decode());
     await page.screenshot({ path: path.join(artifacts, 'portal-home-account-zh-desktop.png'), fullPage: true });
 
     await page.route(local + auth + '/logout', route => route.fulfill({ status: 503 }), { times: 1 });
@@ -1264,6 +1333,7 @@ async function checkLanding(browser, local, errors) {
     await services.getByRole('link', { name: '系统设置' }).waitFor();
     assert.equal(await services.getByText(/申请开发者许可/).count(), 0);
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
+    await avatar.evaluate(img => img.decode());
     await page.screenshot({ path: path.join(artifacts, 'portal-home-account-zh-mobile-dark.png'), fullPage: true });
     await checkMascotMotion(page);
     // The session no longer exists when the sign-out request reaches the server.
@@ -1827,6 +1897,7 @@ async function main() {
     browser = await chromium.launch();
     if (!sequenceOnly && !developerOnly && !desktopOnly && !process.argv.includes('--registration')) {
       await checkLanding(browser, local, errors);
+      await checkLandingAvatars(browser, local, errors);
       await checkLoginCard(browser, local, errors);
       if (process.argv.includes('--login')) {
         assert.deepEqual(errors, []);

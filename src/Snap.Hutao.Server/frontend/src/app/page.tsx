@@ -1,10 +1,11 @@
 'use client';
 
-import { ArrowRight, ChevronRight, CodeXml, KeyRound, LogOut, Settings, Sparkles, UserRoundCheck } from 'lucide-react';
+import { ArrowRight, ChevronRight, CodeXml, KeyRound, LogOut, Settings, Sparkles } from 'lucide-react';
 import Link from 'next/link';
 import { useSearchParams } from 'next/navigation';
 import { useTranslations } from 'next-intl';
 import { Suspense, useEffect, useState } from 'react';
+import { AccountAvatar } from '@/components/account-avatar';
 import { LoginPanel } from '@/components/login-panel';
 import { PassportSky } from '@/components/passport-sky';
 import { ActionProgress, PortalErrorNotice } from '@/components/portal-feedback';
@@ -105,7 +106,7 @@ function SignedInPanel({ session }: { session: Session }) {
 
   return <>
     <div className="passport-identity">
-      <span><UserRoundCheck aria-hidden="true" /></span>
+      <AccountAvatar key={session.userName} email={session.userName} />
       <div>
         <h2>{t('desktopApps.account')}</h2>
         <strong>{session.userName.replace(/^(.{1,2})[^@]*@/u, '$1•••@')}</strong>

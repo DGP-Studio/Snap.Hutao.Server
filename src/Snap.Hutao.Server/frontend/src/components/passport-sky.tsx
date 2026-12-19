@@ -1,3 +1,7 @@
+'use client';
+
+import type { PointerEvent } from 'react';
+
 export function PassportSky() {
   return <div className="passport-sky" aria-hidden="true">
     <svg viewBox="0 0 500 264" fill="none">
@@ -31,6 +35,54 @@ export function PassportSky() {
       <path d="M0 217Q28 197 66 227Q101 221 118 248Q139 221 168 225Q187 201 218 214Q244 188 279 209Q315 196 335 225Q369 217 388 242Q400 210 430 215Q449 181 500 191V264H0Z" />
     </svg>
   </div>;
+}
+
+function handleMascotPointer(event: PointerEvent<SVGPathElement>) {
+  const mascot = event.currentTarget.ownerSVGElement;
+  if (event.pointerType !== 'mouse' || !mascot) return;
+
+  const animations = mascot.getAnimations({ subtree: true });
+  const loop = animations.filter(animation => animation instanceof CSSAnimation);
+  if (!loop.length) return;
+
+  if (event.type !== 'pointerenter') {
+    for (const animation of loop) animation.play();
+    return;
+  }
+
+  // A quick re-entry can finish the current retreat without starting a second one.
+  const retreating = animations.length > loop.length;
+  const parts = retreating ? [] : mascot.querySelectorAll(
+    '.mascot-kirara, .mascot-accents, .mascot-paw, .mascot-tail-tuck, .mascot-tail, .passport-ghost, .ghost-surprise',
+  );
+  const poses = Array.from(parts, part => {
+    const { transform, visibility } = getComputedStyle(part);
+    return { part, transform, visibility };
+  });
+  const gripping = mascot.querySelector('.mascot-grip');
+  const onRim = gripping && getComputedStyle(gripping).visibility === 'visible';
+  // Park the loop on its empty-box frame until the mouse leaves.
+  for (const animation of loop) {
+    animation.pause();
+    animation.currentTime = 0;
+  }
+
+  // Interpolate to the paused CSS pose, even if the mouse entered mid-peek.
+  for (const { part, transform, visibility } of poses) {
+    if (visibility === 'hidden') continue;
+    const body = part.classList.contains('mascot-kirara');
+    const frames: Keyframe[] = [{ offset: 0, transform, visibility }];
+    if (onRim && part.classList.contains('mascot-paw')) {
+      // Lift the paws over the edge before the rear layer takes over.
+      frames.push({ offset: 0.35, transform: 'translateY(-4px)', visibility: part.parentElement === gripping ? 'hidden' : 'visible' });
+    }
+    part.animate(frames, {
+      delay: body ? 75 : 0,
+      duration: body ? 320 : 150,
+      easing: 'ease-in-out',
+      fill: 'backwards',
+    });
+  }
 }
 
 function PassportMascot() {
@@ -140,6 +192,11 @@ function PassportMascot() {
     <g className="mascot-grip">
       <Paws />
     </g>
+    {/* The hit area stays put when the artwork retreats behind the flap. */}
+    <path className="mascot-hover" fill="transparent" pointerEvents="all"
+      d="M36 101Q26 91 36 63L38 45Q42 27 62 23L72 15L77 31L93 33L111 17Q123 34 119 58L135 76L124 98L113 105L77 111L46 108Z
+        M126 96C126 83 145 83 150 98Q153 115 128 122L128 111Q145 98 126 96Z"
+      onPointerEnter={handleMascotPointer} onPointerLeave={handleMascotPointer} onPointerCancel={handleMascotPointer} />
   </svg>;
 }
 

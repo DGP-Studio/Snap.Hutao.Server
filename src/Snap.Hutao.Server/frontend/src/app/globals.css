@@ -133,7 +133,7 @@ html.theme-view-transition::view-transition-new(root) {
 .hero-copy h1 span { display: block; color: var(--primary); }
 :lang(zh-CN) .hero-copy h1 { font-size: clamp(2rem, 4.1vw, 3rem); line-height: 1.22; letter-spacing: -.025em; }
 .hero-copy p { max-width: 22em; margin: 18px auto 0; font-size: 1rem; line-height: 1.7; color: var(--muted-foreground); text-wrap: balance; }
-.passport-sky { position: relative; aspect-ratio: 500 / 264; color: var(--sky-stars); }
+.passport-sky { position: relative; aspect-ratio: 500 / 264; color: var(--sky-stars); pointer-events: none; }
 .passport-sky svg { position: absolute; inset: 0; width: 100%; height: 100%; }
 .passport-sky .passport-mascot { width: 36%; height: auto; inset: auto 32% 18%; }
 .mascot-eyelid { opacity: 0; }
@@ -233,7 +233,8 @@ html.theme-view-transition::view-transition-new(root) {
 .github-mark { flex: 0 0 auto; }
 .dark .github-mark { filter: invert(1); }
 .passport-identity { display: flex; align-items: center; gap: 14px; }
-.passport-identity > span { flex: none; display: grid; place-items: center; width: 50px; height: 50px; border-radius: 50%; background: var(--accent); color: var(--primary); }
+.passport-identity .account-avatar { flex: none; width: 50px; height: 50px; border-radius: 50%; }
+.passport-identity .account-avatar svg { width: 24px; height: 24px; }
 .passport-identity h2 { color: var(--muted-foreground); font-size: .85rem; }
 .passport-identity strong { display: block; margin-top: 3px; font-weight: 660; font-size: 1.16rem; line-height: 1.35; overflow-wrap: anywhere; }
 .passport-actions { display: grid; gap: 10px; margin-block: 28px; }

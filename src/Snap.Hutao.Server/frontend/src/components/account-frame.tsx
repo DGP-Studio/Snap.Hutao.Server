@@ -1,7 +1,6 @@
 'use client';
 
 import Link from 'next/link';
-import Image from 'next/image';
 import { usePathname } from 'next/navigation';
 import { useFormatter, useTranslations } from 'next-intl';
 import { Activity, ArrowUpRight, CloudDownload, FileCheck2, KeyRound, LayoutDashboard, LogOut, Menu, Monitor, ShieldCheck, Settings, UserRound, UsersRound, X } from 'lucide-react';
@@ -13,6 +12,7 @@ import { DialogOverlay } from '@/components/ui/dialog';
 import { Skeleton } from '@/components/ui/skeleton';
 import { accountPaths, localPath, loginPath } from '@/i18n/routing';
 import { errorKey, PortalError, portalJson, web, type Session } from '@/lib/portal';
+import { AccountAvatar } from './account-avatar';
 import { PortalFooter, PortalHeader } from './portal-chrome';
 import { ActionProgress, PortalErrorNotice } from './portal-feedback';
 
@@ -161,32 +161,6 @@ export function AccountFrame({ children }: { children: React.ReactNode }) {
       </div>
     </SessionContext.Provider>
   );
-}
-
-function AccountAvatar({ email }: { email: string }) {
-  const [gravatar, setGravatar] = useState<string>();
-  const [failed, setFailed] = useState(false);
-  const normalizedEmail = email.trim().toLowerCase();
-  const qqId = /^([1-9]\d{4,10})@qq\.com$/.exec(normalizedEmail)?.[1];
-  const src = qqId ? `https://q1.qlogo.cn/g?b=qq&nk=${qqId}&s=640` : gravatar;
-
-  useEffect(() => {
-    if (qqId) return;
-    let current = true;
-    void Promise.resolve()
-      .then(() => crypto.subtle.digest('SHA-256', new TextEncoder().encode(normalizedEmail)))
-      .then((digest) => {
-        if (!current) return;
-        const hash = Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, '0')).join('');
-        setGravatar(`https://www.gravatar.com/avatar/${hash}?d=identicon&s=128`);
-      }).catch(() => { if (current) setFailed(true); });
-
-    return () => { current = false; };
-  }, [normalizedEmail, qqId]);
-
-  return <div className="account-avatar" aria-hidden="true">
-    {src && !failed ? <Image src={src} alt="" width={128} height={128} unoptimized onError={() => setFailed(true)} /> : <UserRound size={18} />}
-  </div>;
 }
 
 export function PageHeading({ title, description }: { title: string; description?: string }) {
