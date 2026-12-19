@@ -23,9 +23,12 @@
   --input: #8b91a9;
   --ring: #5259be;
   --success: #135c4c;
-  --hero-top: #f0effc;
-  --hero-bottom: #f9f8fc;
-  --hero-line: #5c53a416;
+  --sky-top: #f1f3ff;
+  --sky-base: #c7d4ff;
+  --sky-glow: #ffe6cc;
+  --sky-cloud: #fff;
+  --sky-stars: #797dcc;
+  --sky-gold: #e89b37;
   --radius: .7rem;
 }
 .dark {
@@ -49,9 +52,12 @@
   --input: #777b9a;
   --ring: #b3b2ff;
   --success: #91dfc0;
-  --hero-top: #262447;
-  --hero-bottom: #1e2032;
-  --hero-line: #baafff21;
+  --sky-top: #242544;
+  --sky-base: #414889;
+  --sky-glow: #985f77;
+  --sky-cloud: #292e55;
+  --sky-stars: #dbdeff;
+  --sky-gold: #ffcf80;
 }
 @theme inline {
   --font-sans: 'Segoe UI Variable', 'Segoe UI', system-ui, 'Microsoft YaHei', 'PingFang SC', sans-serif;
@@ -119,32 +125,64 @@ html.theme-view-transition::view-transition-new(root) {
   clip-path: circle(0 at var(--theme-transition-x, 50%) var(--theme-transition-y, 50%));
 }
 
-.landing { display: flex; flex: 1; flex-direction: column; min-height: calc(100dvh - 148px); padding-block: clamp(28px, 4vh, 58px) clamp(24px, 3.5vh, 42px); }
-.hero { position: relative; isolation: isolate; display: grid; grid-template-columns: minmax(0, 1.18fr) minmax(320px, .82fr); gap: clamp(34px, 6vw, 86px); align-items: center; min-height: min(68vh, 780px); padding: clamp(34px, 5vw, 72px); border: 1px solid var(--border); border-radius: 28px; overflow: hidden; background: radial-gradient(ellipse at 8% 100%, color-mix(in srgb, var(--primary) 8%, transparent), transparent 43%), linear-gradient(135deg, var(--hero-top), var(--hero-bottom) 76%); }
-.hero-intro { min-width: 0; }
-.hero h1 { margin: 0; font-weight: 760; letter-spacing: -.065em; line-height: 1.04; font-size: clamp(3.1rem, 5.2vw, 5.1rem); text-wrap: balance; }
-.hero h1 span { display: block; color: var(--primary); }
-:lang(zh-CN) .hero h1 { letter-spacing: -.075em; line-height: 1.15; }
-.hero-description { max-width: 38ch; margin-block: 22px 34px; font-size: clamp(1.02rem, 1.4vw, 1.17rem); line-height: 1.7; color: var(--muted-foreground); text-wrap: pretty; }
-.hero-tools { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; max-width: 570px; }
-.hero-tools a { display: flex; align-items: center; gap: 11px; min-width: 0; min-height: 68px; padding: 13px 14px; border: 1px solid color-mix(in srgb, var(--border) 82%, transparent); border-radius: 14px; background: color-mix(in srgb, var(--card) 68%, transparent); transition: border-color 160ms ease, background-color 160ms ease, transform 160ms ease; }
-.hero-tools a:hover { transform: translateY(-2px); border-color: var(--ring); background: var(--card); }
-.hero-tools a > svg { flex: 0 0 auto; width: 20px; color: var(--primary); }
-.hero-tools a .tool-arrow { width: 15px; margin-inline-start: auto; color: var(--muted-foreground); }
-.hero-tools strong { font-size: .94rem; font-weight: 680; line-height: 1.35; }
-.hero-sign-in, .login-flip { min-width: 0; }
+.landing { display: grid; flex: 1; align-items: center; max-width: 1024px; padding-block: clamp(24px, 5vh, 64px); }
+.hero { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); border-radius: 26px; overflow: hidden; background: var(--card); box-shadow: 0 12px 48px -20px #24296330, 0 0 0 1px var(--border); }
+.hero-intro { display: flex; flex-direction: column; justify-content: space-between; background: radial-gradient(ellipse 62% 30% at 49% 94%, var(--sky-glow), transparent), linear-gradient(var(--sky-top), var(--sky-base)); }
+.hero-copy { margin-block: auto; padding: clamp(38px, 5vw, 64px) 24px 12px; text-align: center; }
+.hero-copy h1 { font-size: clamp(2.2rem, 4.6vw, 3.4rem); font-weight: 740; letter-spacing: -.045em; line-height: 1.08; text-wrap: balance; }
+.hero-copy h1 span { display: block; color: var(--primary); }
+:lang(zh-CN) .hero-copy h1 { font-size: clamp(2rem, 4.1vw, 3rem); line-height: 1.22; letter-spacing: -.025em; }
+.hero-copy p { max-width: 22em; margin: 18px auto 0; font-size: 1rem; line-height: 1.7; color: var(--muted-foreground); text-wrap: balance; }
+.passport-sky { position: relative; aspect-ratio: 500 / 264; color: var(--sky-stars); }
+.passport-sky svg { position: absolute; inset: 0; width: 100%; height: 100%; }
+.passport-sky .passport-mascot { width: 36%; height: auto; inset: auto 32% 18%; }
+.mascot-eyelid { opacity: 0; }
+@media (prefers-reduced-motion: no-preference) {
+  .passport-mascot { --peek-duration: 6s; }
+  .passport-ghost { transform-origin: 130px 96px; animation: ghost-peek var(--peek-duration) ease-in-out infinite; }
+  .ghost-surprise { transform-origin: 156px 76px; animation: ghost-pop var(--peek-duration) ease-in-out infinite; }
+  .mascot-tail { transform-origin: 125px 116px; animation: tail-sway 4s ease-in-out infinite; }
+  .mascot-eyelid { animation: mascot-blink 12s ease-in-out infinite; }
+  .mascot-eyelid.upper-lid { --open-offset: -8px; }
+  .mascot-eyelid.lower-lid { --open-offset: 7px; }
+}
+@keyframes ghost-peek {
+  0%, 6%, 72%, 100% { transform: translate(-48px, 2px) rotate(-12deg); visibility: hidden; }
+  16%, 20% { transform: translate(-14px, -2px) rotate(1deg); visibility: visible; }
+  27% { transform: translate(2px, -4px) rotate(-5deg); }
+  34%, 55% { transform: none; }
+  44% { transform: translate(0, -2px) rotate(5deg); }
+  61% { transform: translate(1px, -3px) rotate(-3deg); visibility: visible; }
+}
+@keyframes ghost-pop {
+  0%, 24%, 65%, 100% { transform: scale(0); }
+  28% { transform: scale(1.2); }
+  32%, 60% { transform: scale(1); }
+}
+@keyframes tail-sway {
+  0%, 100% { transform: rotate(-5deg); }
+  34% { transform: rotate(9deg); }
+  59% { transform: rotate(-2deg); }
+  75% { transform: rotate(3deg); }
+}
+/* Two single blinks with a quick double blink between them. */
+@keyframes mascot-blink {
+  0%, 8%, 10%, 39%, 41%, 42%, 44%, 74%, 76%, 100% { transform: translateY(var(--open-offset, 0px)); opacity: 0; }
+  8.2%, 9.8%, 39.2%, 40.8%, 42.2%, 43.8%, 74.2%, 75.8% { opacity: 1; }
+  8.7%, 9.1%, 39.7%, 40.1%, 42.7%, 43.1%, 74.7%, 75.1% { transform: translateY(0); }
+}
+.hero-panel { min-width: 0; align-self: center; padding: clamp(32px, 4vw, 52px) clamp(28px, 5vw, 64px); }
+.hero-panel [data-slot="button"][data-variant="default"] { min-height: 46px; font-size: .96rem; font-weight: 620; }
+.hero-panel [data-slot="button"]:active { transform: translateY(1px); }
 .login-flip { perspective: 1000px; }
 .login-flip-track { display: grid; grid-template-columns: minmax(0, 1fr); transform-style: preserve-3d; transition: transform 540ms cubic-bezier(.2, .7, .25, 1); }
 .login-flip-track[data-flipped="true"], .login-face-back { transform: rotateY(180deg); }
 .login-face { grid-area: 1 / 1; min-width: 0; backface-visibility: hidden; }
 .login-face[inert] { pointer-events: none; }
-.login-card { padding: 26px 0 18px; gap: 22px; border-radius: 20px; box-shadow: 0 18px 48px -32px #23254660; }
-.login-card [data-slot="card-header"], .login-card [data-slot="card-content"] { padding-inline: clamp(16px, 2.6vw, 30px); }
-.login-heading { display: flex; align-items: center; gap: 12px; }
-.login-heading .login-mark { flex: none; margin: 0; width: 38px; height: 38px; }
+.login-card { padding: 0; gap: 24px; border: none; border-radius: 0; box-shadow: none; }
+.login-card [data-slot="card-header"], .login-card [data-slot="card-content"] { padding-inline: 0; }
 .login-mark { border-radius: .8rem; width: 43px; height: 43px; display: grid; place-items: center; background: var(--accent); color: var(--primary); margin-bottom: 6px; }
-.login-card h2 { font-size: 1.45rem; font-weight: 710; letter-spacing: -.026em; }
-.login-heading h2 { font-size: clamp(1.15rem, 2.2vw, 1.375rem); line-height: 1.25; text-wrap: balance; }
+.login-card h2 { font-size: clamp(1.3rem, 2.2vw, 1.65rem); font-weight: 710; line-height: 1.25; letter-spacing: -.02em; text-wrap: balance; }
 .login-card .field [data-slot="label"] { line-height: 22px; }
 .login-card .forgot-password { position: relative; height: 22px; min-height: 0; padding: 0; font-size: .8125rem; }
 /* Keep a 44px hit area in the gaps above and below the field label. */
@@ -160,11 +198,21 @@ html.theme-view-transition::view-transition-new(root) {
 .login-divider { display: grid; grid-template-columns: 1fr auto 1fr; align-items: center; gap: 10px; color: var(--muted-foreground); font-size: .82rem; }
 .github-mark { flex: 0 0 auto; }
 .dark .github-mark { filter: invert(1); }
-.developer-link { display: flex; justify-content: space-between; gap: 24px; align-items: center; margin-top: clamp(72px, 9vh, 136px); padding: 22px 25px; border: 1px solid var(--border); border-radius: 17px; background: color-mix(in srgb, var(--card) 62%, transparent); }
-.developer-link h2 { font-weight: 700; font-size: 1.08rem; }
-.developer-link p { margin-top: 5px; color: var(--muted-foreground); font-size: .94rem; }
-.developer-link a { display: inline-flex; min-height: 46px; flex: 0 0 auto; white-space: nowrap; align-items: center; gap: 8px; padding: 0 16px; border-radius: 11px; background: var(--primary); color: var(--primary-foreground); font-weight: 680; font-size: .92rem; transition: filter 160ms ease, transform 160ms ease; }
-.developer-link a:hover { filter: brightness(1.08); transform: translateY(-1px); }
+.passport-identity { display: flex; align-items: center; gap: 14px; }
+.passport-identity > span { flex: none; display: grid; place-items: center; width: 50px; height: 50px; border-radius: 50%; background: var(--accent); color: var(--primary); }
+.passport-identity h2 { color: var(--muted-foreground); font-size: .85rem; }
+.passport-identity strong { display: block; margin-top: 3px; font-weight: 660; font-size: 1.16rem; line-height: 1.35; overflow-wrap: anywhere; }
+.passport-actions { display: grid; gap: 10px; margin-block: 28px; }
+.passport-actions button { color: var(--muted-foreground); background: var(--card); box-shadow: none; }
+.passport-actions button:hover { color: var(--foreground); background: var(--muted); }
+.passport-services { display: grid; gap: 2px; border-top: 1px solid var(--border); padding-top: 16px; }
+.passport-services a { display: grid; grid-template-columns: auto 1fr auto; align-items: center; gap: 14px; margin-inline: -12px; padding: 14px 12px; border-radius: 12px; font-size: .97rem; font-weight: 620; transition: background-color 180ms, color 180ms; }
+.passport-services a:hover { background: var(--accent); color: var(--primary); }
+.passport-services a:active { background: var(--secondary); }
+.passport-services svg { color: var(--primary); }
+.passport-services svg:last-child { color: var(--muted-foreground); transition: transform 180ms; }
+.passport-services a:hover svg:last-child { transform: translateX(3px); }
+.passport-services small { display: block; margin-top: 3px; font-size: .82rem; color: var(--muted-foreground); font-weight: 400; line-height: 1.45; }
 
 body:has(> .account-viewport) { min-height: 0; overflow: hidden; }
 .account-viewport { --account-sidebar-width: 232px; --account-gutter: clamp(18px, 3vw, 44px); display: grid; grid-template-rows: auto minmax(0, 1fr); height: 100dvh; overflow: hidden; }
@@ -533,31 +581,30 @@ body:has(> .account-viewport) { min-height: 0; overflow: hidden; }
 }
 @media (max-width: 900px) {
   .site-width { width: min(100% - 36px, 1184px); }
-  .hero { grid-template-columns: minmax(0, 1fr) minmax(295px, .82fr); min-height: 590px; padding: 32px; gap: 27px; }
-  .hero-tools { grid-template-columns: minmax(0, 1fr); }
+  .hero-panel { padding: 32px 26px; }
+  .hero-copy p { font-size: .94rem; }
   .brand { gap: 8px; font-size: 1rem; }
   .brand img { width: 48px; height: auto; }
   .account-viewport { --account-sidebar-width: 200px; }
 }
-@media (max-width: 800px) and (min-width: 691px) {
-  .hero { grid-template-columns: minmax(0, 1fr); min-height: 0; }
+@media (max-width: 760px) {
+  .landing { width: min(100% - 24px, 480px); padding-block: 20px 28px; }
+  .hero { grid-template-columns: minmax(0, 1fr); border-radius: 20px; }
+  .hero-intro { position: relative; justify-content: center; overflow: hidden; min-height: 124px; background: linear-gradient(110deg, var(--sky-top) 25%, var(--sky-base)); }
+  .hero-copy { position: relative; z-index: 1; width: 70%; padding: 22px 0 22px 20px; text-align: start; }
+  .hero-copy h1, :lang(zh-CN) .hero-copy h1 { font-size: clamp(1.25rem, 6vw, 1.6rem); }
+  .hero-copy:has(p) h1 span { display: none; }
+  .hero-copy p { margin: 8px 0 0; font-size: .83rem; line-height: 1.55; }
+  .passport-sky { position: absolute; width: min(70%, 288px); bottom: -6px; left: 84%; transform: translateX(-50%); mask-image: linear-gradient(to right, transparent 23%, black 33%); }
+  .passport-sky .passport-mascot { width: 42%; inset-inline: 29%; }
+  .hero-panel { padding: 26px 20px 18px; }
+  .login-card { gap: 18px; }
+  .passport-actions { margin-block: 22px; }
 }
 @media (max-width: 690px) {
   .desktop-docs { display: none; }
   .header-inner { min-height: 64px; }
-  .landing { width: calc(100% - 24px); min-height: auto; padding-block: 20px 30px; }
-  .hero { grid-template-columns: minmax(0, 1fr); min-height: 0; padding: 28px 14px 16px; gap: 28px; border-radius: 20px; }
-  /* Give the 300px verification widget a little more space on narrow phones. */
-  .hero-sign-in { margin-inline: clamp(-7px, 50vw - 194px, 0px); }
-  .login-card [data-slot="card-header"], .login-card [data-slot="card-content"] { padding-inline: 16px; }
-  .login-card { padding-block: 20px 12px; gap: 18px; }
-  .hero h1 { font-size: clamp(2.45rem, 10vw, 4rem); }
-  .hero-description { margin: 16px 0 22px; }
-  .hero-tools { max-width: none; }
-  .hero-tools { grid-template-columns: minmax(0, 1fr); }
-  .developer-link, .footer-inner { align-items: flex-start; flex-direction: column; gap: 12px; }
-  .developer-link { margin-top: 48px; padding: 20px; }
-  .developer-link a { align-self: stretch; justify-content: center; }
+  .footer-inner { align-items: flex-start; flex-direction: column; gap: 12px; }
   .footer-inner nav { gap: 2px 14px; }
   .toast-viewport { top: calc(env(safe-area-inset-top) + 10px); right: auto; left: 10px; width: calc(100vw - 20px); }
   .account-viewport { --account-gutter: 14px; }

@@ -1148,6 +1148,117 @@ async function checkRegistration(browser, local, errors) {
   }
 }
 
+async function captureGuestHome(page, name) {
+  await page.locator('#login button[type="submit"]:enabled').waitFor();
+  await page.waitForFunction(() => document.querySelectorAll('.login-providers img').length === 2
+    && Array.from(document.images).every(image => image.naturalWidth > 0));
+  await page.screenshot({ path: path.join(artifacts, name), fullPage: true, animations: 'disabled' });
+}
+
+async function checkMascotMotion(page) {
+  const mascot = page.locator('.passport-mascot');
+  assert.equal(await mascot.locator('.passport-ghost').isVisible(), true);
+  assert.equal(await mascot.locator('.upper-lid').evaluate(el => getComputedStyle(el).opacity), '0');
+  assert.equal(await mascot.evaluate(el => el.getAnimations({ subtree: true }).length), 0);
+  await page.emulateMedia({ reducedMotion: 'no-preference' });
+  await page.waitForFunction(() => document.querySelector('.passport-mascot').getAnimations({ subtree: true }).length > 0);
+
+  function frame(progress) {
+    return mascot.evaluate((el, progress) => {
+      for (const animation of el.getAnimations({ subtree: true })) {
+        animation.pause();
+        animation.currentTime = progress * animation.effect.getTiming().duration;
+      }
+      const ghost = el.querySelector('.passport-ghost');
+      return {
+        ghost: { visibility: getComputedStyle(ghost).visibility, right: ghost.getBoundingClientRect().right },
+        lids: [...el.querySelectorAll('.upper-lid, .lower-lid')].map(lid => getComputedStyle(lid).opacity),
+        tail: getComputedStyle(el.querySelector('.mascot-tail')).transform,
+      };
+    }, progress);
+  }
+
+  const hidden = await frame(0);
+  const blink = await frame(0.089);
+  const peek = await frame(0.18);
+  const revealed = await frame(0.34);
+  assert.deepEqual(hidden.lids, ['0', '0']);
+  assert.deepEqual(blink.lids, ['1', '1']);
+  assert.deepEqual(peek.lids, hidden.lids);
+  assert.notEqual(hidden.tail, revealed.tail);
+  assert.equal(hidden.ghost.visibility, 'hidden');
+  assert.equal(peek.ghost.visibility, 'visible');
+  assert.equal(revealed.ghost.visibility, 'visible');
+  assert.ok(hidden.ghost.right < peek.ghost.right && peek.ghost.right < revealed.ghost.right);
+  assert.deepEqual((await frame(0.8)).ghost, hidden.ghost);
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+}
+
+async function checkLanding(browser, local, errors) {
+  const page = await browser.newPage({ locale: 'zh-CN', viewport: { width: 1440, height: 930 }, reducedMotion: 'reduce' });
+  page.on('pageerror', error => errors.push(error.message));
+  const signOut = page.getByRole('button', { name: '退出登录', exact: true });
+  const open = page.getByRole('link', { name: '进入账号后台' });
+  const services = page.getByRole('navigation', { name: '云服务' });
+  const checkGuest = async () => {
+    await page.getByRole('heading', { name: '登录 BetterGI 云' }).waitFor();
+    await page.getByRole('link', { name: '注册胡桃通行证' }).waitFor();
+    assert.equal(await page.locator('main a[href^="/account/"]').count(), 0);
+    assert.equal(await signOut.count(), 0);
+  };
+  try {
+    await page.route(local + auth + '/session', route => route.fulfill({ status: 503 }), { times: 1 });
+    await page.goto(local + '/');
+    await page.getByRole('button', { name: '重试' }).click();
+    await checkGuest();
+    await captureGuestHome(page, 'portal-home-zh-desktop.png');
+    await checkMascotMotion(page);
+    await page.context().addCookies([{ name: 'fixture', value: 'user', url: local }]);
+    await page.reload();
+    await signOut.waitFor();
+    await page.getByText('fi•••@example.com', { exact: true }).waitFor();
+    assert.equal(await page.locator('main form').count(), 0);
+    assert.equal(await open.getAttribute('href'), '/account/');
+    assert.equal(await services.getByRole('link', { name: '祈愿记录' }).getAttribute('href'), '/account/gacha-export/');
+    assert.equal(await services.getByRole('link', { name: '使用兑换码' }).getAttribute('href'), '/account/redeem/');
+    assert.equal(await services.getByRole('link', { name: /申请开发者许可/ }).getAttribute('href'), '/account/developer-license/');
+    assert.equal(await services.getByRole('link').count(), 3);
+    const primary = await open.boundingBox();
+    const secondary = await signOut.boundingBox();
+    assert.ok(secondary.y >= primary.y + primary.height && secondary.x === primary.x && secondary.width === primary.width);
+    await page.screenshot({ path: path.join(artifacts, 'portal-home-account-zh-desktop.png'), fullPage: true });
+
+    await page.route(local + auth + '/logout', route => route.fulfill({ status: 503 }), { times: 1 });
+    await signOut.click();
+    await page.getByRole('alert').getByText(/服务暂不可用/).waitFor();
+    await page.setViewportSize({ width: 390, height: 844 });
+    await signOut.click();
+    await checkGuest();
+    assert.equal((await page.context().cookies()).some(cookie => cookie.name === 'fixture'), false);
+
+    await captureGuestHome(page, 'portal-home-zh-mobile.png');
+    await page.getByRole('button', { name: '切换明暗主题' }).click();
+    await page.route(local + auth + '/session', route => route.fulfill({ json: {
+      userName: 'developer@example.com', isMaintainer: true, isLicensedDeveloper: true,
+    } }), { times: 1 });
+    await page.goto(local + '/?returnTo=' + encodeURIComponent(desktopPage));
+    assert.equal(await open.getAttribute('href'), desktopPage);
+    await services.getByRole('link', { name: '我的应用' }).waitFor();
+    await services.getByRole('link', { name: '系统设置' }).waitFor();
+    assert.equal(await services.getByText(/申请开发者许可/).count(), 0);
+    assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
+    await page.screenshot({ path: path.join(artifacts, 'portal-home-account-zh-mobile-dark.png'), fullPage: true });
+    await checkMascotMotion(page);
+    // The session no longer exists when the sign-out request reaches the server.
+    await signOut.click();
+    await checkGuest();
+    assert.equal(new URL(page.url()).searchParams.get('returnTo'), desktopPage);
+    console.log('Home page guest, account, developer and maintainer actions, logout retry and expiration passed.');
+  } finally {
+    await page.close();
+  }
+}
+
 async function checkLoginCard(browser, local, errors) {
   const page = await browser.newPage({ locale: 'zh-CN', viewport: { width: 1440, height: 900 } });
   page.on('pageerror', error => errors.push(error.message));
@@ -1343,7 +1454,12 @@ async function main() {
         assert.equal(body.TurnstileToken, undefined);
         return json(response, 200, { url: '/?oauth=cancelled&returnTo=%2Faccount%2Fgacha-export%2F' });
       }
-      if (route === auth + '/logout') return json(response, 204, undefined, { 'Set-Cookie': 'fixture=; Path=/; Max-Age=0' });
+      if (route === auth + '/logout') {
+        assert.equal(request.method, 'POST');
+        assert.equal(request.headers['x-hutao-csrf'], 'fixture-csrf');
+        if (!signedIn) return json(response, 401);
+        return json(response, 204, undefined, { 'Set-Cookie': 'fixture=; Path=/; Max-Age=0' });
+      }
       if (route === '/fixture/desktop-github') {
         return response.writeHead(302, { Location: desktopPage, 'Set-Cookie': 'fixture=user; Path=/; HttpOnly' }).end();
       }
@@ -1693,6 +1809,7 @@ async function main() {
   try {
     browser = await chromium.launch();
     if (!sequenceOnly && !developerOnly && !desktopOnly && !process.argv.includes('--registration')) {
+      await checkLanding(browser, local, errors);
       await checkLoginCard(browser, local, errors);
       if (process.argv.includes('--login')) {
         assert.deepEqual(errors, []);
@@ -1740,7 +1857,6 @@ async function main() {
     await languagePage.getByLabel('邮箱', { exact: true }).waitFor();
     await languagePage.getByRole('heading', { name: '登录 BetterGI 云', exact: true }).waitFor();
     await checkTabTitle(languagePage, 'BetterGI 云', '胡桃云');
-    await languagePage.screenshot({ path: path.join(artifacts, 'portal-home-zh-desktop.png'), fullPage: true });
     await languagePage.keyboard.press('Tab');
     assert.equal(await languagePage.evaluate(() => document.activeElement.textContent), '跳到主要内容');
 
@@ -1873,7 +1989,9 @@ async function main() {
     await waitForLoginVerification();
     const githubButton = page.getByRole('button', { name: 'Continue with GitHub' });
     assert.equal(await githubButton.isEnabled(), true);
-    assert.equal(await page.locator('.github-mark').evaluate((image) => image.naturalWidth > 0), true);
+    const githubMark = page.locator('.github-mark');
+    await githubMark.evaluate(image => image.decode());
+    assert.equal(await githubMark.evaluate(image => image.naturalWidth > 0), true);
     await page.goto(local + '/gacha-export.html');
     await page.waitForURL((url) => url.pathname === '/' && url.searchParams.has('returnTo'));
     await page.goto(local + '/?returnTo=%2Fen%2Faccount%2Fgacha-export%2F');
@@ -2148,7 +2266,7 @@ async function main() {
     assert.equal(await mobile.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), true);
     await mobile.reload();
     assert.match(await mobile.locator('html').getAttribute('class'), /dark/);
-    await mobile.screenshot({ path: path.join(artifacts, 'portal-home-en-mobile-dark.png'), fullPage: true });
+    await captureGuestHome(mobile, 'portal-home-en-mobile-dark.png');
     await mobile.getByRole('button', { name: 'Forgot password?' }).tap();
     await mobile.getByRole('heading', { name: 'Reset password', exact: true }).waitFor();
     assert.equal(await mobile.locator('.login-flip-track').evaluate((track) => getComputedStyle(track).transitionProperty), 'none');

@@ -23,12 +23,9 @@
   "landing": {
     "line1": "你的胡桃通行证",
     "line2": "连接云端服务",
-    "description": "管理祈愿备份、兑换云服务，或申请开源开发者许可。",
-    "gacha": "祈愿记录",
+    "description": "登录后可查看和导出祈愿记录、使用兑换码或申请开发者许可。",
     "redeem": "使用兑换码",
-    "license": "开源开发者许可",
-    "licenseDetail": "面向维护原神开源项目的开发者。",
-    "apply": "申请开发者许可"
+    "licenseDetail": "面向原神开源项目的维护者"
   },
   "registration": {
     "title": "注册胡桃通行证",

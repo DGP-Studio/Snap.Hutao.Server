@@ -23,12 +23,9 @@
   "landing": {
     "line1": "Your Passport",
     "line2": "in the cloud.",
-    "description": "Manage wish backups, redeem cloud services, or apply for an open-source developer license.",
-    "gacha": "Wish history",
+    "description": "Sign in to view and export your wish history, redeem a code, or apply for a developer license.",
     "redeem": "Redeem a code",
-    "license": "Open-source developer license",
-    "licenseDetail": "For maintainers of open-source Genshin Impact projects.",
-    "apply": "Apply for a license"
+    "licenseDetail": "For maintainers of open-source Genshin Impact projects"
   },
   "registration": {
     "title": "Create a Snap Hutao Passport",
