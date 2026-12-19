@@ -77,6 +77,8 @@
 
 - `/account/developer-license/` 使用 `/api/web/account/developer-license`，提交称呼、GitHub 用户名、项目地址、项目身份及三项声明。已绑定的 GitHub 用户名只用于可修改的预填。每个通行证至多一份待审申请，拒绝后可再次申请。申请入库后向 `App__Smtp__DiagnosticEmailAddress` 发送审核提醒，链接指向 `https://homa.snapgenshin.cn/account/maintenance/developer-licenses/`。维护者登录后台审批，批准邮件在数据库提交后发送。邮件投递失败时保留已提交的状态。
 - 有许可的开发者使用 `/api/web/account/developer-applications` 提交和查看自己的应用，按 Client ID 停用已获批应用。已有启用的获批应用时，申请表默认折叠。获批应用卡片内的接入指南按当前应用展示授权、换码、资源和续期的请求示例。修改接口契约时同步指南和接入文档。同一账号最多同时保留五份待审申请。重试同一提交时复用 SubmissionId，即使已达待审上限仍可确认原请求。维护者后台分别分页查询待审和已处理的申请，批准时在同一事务创建正式应用；待审记录还没有 Client ID。个人中心的 `/api/web/account/desktop-applications` 仍用于管理当前账号授予第三方的授权。
+- 维护者通过 `PUT /api/web/maintenance/desktop-applications/{clientId}/owner` 将当前无归属的启用应用关联给持证开发者。维护者列表仅在应用可关联时返回 ownerRevision。确认时提交 UserId、UserName 和打开确认框时的 OwnerRevision，禁止自动替换修订号重试。关联复用已批准的 ApplicationId 归属记录，在同一事务内更新应用上的 OwnerRevision 并写入 desktopOwnerAssigned 审计，不创建应用或修改已有授权。账号注销时归属记录级联删除，应用上的修订号必须保留。部署及回滚 AddDesktopOwnerRevision 见 README。关联与后台停用都先锁账号、再锁应用，首次普通查询放在加锁后。后台停用若发现归属已变，在新事务中按最新归属重试。
+- 「我的应用」按 Client ID 归并扩权记录，当前权限用原登记的 currentScope，待审与历史用各次增量 scope。维护者审核仍逐项提交 DisplayedScope。回归见 `WebPortalHttpTests.DesktopOwnership.cs`、`DesktopAuthorizationLimitsAccessAndRevokesCredentialsImmediately` 和 `node portal.cjs --developer-platform`。
 - `AddDeveloperPlatform` 将旧申请迁入新审批队列并移除邮件审批凭证。旧匿名 POST 返回 HTTP 410，旧批准 GET 跳转维护者队列。升级和回滚见 [部署说明](README.md#开发者平台)。本地隔离测试可以运行 `DeveloperPlatformMigrationTests` 和 `WebPortalHttpTests`，构建静态站点后可运行 `node portal.cjs --developer-platform`。
 
 ## 第三方桌面授权

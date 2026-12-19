@@ -28,6 +28,7 @@ const desktopPage = '/desktop-authorize/?request=' + desktopRequest;
 const desktopApprovalPage = '/desktop-authorize/?request=' + desktopApprovalRequest;
 const desktopConsent = '/api/web/desktop-authorization/';
 const desktopClientId = '716acc5a-b183-4dcb-a48e-105322193ce7';
+const firstOwnerRevision = '6b6ea649-979f-42a6-ad82-431e71ec7b3e';
 const metadataHost = 'https://hutao-metadata-pages.snapgenshin.cn';
 const untrustedBanner = 'https://untrusted-wish-assets.example/banner.png';
 const wishRecord = (id, item, type, time) => ({
@@ -942,9 +943,12 @@ async function checkDeveloperPlatform(browser, local, errors) {
     await maintainer.getByText('No applications are awaiting review.').waitFor();
     await maintainer.getByRole('button', { name: 'Reviewed', exact: true }).click();
     await refreshApps.click();
-    await developer.getByText('Please resubmit.', { exact: true }).waitFor();
+    await ownedApp.getByText('Please resubmit.', { exact: true }).waitFor();
+    assert.equal(await ownedApp.count(), 1);
     await submitChange.click();
-    await developer.getByRole('article').filter({ hasText: 'Under review' }).getByText(developerClientId).waitFor();
+    await ownedApp.getByText('Under review', { exact: true }).waitFor();
+    assert.equal(await ownedApp.count(), 1);
+    assert.equal(await ownedApp.getByText('Request additional permissions').count(), 0);
     assert.equal(submissions.length, 3);
     assert.notEqual(submissions[1], submissions[2]);
     await maintainer.getByRole('button', { name: 'Under review', exact: true }).click();
@@ -952,6 +956,8 @@ async function checkDeveloperPlatform(browser, local, errors) {
     await maintainer.getByRole('dialog').getByRole('button', { name: 'Approve', exact: true }).click();
     await maintainer.getByText('No applications are awaiting review.').waitFor();
     await refreshApps.click();
+    await ownedApp.getByText('Permission history (2)').waitFor();
+    assert.equal(await ownedApp.count(), 1);
     await guideButton.click();
     await guide.getByText('GET /api/desktop-auth/profile', { exact: true }).waitFor();
     await guide.getByText('DELETE /api/desktop-auth/gacha/records/{uid}', { exact: true }).waitFor();
@@ -961,10 +967,76 @@ async function checkDeveloperPlatform(browser, local, errors) {
     await ownedApp.getByText('Disabled', { exact: true }).waitFor();
     await project.waitFor({ state: 'visible' });
     assert.equal(await guideButton.count(), 0);
-    console.log('Developer platform applications, reviews, integration guide and owner controls passed.');
+    await checkLegacyOwner(maintainer, developer, refreshApps);
+    console.log('Developer platform applications, reviews, integration guide, legacy ownership and owner controls passed.');
   } finally {
     await Promise.all([maintainer.close(), developer.close()]);
   }
+}
+
+async function checkLegacyOwner(maintainer, developer, refreshApps) {
+  const legacy = maintainer.getByRole('article').filter({ hasText: 'Legacy Fixture' });
+  const assign = legacy.getByRole('button', { name: 'Assign developer' });
+  await assign.click();
+  const dialog = maintainer.getByRole('dialog');
+  const query = dialog.getByRole('textbox', { name: /user ID or email/ });
+  await query.fill('1');
+  await query.press('Enter');
+  await dialog.getByText('No matching licensed developers.').waitFor();
+  await query.fill('member@example.com');
+  await query.press('Enter');
+  await dialog.getByRole('button', { name: /member@example.com/ }).click();
+  await dialog.getByText(desktopClientId, { exact: true }).waitFor();
+  await dialog.getByText(/Disabling it immediately ends access for all users/).waitFor();
+  await dialog.getByRole('button', { name: 'Cancel' }).click();
+  await dialog.waitFor({ state: 'hidden' });
+  await assign.waitFor();
+  await assign.click();
+  await query.fill('2');
+  await query.press('Enter');
+  await dialog.getByRole('button', { name: /member@example.com/ }).click();
+  await dialog.getByRole('button', { name: 'Assign developer' }).click();
+  await maintainer.getByRole('alert').filter({ hasText: 'Check the owner and developer license' }).waitFor();
+  await assign.waitFor();
+  await maintainer.setViewportSize({ width: 390, height: 844 });
+  await maintainer.getByRole('button', { name: 'Switch language to 简体中文' }).click();
+  await legacy.getByRole('button', { name: '关联开发者' }).click();
+  await dialog.getByRole('textbox').fill('2');
+  await dialog.getByRole('button', { name: '搜索' }).click();
+  await dialog.getByRole('button', { name: /member@example.com/ }).click();
+  await dialog.getByText(/停用会立即中断所有用户的访问/).waitFor();
+  assert.equal(await maintainer.getByText(/请核对应用归属和开发者许可/).count(), 0);
+  assert.ok(await dialog.evaluate((el) => el.scrollWidth <= el.clientWidth));
+  await maintainer.screenshot({ path: path.join(artifacts, 'desktop-owner-confirm-zh.png'), animations: 'disabled' });
+  await dialog.getByRole('button', { name: '关联开发者' }).click();
+  await legacy.getByText('member@example.com', { exact: true }).waitFor();
+  assert.equal(await legacy.getByRole('button', { name: '关联开发者' }).count(), 0);
+
+  const owned = developer.getByRole('article').filter({ hasText: 'Legacy Fixture' });
+  await refreshApps.click();
+  await owned.getByRole('button', { name: 'Integration guide' }).waitFor();
+  await developer.getByRole('button', { name: 'Switch language to 简体中文' }).click();
+  await developer.setViewportSize({ width: 390, height: 844 });
+  await owned.getByText('申请新增权限', { exact: true }).click();
+  assert.equal(await owned.getByRole('checkbox').count(), 1);
+  await owned.getByLabel(/读取你的胡桃通行证邮箱/).check();
+  await owned.screenshot({ path: path.join(artifacts, 'desktop-scope-request-zh.png'), animations: 'disabled' });
+  assert.ok(await developer.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+  await owned.getByRole('button', { name: '提交审核' }).click();
+  await owned.getByText('待审核', { exact: true }).waitFor();
+  await maintainer.getByRole('button', { name: '已处理', exact: true }).click();
+  await maintainer.getByRole('button', { name: '待审核', exact: true }).click();
+  await legacy.getByRole('button', { name: '批准', exact: true }).click();
+  await dialog.getByRole('button', { name: '批准', exact: true }).click();
+  await maintainer.getByText('暂无待审核申请。').waitFor();
+  await developer.getByRole('button', { name: '刷新应用状态' }).click();
+  await owned.getByText('已获批全部可用权限。').waitFor();
+  assert.equal(await owned.count(), 1);
+  await owned.getByText('权限申请历史（1）').click();
+  assert.equal(await owned.getByText(/读取你的胡桃通行证邮箱/).count(), 2);
+  await owned.getByRole('button', { name: '停用' }).click();
+  await developer.getByRole('alertdialog').getByRole('button', { name: '停用', exact: true }).click();
+  await owned.getByText('已停用', { exact: true }).waitFor();
 }
 
 async function checkRegistration(browser, local, errors) {
@@ -1238,11 +1310,26 @@ async function main() {
       if (route === '/fixture/desktop-github') {
         return response.writeHead(302, { Location: desktopPage, 'Set-Cookie': 'fixture=user; Path=/; HttpOnly' }).end();
       }
+      if (route === desktopManagement + '/' + desktopClientId + '/owner') {
+        assert.equal(maintainer, true);
+        assert.equal(request.method, 'PUT');
+        assert.equal(request.headers['x-hutao-csrf'], 'fixture-csrf');
+        assert.ok(desktopApp && !desktopApp.disabledAt && licensedDevelopers.has(2));
+        assert.deepEqual(await readBody(request), { UserId: 2, UserName: 'member@example.com', OwnerRevision: desktopApp.ownerRevision });
+        if (desktopApp.ownerRevision === firstOwnerRevision) {
+          // Simulate another assignment and account deletion between opening and confirming.
+          desktopApp.ownerRevision = '84fbc631-a932-40ac-ad82-e19d76315e52';
+          return json(response, 409, { error: 'desktopOwnerConflict' });
+        }
+        appRequests.push({ ...desktopApp, id: 'legacy-registration', status: 'approved', userId: 2, account: 'member@example.com' });
+        desktopApp = undefined;
+        return json(response, 204);
+      }
       if (route === desktopManagement || route === desktopManagement + '/' + desktopClientId + '/disable') {
         if (!maintainer) return json(response, 403);
         if (request.method === 'GET') return json(response, 200, [
           ...(desktopApp ? [desktopApp] : []),
-          ...appRequests.filter((app) => app.clientId && !app.kind).map((app) => ({ ...app, owner: app.account })),
+          ...appRequests.filter((app) => app.clientId && !app.kind).map((app) => ({ ...app, owner: app.account, ownerId: app.userId })),
         ]);
         assert.equal(request.headers['x-hutao-csrf'], 'fixture-csrf');
         if (route.endsWith('/disable')) {
@@ -1365,7 +1452,7 @@ async function main() {
       }
       if (route === developerApplications || route.startsWith(developerApplications + '/')) {
         if (!licensedDevelopers.has(actorId)) return json(response, 403);
-        if (request.method === 'GET') return json(response, 200, appRequests.filter((app) => app.userId === actorId));
+        if (request.method === 'GET') return json(response, 200, appRequests.filter((app) => app.userId === actorId).reverse());
         assert.equal(request.headers['x-hutao-csrf'], 'fixture-csrf');
         if (route.endsWith('/disable')) {
           const owned = appRequests.find((app) => app.userId === actorId && route === developerApplications + '/' + app.clientId + '/disable');
@@ -1375,10 +1462,12 @@ async function main() {
           return json(response, 204);
         }
         if (route.endsWith('/scope-requests')) {
-          const original = appRequests.find((app) => app.clientId === developerClientId && app.userId === actorId);
+          const original = appRequests.find((app) => !app.kind && app.userId === actorId &&
+            route === developerApplications + '/' + app.clientId + '/scope-requests');
           const { SubmissionId, Scope } = await readBody(request);
-          assert.equal(Scope, 'profile gacha.delete');
-          appRequests.push({ ...original, id: SubmissionId, kind: 'scopeChange', scope: Scope, status: 'pending' });
+          assert.equal(Scope, original.clientId === desktopClientId ? 'profile' : 'profile gacha.delete');
+          appRequests.push({ ...original, id: SubmissionId, kind: 'scopeChange', scope: Scope, status: 'pending',
+            currentScope: undefined, createdAt: new Date().toISOString() });
           return json(response, 201, { id: SubmissionId });
         }
         const { SubmissionId, Application } = await readBody(request);
@@ -1451,6 +1540,11 @@ async function main() {
         if (request.method !== 'GET') assert.equal(request.headers['x-hutao-csrf'], 'fixture-csrf');
         if (route === users + '/search') {
           const body = await readBody(request);
+          if (body.developer === true && (body.userId || body.email)) {
+            const items = userRows.filter((user) => licensedDevelopers.has(user.id)
+              && (body.userId === user.id || user.userName.includes(body.email)));
+            return json(response, 200, { items, total: items.length, page: body.page, pageSize: 25 });
+          }
           const items = userRows.filter((user) => body.maintainer === undefined || user.isMaintainer === body.maintainer);
           return json(response, 200, { items, total: items.length, page: body.page, pageSize: 25 });
         }
@@ -1581,6 +1675,10 @@ async function main() {
       return;
     }
     if (!sequenceOnly) {
+      desktopApp = {
+        name: 'Legacy Fixture', publisher: 'Fixture Studio', clientId: desktopClientId, ownerRevision: firstOwnerRevision,
+        scope: 'identity gacha.read gacha.upload gacha.delete', projectUrl: 'https://example.com/legacy', redirectUri: desktopCustomUri,
+      };
       await checkDeveloperPlatform(browser, local, errors);
       if (developerOnly) {
         assert.deepEqual(errors, []);

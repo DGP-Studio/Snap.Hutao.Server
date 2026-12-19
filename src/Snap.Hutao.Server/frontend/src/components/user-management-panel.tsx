@@ -30,7 +30,7 @@ type User = {
 type Page = { items: User[]; total: number; page: number; pageSize: number };
 type Search = { page: number; userId?: number; email?: string } & Partial<Record<typeof flags[number], boolean>>;
 type RecoveryStatus = 'pending' | 'completed' | 'cancelled' | 'expired' | 'mailFailed';
-type HistoryAction = 'developerGranted' | 'developerRevoked' | 'emailRequested' | 'emailResent' | 'emailMailFailed' | 'emailCompleted' | 'emailCancelled';
+type HistoryAction = 'desktopOwnerAssigned' | 'developerGranted' | 'developerRevoked' | 'emailRequested' | 'emailResent' | 'emailMailFailed' | 'emailCompleted' | 'emailCancelled';
 type Detail = {
   account: User & { revision: string; githubLinked: boolean; discordLinked: boolean };
   recovery: { revision: string; status: RecoveryStatus; expiresAt: number } | null;

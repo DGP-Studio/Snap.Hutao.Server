@@ -27,7 +27,7 @@ public sealed class WebDeveloperApplicationController : ControllerBase
     }
 
     [HttpGet]
-    [SwaggerOperation(Summary = "查询当前开发者提交的应用", Description = "使用有开发者许可的网页会话，查看审核状态、拒绝原因和已获批的 Client ID。")]
+    [SwaggerOperation(Summary = "查询当前开发者的应用和申请", Description = "使用有开发者许可的网页会话，查看审核状态、拒绝原因和已获批的 Client ID。")]
     public async Task<IActionResult> ListAsync(CancellationToken cancellationToken)
     {
         HutaoUser user = WebPortalAuthentication.CurrentUser(HttpContext);
@@ -65,7 +65,7 @@ public sealed class WebDeveloperApplicationController : ControllerBase
     }
 
     [HttpPost("{clientId:guid}/disable")]
-    [SwaggerOperation(Summary = "停用自己创建的桌面应用", Description = "提供 Client ID 和网页表单令牌。需要开发者许可，停用后拒绝后续换码、续期和访问。")]
+    [SwaggerOperation(Summary = "停用自己拥有的桌面应用", Description = "提供 Client ID 和网页表单令牌。需要开发者许可，停用后拒绝后续换码、续期和访问。")]
     public async Task<IActionResult> DisableAsync(Guid clientId, CancellationToken cancellationToken)
     {
         int userId = WebPortalAuthentication.CurrentUser(HttpContext).Id;

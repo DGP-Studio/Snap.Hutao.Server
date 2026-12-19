@@ -33,13 +33,13 @@ public sealed class DeveloperPlatformMigrationTests
             HutaoUser owner = new() { UserName = "applicant@example.com" };
             database.Users.Add(owner);
             Guid clientId = Guid.NewGuid();
-            database.DesktopApplications.Add(new()
-            {
-                Id = clientId, Name = "Fixture", Publisher = "Fixture", ProjectUrl = "https://example.com",
-                RedirectUri = "http://127.0.0.1/hutao/callback", SubjectKey = new string('A', 43),
-                Scopes = DesktopScope.Identity, CreatedAt = DateTime.UtcNow, DisabledAt = DateTime.UtcNow,
-            });
             await database.SaveChangesAsync();
+            // Seed the pre-platform schema without referencing columns added by later migrations.
+            await database.Database.ExecuteSqlAsync($"""
+                INSERT INTO desktop_applications (Id, Name, Publisher, ProjectUrl, RedirectUri, SubjectKey, Scopes, CreatedAt, DisabledAt)
+                VALUES ({clientId}, 'Fixture', 'Fixture', 'https://example.com', 'http://127.0.0.1/hutao/callback',
+                  REPEAT('A', 43), 1, UTC_TIMESTAMP(), UTC_TIMESTAMP());
+                """);
             await database.Database.ExecuteSqlAsync($"""
                 INSERT INTO license_application_records (UserId, ProjectUrl, ApprovalCode, IsApproved, IsRevoked)
                 VALUES ({owner.Id}, 'https://example.com/success', 'retired', 1, 0),
@@ -59,6 +59,12 @@ public sealed class DeveloperPlatformMigrationTests
                 """);
             await database.Database.MigrateAsync();
             Assert.False(database.Database.HasPendingModelChanges());
+            const string ownership = "20261218170300_AddDesktopOwnerRevision";
+            Guid revision = await database.DesktopApplications.Select(app => app.OwnerRevision).SingleAsync();
+            Assert.NotEqual(Guid.Empty, revision);
+            await database.Database.ExecuteSqlAsync($"DELETE FROM __EFMigrationsHistory WHERE MigrationId = {ownership}");
+            await database.Database.MigrateAsync();
+            Assert.Equal(revision, await database.DesktopApplications.Select(app => app.OwnerRevision).SingleAsync());
             var original = await database.DesktopApplicationRequests.AsNoTracking().SingleAsync();
             Assert.Equal(clientId, original.ApplicationId);
             Assert.Null(original.TargetClientId);
@@ -72,6 +78,7 @@ public sealed class DeveloperPlatformMigrationTests
             await database.Database.MigrateAsync(latest);
             await database.Database.MigrateAsync();
             Assert.Equal(registration, await database.DesktopApplicationRequests.Select(item => item.Id).SingleAsync());
+            Assert.NotEqual(revision, await database.DesktopApplications.Select(app => app.OwnerRevision).SingleAsync());
             var licenses = await database.Licenses.AsNoTracking().OrderBy(item => item.PrimaryId).ToListAsync();
             Assert.Equal([ReviewStatus.Approved, ReviewStatus.Revoked, ReviewStatus.Revoked, ReviewStatus.Pending], licenses.Select(item => item.Status).ToArray());
             Assert.All(licenses, item =>

@@ -1,7 +1,7 @@
 'use client';
 
-import { ChevronDown, Monitor, RefreshCw } from 'lucide-react';
-import { useTranslations } from 'next-intl';
+import { ChevronDown, Monitor, Plus, RefreshCw, UserPlus } from 'lucide-react';
+import { useFormatter, useTranslations } from 'next-intl';
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { AlertDialog, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from '@/components/ui/alert-dialog';
 import { Badge } from '@/components/ui/badge';
@@ -12,6 +12,7 @@ import { Label } from '@/components/ui/label';
 import { errorKey, portalJson, web } from '@/lib/portal';
 import { PageHeading } from './account-frame';
 import { DesktopIntegrationGuide } from './desktop-integration-guide';
+import { DesktopOwnerDialog } from './desktop-owner-dialog';
 import { ActionProgress, PortalErrorNotice, SuccessNotice } from './portal-feedback';
 import { ReviewDecisionDialog } from './review-decision-dialog';
 
@@ -29,9 +30,9 @@ const permissions = [
 
 type Grant = { clientId: string; name: string; publisher: string; scope: string };
 type AppDetails = Omit<Grant, 'clientId'> & { projectUrl: string; redirectUri: string; clientId?: string | null; kind?: string; currentScope?: string; owner?: string | null };
-type App = AppDetails & { clientId: string; disabledAt?: string | null };
+type App = AppDetails & { clientId: string; ownerId?: number; ownerRevision?: string; disabledAt?: string | null };
 type ApplicationRequest = AppDetails & {
-  id: string; account?: string | null;
+  id: string; account?: string | null; createdAt: string;
   status: 'pending' | 'approved' | 'rejected' | 'revoked' | 'disabled';
   rejectionReason?: string | null;
 };
@@ -98,6 +99,8 @@ export function DesktopApplicationAdminPanel() {
   const query = new URLSearchParams({ processed: String(processed), page: String(page) });
   const requests = useApplicationQuery<{ items: ApplicationRequest[]; hasNext: boolean }>(maintenancePath + '/requests?' + query.toString());
   const [selected, setSelected] = useState<App>();
+  const [assigning, setAssigning] = useState<App>();
+  const [ownerError, setOwnerError] = useState<string>();
   const [decision, setDecision] = useState<{ request: ApplicationRequest; approve: boolean }>();
   const [reviewError, setReviewError] = useState<string>();
   const registeredHeading = useRef<HTMLHeadingElement>(null);
@@ -161,11 +164,17 @@ export function DesktopApplicationAdminPanel() {
     <Card>
       <CardHeader><CardTitle><h2 ref={registeredHeading} tabIndex={-1}>{t('registeredApps')}</h2></CardTitle></CardHeader>
       <CardContent className="stack">
+        <PortalErrorNotice code={ownerError} persistent toast={false} />
         <PortalErrorNotice code={registered.error} persistent />
         {registered.error && <Button variant="outline" className="self-start" onClick={registered.reload}>{common('retry')}</Button>}
         {!registered.error && !registered.data && <p role="status">{common('loading')}</p>}
         {registered.data?.length === 0 && <p className="text-sm text-muted-foreground">{t('noApplications')}</p>}
         {registered.data?.map((app) => <ApplicationCard key={app.clientId} app={app} status={app.disabledAt ? 'disabled' : undefined}>
+          {app.ownerRevision && !app.disabledAt && !app.ownerId && !app.owner && <Button size="sm" onClick={(event) => {
+            focusTarget.current = event.currentTarget;
+            setOwnerError(undefined);
+            setAssigning(app);
+          }}><UserPlus aria-hidden="true" />{t('assignOwner')}</Button>}
           {!app.disabledAt && <Button variant="outline" size="sm" onClick={(event) => {
             focusTarget.current = event.currentTarget;
             setSelected(app);
@@ -174,6 +183,15 @@ export function DesktopApplicationAdminPanel() {
       </CardContent>
     </Card>
     <DesktopApplicationForm onSaved={registered.reload} />
+    {assigning?.ownerRevision && <DesktopOwnerDialog app={assigning} ownerRevision={assigning.ownerRevision} close={() => setAssigning(undefined)}
+      restoreFocus={() => (focusTarget.current?.isConnected ? focusTarget.current : registeredHeading.current)?.focus()}
+      finish={(error) => {
+        focusTarget.current = registeredHeading.current;
+        setAssigning(undefined);
+        setOwnerError(error);
+        registered.reload();
+        requests.reload();
+      }} />}
     {selected && <ApplicationConfirmation app={selected} kind="disable" close={() => setSelected(undefined)}
       restoreFocus={() => (focusTarget.current?.isConnected ? focusTarget.current : registeredHeading.current)?.focus()}
       onSuccess={() => { focusTarget.current = registeredHeading.current; setSelected(undefined); registered.reload(); requests.reload(); }} />}
@@ -187,7 +205,15 @@ export function DeveloperApplications() {
   const t = useTranslations('desktopApps');
   const common = useTranslations('common');
   const { data: items, error, loading, reload } = useApplicationQuery<ApplicationRequest[]>(developerPath, true);
-  const expandForm = items ? !items.some((app) => app.kind !== 'scopeChange' && app.status === 'approved' && app.clientId) : Boolean(error);
+  const applications = items?.filter((app) => app.kind !== 'scopeChange');
+  const changes = new Map<string, ApplicationRequest[]>();
+  for (const request of items ?? []) {
+    if (request.kind !== 'scopeChange' || !request.clientId) continue;
+    const history = changes.get(request.clientId);
+    if (history) history.push(request);
+    else changes.set(request.clientId, [request]);
+  }
+  const expandForm = applications ? !applications.some((app) => app.status === 'approved' && app.clientId) : Boolean(error);
   const [selected, setSelected] = useState<Grant>();
   const heading = useRef<HTMLHeadingElement>(null);
   const focusTarget = useRef<HTMLElement>(null);
@@ -205,13 +231,14 @@ export function DeveloperApplications() {
         <PortalErrorNotice code={error} persistent />
         {!error && !items && <p role="status">{common('loading')}</p>}
         {items?.length === 0 && <p className="text-sm text-muted-foreground">{t('noSubmissions')}</p>}
-        {items?.map((app) => {
+        {applications?.map((app) => {
           const clientId = app.clientId;
-          return <ApplicationCard key={app.id} app={app} status={app.status} reason={app.rejectionReason}>
-            {app.status === 'approved' && app.kind !== 'scopeChange' && clientId && <>
-              <DesktopIntegrationGuide name={app.name} clientId={clientId} redirectUri={app.redirectUri} scope={app.currentScope ?? app.scope} />
-              {!items.some((r) => r.kind === 'scopeChange' && r.clientId === clientId && r.status === 'pending') &&
-                <ScopeChangeForm clientId={clientId} currentScope={app.currentScope ?? app.scope} onSaved={reload} />}
+          const currentScope = app.currentScope ?? app.scope;
+          return <ApplicationCard key={app.id} app={app} status={app.status} reason={app.rejectionReason}
+            scopePanel={clientId && <ApplicationScopes clientId={clientId} currentScope={currentScope}
+              enabled={app.status === 'approved'} changes={changes.get(clientId) ?? []} onSaved={reload} />}>
+            {app.status === 'approved' && clientId && <>
+              <DesktopIntegrationGuide name={app.name} clientId={clientId} redirectUri={app.redirectUri} scope={currentScope} />
               <Button variant="outline" size="sm" onClick={(event) => {
                 focusTarget.current = event.currentTarget;
                 setSelected({ ...app, clientId });
@@ -227,13 +254,56 @@ export function DeveloperApplications() {
   </>;
 }
 
+function ApplicationScopes({ clientId, currentScope, enabled, changes, onSaved }: {
+  clientId: string; currentScope: string; enabled: boolean; changes: ApplicationRequest[]; onSaved: () => void;
+}) {
+  const t = useTranslations('desktopApps');
+  const review = useTranslations('review');
+  const format = useFormatter();
+  const pending = changes.find((change) => change.status === 'pending');
+  const history = changes.filter((change) => change.status !== 'pending');
+
+  return <div className="min-w-0 basis-full space-y-3 border-t pt-3 text-sm">
+    <div className="space-y-1">
+      <h4 className="font-medium">{t(enabled ? 'currentScope' : 'permissions')}</h4>
+      <DesktopPermissions scope={currentScope} />
+    </div>
+    {enabled && (pending ? <div className="space-y-2 rounded-md bg-muted p-3">
+      <div className="flex flex-wrap items-center gap-2 font-medium">
+        {t('additionalScope')} <Badge variant="outline">{review('pending')}</Badge>
+      </div>
+      <DesktopPermissions scope={pending.scope} />
+    </div> : <ScopeChangeForm clientId={clientId} currentScope={currentScope} onSaved={onSaved} />)}
+    {history.length > 0 && <details className="group/history" open={history[0].status === 'rejected' && !pending && enabled}>
+      <summary className="flex cursor-pointer list-none items-center gap-2 font-medium text-muted-foreground hover:text-foreground [&::-webkit-details-marker]:hidden">
+        <ChevronDown aria-hidden="true" className="size-4 -rotate-90 group-open/history:rotate-0" />
+        {t('scopeHistory', { count: history.length })}
+      </summary>
+      <ol className="mt-2 divide-y rounded-md border px-3">
+        {history.map((change) => <li key={change.id} className="space-y-2 py-3">
+          <div className="flex flex-wrap items-center gap-2">
+            <Badge variant="secondary">{change.status === 'disabled' ? t('disabled') : review(change.status)}</Badge>
+            <time className="text-xs text-muted-foreground" dateTime={change.createdAt}>
+              {format.dateTime(new Date(change.createdAt.slice(0, 10)), { dateStyle: 'medium', timeZone: 'UTC' })}
+            </time>
+          </div>
+          <DesktopPermissions scope={change.scope} />
+          {change.rejectionReason && <div className="break-words text-muted-foreground">
+            <span className="font-medium">{review('reason')} </span><span className="whitespace-pre-wrap">{change.rejectionReason}</span>
+          </div>}
+        </li>)}
+      </ol>
+    </details>}
+  </div>;
+}
+
 function ScopeChangeForm({ clientId, currentScope, onSaved }: { clientId: string; currentScope: string; onSaved: () => void }) {
   const t = useTranslations('desktopApps');
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string>();
   const submission = useRef<{ scope: string; id: string }>(null);
   const available = permissions.filter(([value]) => !currentScope.split(' ').includes(value));
-  if (!available.length) return null;
+  if (!available.length) return <p className="text-muted-foreground">{t('allGranted')}</p>;
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -253,9 +323,13 @@ function ScopeChangeForm({ clientId, currentScope, onSaved }: { clientId: string
     }
   }
 
-  return <details className="rounded-md border px-3 py-2 text-sm">
-    <summary className="cursor-pointer font-medium">{t('scopeChange')}</summary>
-    <form onSubmit={submit} className="mt-3 space-y-3">
+  return <details className="group/scopes rounded-md border border-primary/25 bg-primary/5 text-sm">
+    <summary className="flex min-h-11 cursor-pointer list-none items-center gap-2 rounded-md px-3 py-2.5 font-medium text-primary hover:bg-primary/5 [&::-webkit-details-marker]:hidden">
+      <Plus aria-hidden="true" className="size-4" />{t('scopeChange')}
+      <ChevronDown aria-hidden="true" className="ml-auto size-4 group-open/scopes:rotate-180" />
+    </summary>
+    <form onSubmit={submit} className="space-y-3 px-3 pb-3">
+      <p className="text-muted-foreground">{t('scopeConsent')}</p>
       <fieldset disabled={pending} className="space-y-2">
         <legend className="sr-only">{t('permissions')}</legend>
         {available.map(([value, label]) => <label key={value} className="flex items-start gap-2">
@@ -268,8 +342,8 @@ function ScopeChangeForm({ clientId, currentScope, onSaved }: { clientId: string
   </details>;
 }
 
-function ApplicationCard({ app, status, reason, children }: {
-  app: AppDetails; status?: ApplicationRequest['status']; reason?: string | null; children?: React.ReactNode;
+function ApplicationCard({ app, status, reason, scopePanel, children }: {
+  app: AppDetails; status?: ApplicationRequest['status']; reason?: string | null; scopePanel?: React.ReactNode; children?: React.ReactNode;
 }) {
   const t = useTranslations('desktopApps');
   const review = useTranslations('review');
@@ -282,16 +356,17 @@ function ApplicationCard({ app, status, reason, children }: {
         {status && <Badge variant="secondary">{status === 'disabled' ? t('disabled') : review(status)}</Badge>}
       </div>
       <p className="break-words text-sm text-muted-foreground">{app.publisher}</p>
-      <dl className="grid gap-1 text-sm">
-        {app.owner && <div><dt className="inline font-medium">{t('owner')} </dt><dd className="inline break-all">{app.owner}</dd></div>}
-        {app.clientId && <div><dt className="inline font-medium">Client ID </dt><dd className="inline break-all"><code>{app.clientId}</code></dd></div>}
-        <div><dt className="inline font-medium">{t('redirectUri')} </dt><dd className="inline break-all"><code>{app.redirectUri}</code></dd></div>
-        <div><dt className="inline font-medium">{t('projectUrl')} </dt><dd className="inline break-all">{app.projectUrl}</dd></div>
-        {reason && <div><dt className="inline font-medium">{review('reason')} </dt><dd className="inline whitespace-pre-wrap break-words">{reason}</dd></div>}
+      <dl className="grid gap-2 text-sm sm:gap-1 [&_dt]:font-medium [&_dt]:text-muted-foreground sm:[&_dt]:inline sm:[&_dd]:inline [&_code]:text-xs sm:[&_code]:text-sm">
+        {app.owner && <div><dt>{t('owner')} </dt><dd className="break-all">{app.owner}</dd></div>}
+        {app.clientId && <div><dt>Client ID </dt><dd className="break-all"><code>{app.clientId}</code></dd></div>}
+        <div><dt>{t('redirectUri')} </dt><dd className="break-all"><code>{app.redirectUri}</code></dd></div>
+        <div><dt>{t('projectUrl')} </dt><dd className="break-all">{app.projectUrl}</dd></div>
+        {reason && <div><dt>{review('reason')} </dt><dd className="whitespace-pre-wrap break-words">{reason}</dd></div>}
       </dl>
-      <DesktopPermissions scope={app.currentScope ?? app.scope} />
+      {!scopePanel && <DesktopPermissions scope={app.currentScope ?? app.scope} />}
     </div>
-    <div className="flex flex-wrap gap-2 empty:hidden">{children}</div>
+    <div className="flex flex-wrap gap-2 empty:hidden [&>button]:min-h-11">{children}</div>
+    {scopePanel}
   </article>;
 }
 
