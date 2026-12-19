@@ -1,6 +1,6 @@
 {
   "common": {
-    "brand": "BetterGI 云",
+    "brand": "绮良良云",
     "backgroundBrand": "Hutao Cloud",
     "siteDescription": "Manage your cloud wish history, redemption codes, and developer license with your Snap Hutao Passport.",
     "docs": "API docs",
@@ -36,7 +36,7 @@
     "continueDiscord": "Continue to Discord"
   },
   "login": {
-    "title": "Sign in to BetterGI 云",
+    "title": "Sign in to 绮良良云",
     "email": "Email",
     "password": "Password",
     "submit": "Sign in",
@@ -113,7 +113,7 @@
     "license": "Developer",
     "maintenance": "User-Agent rules",
     "signOut": "Sign out",
-    "overviewDetail": "Review your BetterGI 云 services or choose an action.",
+    "overviewDetail": "Review your 绮良良云 services or choose an action.",
     "services": "Cloud services",
     "gachaCloud": "Cloud wish backups",
     "downloads": "Accelerated downloads",
@@ -222,7 +222,7 @@
     "permissionError": "Check the granted scope and whether the user's account has wish backup upload entitlement.",
     "recordError": "Check the upload payload, confirm that the user's backup contains the UID, or check the account's UID limit.",
     "retryError": "For 429 from the token endpoint, wait for Retry-After. Retry reads after a temporary outage. Restart authorization if the outcome of an exchange or refresh is uncertain.",
-    "revokeDetail": "Users can revoke access in BetterGI 云 under Profile → Authorized desktop applications. Disabling an app or revoking a grant blocks subsequent exchanges, refreshes, and resource requests.",
+    "revokeDetail": "Users can revoke access in 绮良良云 under Profile → Authorized desktop applications. Disabling an app or revoking a grant blocks subsequent exchanges, refreshes, and resource requests.",
     "reference": "Protocol documentation and Windows sample"
   },
   "benefitGrants": {

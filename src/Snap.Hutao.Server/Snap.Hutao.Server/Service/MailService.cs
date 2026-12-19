@@ -527,9 +527,9 @@ public sealed class MailService : IGachaExportMailer, IAccountRecoveryMailer, IW
             <body>
             <div id="mail-table">
                 <div id="mail-body">
-                    <img alt="BetterGI 云"
+                    <img alt="绮良良云"
                          width="80" height="80" style="display: block; margin: 0 auto 16px;"
-                         src="https://homa.snapgenshin.cn/bettergi-cloud.png">
+                         src="https://homa.snapgenshin.cn/kirara-cloud.png">
                     <div id="mail-title">{{options.Title}}</div>
                     <div id="mail-content">{{options.RawContent}}</div>
                 </div>

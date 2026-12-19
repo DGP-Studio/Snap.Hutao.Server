@@ -138,26 +138,60 @@ html.theme-view-transition::view-transition-new(root) {
 .passport-sky .passport-mascot { width: 36%; height: auto; inset: auto 32% 18%; }
 .mascot-eyelid { opacity: 0; }
 @media (prefers-reduced-motion: no-preference) {
-  .passport-mascot { --peek-duration: 6s; }
-  .passport-ghost { transform-origin: 130px 96px; animation: ghost-peek var(--peek-duration) ease-in-out infinite; }
-  .ghost-surprise { transform-origin: 156px 76px; animation: ghost-pop var(--peek-duration) ease-in-out infinite; }
-  .mascot-tail { transform-origin: 125px 116px; animation: tail-sway 4s ease-in-out infinite; }
-  .mascot-eyelid { animation: mascot-blink 12s ease-in-out infinite; }
+  .passport-mascot { --mascot-cycle: 12s; }
+  .mascot-kirara { transform-origin: 78px 108px; animation: kirara-peek var(--mascot-cycle) ease-in-out infinite; }
+  .mascot-accents { transform-origin: 33px 72px; animation: kirara-accents var(--mascot-cycle) ease-out infinite; }
+  .mascot-paw { animation: paw-reach var(--mascot-cycle) ease-in-out infinite both; }
+  .mascot-paw.right-paw { animation-delay: 70ms; }
+  .mascot-grip { animation: paw-grip var(--mascot-cycle) steps(1) infinite; }
+  .passport-ghost { transform-origin: 130px 96px; animation: ghost-peek var(--mascot-cycle) ease-in-out infinite; }
+  .ghost-surprise { transform-origin: 156px 76px; animation: ghost-pop var(--mascot-cycle) ease-in-out infinite; }
+  .mascot-tail-tuck { transform-origin: 125px 116px; animation: tail-tuck var(--mascot-cycle) ease-in-out infinite; }
+  .mascot-tail { transform-origin: 125px 116px; animation: tail-sway calc(var(--mascot-cycle) / 3) ease-in-out infinite; }
+  .mascot-eyelid { animation: mascot-blink var(--mascot-cycle) ease-in-out infinite; }
   .mascot-eyelid.upper-lid { --open-offset: -8px; }
   .mascot-eyelid.lower-lid { --open-offset: 7px; }
 }
+@keyframes kirara-peek {
+  0%, 2%, 97%, 100% { transform: translateY(96px) scale(.84); visibility: hidden; }
+  5%, 6% { transform: translateY(60px) rotate(-3deg) scale(.86); visibility: visible; }
+  11%, 14% { transform: translateY(14px) rotate(-2deg) scale(.93); }
+  16% { transform: translateY(20px) scale(.94); }
+  20%, 82% { transform: translateY(-2px); }
+  24%, 79% { transform: none; }
+  87%, 90% { transform: translateY(14px) rotate(2deg) scale(.93); }
+  95% { transform: translateY(66px) scale(.86); visibility: visible; }
+}
+@keyframes kirara-accents {
+  0%, 19%, 83%, 100% { transform: scale(0); }
+  21% { transform: scale(1.16); }
+  23%, 80% { transform: none; }
+}
+@keyframes paw-reach {
+  0%, 16%, 86%, 100% { transform: translateY(12px); }
+  19%, 20%, 82%, 83% { transform: translateY(-4px); }
+  22%, 80% { transform: none; }
+}
+@keyframes paw-grip {
+  0%, 83%, 100% { visibility: hidden; }
+  20% { visibility: visible; }
+}
+@keyframes tail-tuck {
+  0%, 14%, 95%, 100% { transform: translate(-16px, 23px) rotate(-74deg); visibility: hidden; }
+  24%, 82% { transform: none; visibility: visible; }
+}
+/* Both peeks fit between Kirara settling on the rim and letting go. */
 @keyframes ghost-peek {
-  0%, 6%, 72%, 100% { transform: translate(-48px, 2px) rotate(-12deg); visibility: hidden; }
-  16%, 20% { transform: translate(-14px, -2px) rotate(1deg); visibility: visible; }
-  27% { transform: translate(2px, -4px) rotate(-5deg); }
-  34%, 55% { transform: none; }
-  44% { transform: translate(0, -2px) rotate(5deg); }
-  61% { transform: translate(1px, -3px) rotate(-3deg); visibility: visible; }
+  0%, 24%, 49%, 55%, 80%, 100% { transform: translate(-48px, 2px) rotate(-12deg); visibility: hidden; }
+  28%, 30%, 59%, 61% { transform: translate(-14px, -2px) rotate(1deg); visibility: visible; }
+  33%, 64% { transform: translate(2px, -4px) rotate(-5deg); }
+  36%, 43%, 67%, 74% { transform: none; }
+  45%, 76% { transform: translate(1px, -2px) rotate(3deg); visibility: visible; }
 }
 @keyframes ghost-pop {
-  0%, 24%, 65%, 100% { transform: scale(0); }
-  28% { transform: scale(1.2); }
-  32%, 60% { transform: scale(1); }
+  0%, 31.5%, 46%, 62.5%, 77%, 100% { transform: scale(0); }
+  33.5%, 64.5% { transform: scale(1.2); }
+  35%, 44.5%, 66%, 75.5% { transform: scale(1); }
 }
 @keyframes tail-sway {
   0%, 100% { transform: rotate(-5deg); }
@@ -167,9 +201,9 @@ html.theme-view-transition::view-transition-new(root) {
 }
 /* Two single blinks with a quick double blink between them. */
 @keyframes mascot-blink {
-  0%, 8%, 10%, 39%, 41%, 42%, 44%, 74%, 76%, 100% { transform: translateY(var(--open-offset, 0px)); opacity: 0; }
-  8.2%, 9.8%, 39.2%, 40.8%, 42.2%, 43.8%, 74.2%, 75.8% { opacity: 1; }
-  8.7%, 9.1%, 39.7%, 40.1%, 42.7%, 43.1%, 74.7%, 75.1% { transform: translateY(0); }
+  0%, 11%, 13%, 39%, 41%, 42%, 44%, 74%, 76%, 100% { transform: translateY(var(--open-offset, 0px)); opacity: 0; }
+  11.2%, 12.8%, 39.2%, 40.8%, 42.2%, 43.8%, 74.2%, 75.8% { opacity: 1; }
+  11.7%, 12.1%, 39.7%, 40.1%, 42.7%, 43.1%, 74.7%, 75.1% { transform: translateY(0); }
 }
 .hero-panel { min-width: 0; align-self: center; padding: clamp(32px, 4vw, 52px) clamp(28px, 5vw, 64px); }
 .hero-panel [data-slot="button"][data-variant="default"] { min-height: 46px; font-size: .96rem; font-weight: 620; }

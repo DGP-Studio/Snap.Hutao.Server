@@ -525,7 +525,7 @@ async function checkTabTitle(page, foreground, background) {
   });
   try {
     assert.equal(await page.title(), background);
-    assert.equal(await page.locator('.brand').innerText(), 'BetterGI 云');
+    assert.equal(await page.locator('.brand').innerText(), '绮良良云');
     await page.evaluate(() => { document.title = 'Navigation'; });
     assert.equal(await page.title(), background);
   } finally {
@@ -544,10 +544,10 @@ async function checkAccountLayout(browser, local) {
     await page.goto(local + '/account/');
     await page.getByRole('heading', { name: 'Overview', exact: true }).waitFor();
 
-    await checkTabTitle(page, 'Overview · BetterGI 云', 'Overview · Hutao Cloud');
-    const logo = page.getByRole('link', { name: 'BetterGI 云', exact: true });
+    await checkTabTitle(page, 'Overview · 绮良良云', 'Overview · Hutao Cloud');
+    const logo = page.getByRole('link', { name: '绮良良云', exact: true });
     const mark = logo.locator('img');
-    assert.equal(await mark.getAttribute('src'), '/bettergi-cloud.png');
+    assert.equal(await mark.getAttribute('src'), '/kirara-cloud.png');
     await mark.evaluate((image) => image.decode());
     assert.equal(await page.locator('link[rel="icon"]').getAttribute('href'), '/favicon.ico?v=kirara');
     assert.equal(await page.locator('link[rel="apple-touch-icon"]').getAttribute('href'), '/kirara.png');
@@ -1157,20 +1157,27 @@ async function captureGuestHome(page, name) {
 
 async function checkMascotMotion(page) {
   const mascot = page.locator('.passport-mascot');
+  assert.equal(await mascot.locator('.mascot-kirara').isVisible(), true);
   assert.equal(await mascot.locator('.passport-ghost').isVisible(), true);
   assert.equal(await mascot.locator('.upper-lid').evaluate(el => getComputedStyle(el).opacity), '0');
   assert.equal(await mascot.evaluate(el => el.getAnimations({ subtree: true }).length), 0);
+  const still = await frame(0);
   await page.emulateMedia({ reducedMotion: 'no-preference' });
-  await page.waitForFunction(() => document.querySelector('.passport-mascot').getAnimations({ subtree: true }).length > 0);
+  await page.waitForFunction(() => document.querySelector('.mascot-kirara').getAnimations().length > 0);
 
   function frame(progress) {
     return mascot.evaluate((el, progress) => {
+      const kirara = el.querySelector('.mascot-kirara');
+      const duration = kirara.getAnimations()[0]?.effect.getTiming().duration ?? 0;
       for (const animation of el.getAnimations({ subtree: true })) {
         animation.pause();
-        animation.currentTime = progress * animation.effect.getTiming().duration;
+        animation.currentTime = progress * duration;
       }
       const ghost = el.querySelector('.passport-ghost');
       return {
+        kiraraTop: kirara.getBoundingClientRect().top,
+        grip: getComputedStyle(el.querySelector('.mascot-grip')).visibility,
+        box: el.querySelector('.mascot-box').getBoundingClientRect().toJSON(),
         ghost: { visibility: getComputedStyle(ghost).visibility, right: ghost.getBoundingClientRect().right },
         lids: [...el.querySelectorAll('.upper-lid, .lower-lid')].map(lid => getComputedStyle(lid).opacity),
         tail: getComputedStyle(el.querySelector('.mascot-tail')).transform,
@@ -1179,18 +1186,28 @@ async function checkMascotMotion(page) {
   }
 
   const hidden = await frame(0);
-  const blink = await frame(0.089);
-  const peek = await frame(0.18);
-  const revealed = await frame(0.34);
+  const rising = await frame(0.12);
+  const peek = await frame(0.29);
+  const revealed = await frame(0.36);
+  const retreating = await frame(0.92);
+  const end = await frame(1);
+  assert.ok(hidden.kiraraTop > rising.kiraraTop && rising.kiraraTop > revealed.kiraraTop);
+  assert.ok(revealed.kiraraTop < retreating.kiraraTop && retreating.kiraraTop < end.kiraraTop);
+  assert.equal(end.kiraraTop, hidden.kiraraTop);
+  assert.equal(still.kiraraTop, revealed.kiraraTop);
+  assert.equal(rising.grip, 'hidden');
+  assert.equal(revealed.grip, 'visible');
+  assert.equal(retreating.grip, 'hidden');
+  for (const pose of [hidden, rising, revealed, retreating, end]) assert.deepEqual(pose.box, still.box);
   assert.deepEqual(hidden.lids, ['0', '0']);
-  assert.deepEqual(blink.lids, ['1', '1']);
-  assert.deepEqual(peek.lids, hidden.lids);
+  assert.deepEqual(rising.lids, ['1', '1']);
+  assert.deepEqual(revealed.lids, hidden.lids);
   assert.notEqual(hidden.tail, revealed.tail);
   assert.equal(hidden.ghost.visibility, 'hidden');
   assert.equal(peek.ghost.visibility, 'visible');
   assert.equal(revealed.ghost.visibility, 'visible');
   assert.ok(hidden.ghost.right < peek.ghost.right && peek.ghost.right < revealed.ghost.right);
-  assert.deepEqual((await frame(0.8)).ghost, hidden.ghost);
+  assert.deepEqual(retreating.ghost, hidden.ghost);
   await page.emulateMedia({ reducedMotion: 'reduce' });
 }
 
@@ -1201,7 +1218,7 @@ async function checkLanding(browser, local, errors) {
   const open = page.getByRole('link', { name: '进入账号后台' });
   const services = page.getByRole('navigation', { name: '云服务' });
   const checkGuest = async () => {
-    await page.getByRole('heading', { name: '登录 BetterGI 云' }).waitFor();
+    await page.getByRole('heading', { name: '登录绮良良云' }).waitFor();
     await page.getByRole('link', { name: '注册胡桃通行证' }).waitFor();
     assert.equal(await page.locator('main a[href^="/account/"]').count(), 0);
     assert.equal(await signOut.count(), 0);
@@ -1855,8 +1872,8 @@ async function main() {
     await languagePage.goto(local + '/');
     await languagePage.getByRole('heading', { name: /你的胡桃通行证/ }).waitFor();
     await languagePage.getByLabel('邮箱', { exact: true }).waitFor();
-    await languagePage.getByRole('heading', { name: '登录 BetterGI 云', exact: true }).waitFor();
-    await checkTabTitle(languagePage, 'BetterGI 云', '胡桃云');
+    await languagePage.getByRole('heading', { name: '登录绮良良云', exact: true }).waitFor();
+    await checkTabTitle(languagePage, '绮良良云', '胡桃云');
     await languagePage.keyboard.press('Tab');
     assert.equal(await languagePage.evaluate(() => document.activeElement.textContent), '跳到主要内容');
 
@@ -1868,8 +1885,8 @@ async function main() {
     });
     await languagePage.getByRole('heading', { name: /Your Passport/ }).waitFor();
     await languagePage.waitForFunction(() => document.documentElement.lang === 'en');
-    await languagePage.getByRole('heading', { name: 'Sign in to BetterGI 云', exact: true }).waitFor();
-    await checkTabTitle(languagePage, 'BetterGI 云', 'Hutao Cloud');
+    await languagePage.getByRole('heading', { name: 'Sign in to 绮良良云', exact: true }).waitFor();
+    await checkTabTitle(languagePage, '绮良良云', 'Hutao Cloud');
     assert.equal(new URL(languagePage.url()).pathname, '/');
     assert.equal(await languagePage.locator('html').getAttribute('lang'), 'en');
     await languagePage.evaluate(() => {

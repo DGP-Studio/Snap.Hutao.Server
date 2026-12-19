@@ -145,7 +145,8 @@ public sealed partial class WebPortalHttpTests
 
     [Theory]
     [InlineData("/index.html", "/account/developer-license/")]
-    public async Task LegacyBookmarkPreservesItsDestination(string path, string destination)
+    [InlineData("/bettergi-cloud.png", "/kirara-cloud.png")]
+    public async Task LegacyUrlPreservesItsDestination(string path, string destination)
     {
         using ExportTestEnvironment environment = new();
         await using WebApplication app = await CreateServerAsync(environment);

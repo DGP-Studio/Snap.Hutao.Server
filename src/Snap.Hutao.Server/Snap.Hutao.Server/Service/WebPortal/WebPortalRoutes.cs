@@ -64,6 +64,7 @@ public static class WebPortalRoutes
                 "/redeem.html" => "account/redeem/",
                 "/gacha-export.html" => "account/gacha-export/",
                 "/admin/user-agent.html" => "account/maintenance/user-agent/",
+                "/bettergi-cloud.png" => "kirara-cloud.png",
                 _ => null,
             };
 

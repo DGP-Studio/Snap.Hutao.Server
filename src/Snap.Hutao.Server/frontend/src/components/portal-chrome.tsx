@@ -97,7 +97,7 @@ export function PortalHeader({ navigation }: { navigation?: React.ReactNode }) {
     <header className="site-header">
       <div className="site-width header-inner">
         <Link className="brand" href={localPath()}>
-          <Image src="/bettergi-cloud.png" width={56} height={56} alt="" unoptimized loading="eager" />
+          <Image src="/kirara-cloud.png" width={56} height={56} alt="" unoptimized loading="eager" />
           <span>{t('brand')}</span>
         </Link>
         <div className="header-tools">

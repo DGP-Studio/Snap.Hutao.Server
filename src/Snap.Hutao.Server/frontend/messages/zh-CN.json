@@ -1,6 +1,6 @@
 {
   "common": {
-    "brand": "BetterGI 云",
+    "brand": "绮良良云",
     "backgroundBrand": "胡桃云",
     "siteDescription": "使用胡桃通行证管理云端祈愿记录、兑换码和开发者许可。",
     "docs": "接口文档",
@@ -36,7 +36,7 @@
     "continueDiscord": "继续前往 Discord"
   },
   "login": {
-    "title": "登录 BetterGI 云",
+    "title": "登录绮良良云",
     "email": "邮箱",
     "password": "密码",
     "submit": "登录",
@@ -113,7 +113,7 @@
     "license": "开发者",
     "maintenance": "UA 规则管理",
     "signOut": "退出登录",
-    "overviewDetail": "查看 BetterGI 云服务状态，或选择一项操作。",
+    "overviewDetail": "查看绮良良云的服务状态，或选择一项操作。",
     "services": "云服务",
     "gachaCloud": "祈愿云备份",
     "downloads": "下载加速",
@@ -222,7 +222,7 @@
     "permissionError": "分别检查用户是否授予所需权限，以及账号是否具备祈愿云上传权益。",
     "recordError": "分别检查上传字段和记录内容、当前用户是否有该 UID 的备份，以及账号是否达到 UID 上限。",
     "retryError": "令牌端点返回 429 时按 Retry-After 等待。服务暂时不可用时可稍后重试读取。换码或续期结果无法确认时，重新发起授权。",
-    "revokeDetail": "用户可在 BetterGI 云「个人中心 → 已授权的桌面应用」撤销授权。应用停用或授权撤销后，后续换码、续期和访问会被拒绝。",
+    "revokeDetail": "用户可在绮良良云「个人中心 → 已授权的桌面应用」撤销授权。应用停用或授权撤销后，后续换码、续期和访问会被拒绝。",
     "reference": "查看协议文档和 Windows 示例"
   },
   "benefitGrants": {
